@@ -154,7 +154,7 @@ jobs:
       #
       # Every application layer released here is the one controller-build.yml
       # published from main and scanned. A rebuild could not promise that: it
-      # resolves floating base layers and unpinned wheels again, so what
+      # takes whatever Debian packages are current that day, so what
       # shipped was never quite what CI examined. (One layer IS added at
       # release — see the version stamp below — and it contains no files.)
       #
@@ -235,8 +235,8 @@ jobs:
       # ── Supply chain ────────────────────────────────────────────────────
       #
       # The image is what users actually run, and it is the only place the
-      # full dependency set exists: requirements.txt leaves four packages
-      # unpinned, openwakeword is installed with --no-deps, and the Debian
+      # full dependency set exists: the Python packages are hash-pinned in
+      # requirements.txt and requirements-nodeps.txt (#822), but the Debian
       # base contributes ffmpeg and curl. So the SBOM is generated from the
       # built image, never from requirements.txt.
       #

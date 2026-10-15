@@ -1,0 +1,93 @@
+# EchoMuse Controller — Python dependencies
+#
+# THIS is the file to edit. requirements.txt is generated from it, with
+# every transitive dependency pinned and hashed (#822):
+#
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in
+#
+# (pip-tools 7.6.2, Python 3.12; CI fails when the two disagree.) Install
+# with `pip install -r requirements.txt`. openwakeword is not here: it is
+# installed with --no-deps from requirements-nodeps.txt.
+#
+# Tested with Python 3.12.
+# WebSocket server (device connections)
+websockets==17.4
+# HTTP API + dashboard server
+aiohttp==3.14.5
+# Password hashing
+bcrypt==5.1.0
+# Device-link TLS: CA + server cert generation (em_pki.py). The controller
+# runs fine without it (plain ws only, wss listener disabled) but the
+# published image always ships it.
+cryptography==51.0.1
+# mDNS advertisement (_emcontroller._tcp.local)
+#
+# Held at >=0.149.12 for three advisories against 0.148.0, all unauthenticated
+# denial of service reachable by anything on the local link — which for this
+# project is the same network segment the devices discover the controller on,
+# so the attack surface is exactly where the dependency is used:
+#   PYSEC-2026-3436  recursion blowup on chained DNS name-compression pointers
+#   PYSEC-2026-3437  unbounded log dedup retaining raw packets, keyed on the
+#                    peer's source port so every packet makes a fresh key
+#   PYSEC-2026-3435  unbounded deferred truncated-query queues, O(N) per arrival
+# None has an in-process workaround; the fix is the upgrade.
+#
+# It sat at 0.149.17 rather than 0.150.0 for a while — the smallest jump that
+# cleared all three, on a dependency the whole fleet's discovery depends on.
+# 0.150.0 now that it has had time in the wild.
+zeroconf==0.154.1
+# Wake word inference — openwakeword deps installed manually to avoid
+# tflite-runtime which has no Python 3.12 x86_64 build.
+# openwakeword itself is installed via --no-deps in the Dockerfile.
+#
+# numpy is held BELOW 2.4 for the CPU, not for the API (#496). numpy 2.4's
+# x86_64 wheels are built with an x86-64-v2 baseline (SSE4.2, POPCNT), so
+# on a CPU without it `import numpy` dies before our code runs — and
+# Proxmox's `kvm64` CPU type, still what many Home Assistant VMs carry,
+# is exactly such a CPU. The add-on did not start at all there. scipy,
+# scikit-learn and openwakeword go down with it, since they import numpy.
+#
+# Measured 2026-09-11 against the published 2.23.0 image under
+# `qemu-x86_64 -cpu kvm64`: 2.4.4 dies; 2.3.5 in the same image runs the
+# whole stack including a wake word prediction. It costs nothing on a
+# modern CPU, because numpy dispatches AVX2/AVX-512 at RUNTIME whatever
+# the baseline — oww scoring 2.96-3.06% of realtime against 2.92-2.99%,
+# three runs each — and wake scores are bit-identical across 4,588 frames
+# of real recordings (with np.random seeded: openwakeword fills its
+# feature buffer with random noise at Model init, and an unseeded
+# comparison measures that instead of numpy).
+#
+# The `CPU baseline (kvm64)` step in CI runs the built image under that
+# emulated CPU, so this is guarded rather than remembered: a bump past 2.3,
+# or ANY dependency raising its baseline the same way, fails there. Moving
+# numpy forward (#224) therefore means deciding to drop kvm64, or building
+# numpy from source with a lower baseline — not a version edit.
+numpy==2.3.5
+scipy
+tqdm
+scikit-learn
+requests
+# speexdsp-ns: openwakeword's optional built-in noise suppressor (Q1,
+# 2026-07-05 review). 16kHz-native, applied only to the wake-word path —
+# confirmed installable for python:3.12-slim x86_64 (manylinux_2_28 wheel,
+# no build step needed) before wiring the owwSpeexNs config toggle.
+speexdsp-ns==0.1.2
+# ONNX runtime for openwakeword inference — CPU build, plenty for wake word
+# scoring and what the published Docker image ships. For NVIDIA GPU inference
+# swap in onnxruntime-gpu==1.20.1 (the Dockerfile does this automatically
+# when built with --build-arg GPU=1).
+onnxruntime==1.20.1
+# Protobuf runtime — required by esphome/vendor/api_pb2.py (vendored from
+# aioesphomeapi==45.3.1). Not pulled in transitively since we vendor only
+# the two generated files rather than depending on the full aioesphomeapi package.
+#
+# Moving this floor across a MAJOR needs checking rather than assuming, and
+# nothing in CI can do it for you: api_pb2.py calls
+# ValidateProtobufRuntimeVersion at import with the gencode version baked in
+# (6.30.0), and the test suite never imports em_esphome, so a rejection would
+# first appear at controller startup — i.e. every user's voice satellite, on
+# release day. Verified by hand for 7.x on 2026-08-18: gencode 6.30.0 imports
+# and round-trips under runtime 7.35.1. The rule only rejects a runtime OLDER
+# than its gencode, so this direction is the safe one — but protobuf's
+# cross-version guarantee is a window, not a promise, so check again at 8.x.
+protobuf>=7.37.0
