@@ -144,7 +144,6 @@ def test_a_device_that_goes_private_releases_its_models():
     import asyncio
     import types
 
-    import em_controller   # imports without openwakeword since it became lazy
     import em_private_listen
     import em_wake_listen
 

@@ -28,7 +28,6 @@ Usage:
 
 import asyncio
 import logging
-import os
 import secrets
 import sqlite3
 from functools import wraps

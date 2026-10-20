@@ -21,7 +21,6 @@ import _oww_stub
 _oww_stub.install()
 
 import em_device
-import em_controller  # noqa: E402 — must follow the stub
 
 
 @pytest.fixture(autouse=True)

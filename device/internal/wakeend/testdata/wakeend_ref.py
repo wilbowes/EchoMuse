@@ -145,7 +145,7 @@ def main():
         json.dump(out, open(os.path.join(HERE, "fixture.json"), "w"), indent=1)
         # A tiny real classifier-shaped model ([1,16,96] -> [1,1]) carrying the templates, checked
         # loadable by ONNX Runtime with the key visible, for the Go metadata reader's test.
-        import onnx, onnxruntime
+        import onnxruntime
         from onnx import helper, TensorProto
         g = helper.make_graph([helper.make_node("ReduceMean", ["x"], ["y"], axes=[1, 2], keepdims=0)], "t",
                               [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 16, 96])],

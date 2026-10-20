@@ -13,7 +13,7 @@ hj__<voice>__<speed> "Hey Jarvis.", <cmd>__<voice>__<speed> the command alone, o
 Stored: per clip int8 mel (per-clip affine; both CMN and unit rows remove it), truth and window
 relative to the ring, as device/internal/wakeend/testdata/gate.bin + gate.json.
 """
-import glob, json, os, re, struct, sys, wave
+import json, os, re, struct, wave
 import numpy as np
 from multiprocessing import Pool
 
