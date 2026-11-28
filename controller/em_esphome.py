@@ -1379,6 +1379,13 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 conversation_id=self._conversation_id,
                 flags=VOICE_REQUEST_FLAGS_WAKE_WORD_DONE,
                 wake_word_phrase=wake_word_phrase,
+                # HA 2026.12 scales the mic audio by volume_multiplier
+                # (core #190096). Left unset it decodes as 0.0, which is
+                # digital silence: no VAD start, then no text recognized.
+                # 1.0 is ESPHome's own default.
+                audio_settings=api_pb2.VoiceAssistantAudioSettings(
+                    volume_multiplier=1.0,
+                ),
             ))
 
             # ── Stream mic audio from device.voice_queue ──────────────────

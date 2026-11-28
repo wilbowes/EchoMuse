@@ -494,11 +494,15 @@ class FakeHA:
     Connects with aioesphomeapi and answers the satellite's run requests with
     a scripted pipeline. `pipeline` is a coroutine function given this object
     once the satellite asks for a run; it sends events with `event()`.
+
+    Mic audio is scaled by the run's volume_multiplier, as HA's pipeline has
+    done since 2026.12: a satellite that leaves it unset sends 0.0.
     """
 
     def __init__(self, port: int):
         self.port = port
         self.audio = bytearray()
+        self.volume_multiplier = 1.0
         self.starts: list[dict] = []
         self.stops: list[bool] = []
         self.announce_finished = 0
@@ -525,7 +529,9 @@ class FakeHA:
             await self.client.disconnect()
 
     async def _start(self, conversation_id, flags, audio_settings, wake_word_phrase):
+        self.volume_multiplier = audio_settings.volume_multiplier
         self.starts.append({"conversation_id": conversation_id, "flags": flags,
+                            "audio_settings": audio_settings,
                             "wake_word_phrase": wake_word_phrase})
         if self.pipeline is not None:
             self._run = asyncio.create_task(self.pipeline(self))
@@ -535,6 +541,9 @@ class FakeHA:
         self.stops.append(abort)
 
     async def _audio(self, data: bytes) -> None:
+        if self.volume_multiplier != 1.0:
+            samples = np.frombuffer(data, dtype="<i2") * self.volume_multiplier
+            data = np.clip(samples, -32768, 32767).astype("<i2").tobytes()
         self.audio += data
 
     async def _announced(self, msg) -> None:
