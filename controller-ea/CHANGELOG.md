@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.28.0-ea.3 (Early Access)
+
+Voice commands work on Home Assistant 2026.12, so update before you move to it. Pair with firmware v2.20.0-ea.3 and emOS emos-v0.12-ea.2, which this controller offers. emOS is unchanged.
+
+**No database changes since 2.28.0-ea.2. Coming from 2.28.0-ea.1 or earlier, this release upgrades the controller's database to v34, and that cannot be undone in place.** A backup of the v33 database, `echomuse.db.pre-v33.bak`, is written beside it first. To go back you must restore that backup, losing anything recorded since; an older controller refuses to start on a v34 database.
+
+### Improved
+
+- **The Dot 3rd gen's volume goes lower.** Its lowest step was too loud. Every setting below 100% is now quieter than before, so you may want to turn it up once; 100% is unchanged. Needs firmware v2.20.0-ea.3 (#1284).
+
+### Fixed
+
+- **On Home Assistant 2026.12, every voice command ended with "No text recognized".** Home Assistant now applies a microphone volume setting that voice satellites send. EchoMuse didn't send one, so Home Assistant used zero and silenced the audio. EchoMuse now asks for the audio unchanged (#1287).
+- The emOS update no longer refuses every Dot 3rd gen with "the load addresses or the command line changed" (#1283).
+
+### Known issues
+
+- The end of the wake word can reach speech-to-text in front of the command, as in "Auto, play…" or "Remnant" (#1173).
+- A command spoken straight on from the wake word can lose its first word (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A fleet setting saved while an Echo has its own value for it changes nothing on that Echo, and the fleet page does not say so.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@breakthestatic (#1283, #1284).
+
 ## 2.28.0-ea.2 (Early Access)
 
 Sign in to the dashboard through your own identity provider, and find an Echo by flashing its ring. Pair with firmware v2.20.0-ea.2 and emOS emos-v0.12-ea.2, which this controller offers.
