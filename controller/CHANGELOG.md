@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.27.2
+
+One fix on top of 2.27.1, needed for Home Assistant 2026.12. Pair with firmware v2.19.0 and emOS v0.11, which this controller offers. No database changes.
+
+### Fixed
+
+- **On Home Assistant 2026.12, every voice command ended with "No text recognized".** Home Assistant now applies a microphone volume setting that voice satellites send. EchoMuse didn't send one, so Home Assistant used zero and silenced the audio. EchoMuse now asks for the audio unchanged. Home Assistant 2026.11 is unaffected.
+
 ## 2.27.1
 
 One fix on top of 2.27.0. Pair with firmware v2.19.0 and emOS v0.11, which this controller offers. No database changes.
