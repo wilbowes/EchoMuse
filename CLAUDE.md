@@ -180,6 +180,15 @@ default strip deletes `#` heading lines from the notes):
 - **emOS** `emos-v*` → `emos-release.yml` → `init` (aarch64) as its own asset, which must keep that name (`em_releases.fetch_emos`), and `init32` (armv7a) in `emos-payload.zip`; both static. **Only an init is ever published** — an image would redistribute Amazon's kernel. The `emos-v*` prefix keeps it out of `fetch_firmware` and stamps `/etc/os-release`. EA is `emos-vX.Y-ea.N`.
 - **Controller** `controller-v*` → `controller-release.yml` → `ghcr.io/wilbowes/echomuse-controller` (amd64 + arm64). No GitHub Release: the annotation is the only copy of the notes. Newest by parsed version, never list order. The update notice is **advisory only** (`tests/test_deploy.py`).
 
+**A fault that got past our checks gets a test at the level that should have
+caught it**, in the same release, shown to fail without the fix. A save is
+tested on a new database and on ones the released code built
+(`tests/test_released_databases.py`; add a fixture per GA with
+`controller/tools/make_db_fixture.py`): replaying old migrations seeds today's
+defaults, so it is neither. **Before any EA or GA tag, run
+`tools/uat/rig.py up` on the image being tagged**: it applies the baseline,
+which is a fleet save on a new database (`run_controls.py` needs an Echo).
+
 **UAT gates GA, not EA**: full run (`tools/uat`, `docs/uat-results/<GA>.md`)
 on FireOS 5, emOS 32-bit and emOS 64-bit; a point release gets targeted
 checks in its notes instead. Echoes are named by their last four characters in
