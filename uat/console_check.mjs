@@ -288,6 +288,15 @@ await checkSave('fleet config', {
   path: '/api/global/config',
 });
 
+// The fleet settings arrive late for this one, every time. An Echo can be
+// opened before they do, and its form used to start from what was there: one
+// edit then sent one setting and dropped the rest of the section (409). It
+// failed here on main by chance after passing on its pull request (#1295).
+await page.route('**/api/global/config', async route => {
+  if (route.request().method() === 'GET') await new Promise(r => setTimeout(r, 2000));
+  await route.continue().catch(() => {}); // the page has moved on
+});
+
 // The Echo follows the fleet until its Playback section (the first one) is
 // switched to Device; handing it back afterwards is a save too.
 await checkSave("one Echo's config", {

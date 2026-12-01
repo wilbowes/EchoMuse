@@ -1591,6 +1591,16 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   // Seed from the EFFECTIVE config, not the raw stored one — see
   // effectiveConfig(). A migrated row's stored dict is not the truth.
   const [config, setConfig] = useState(() => effectiveConfig(globalConfig, device));
+  // An Echo can be opened before the fleet config has loaded. The form waits
+  // for it: seeded without it, one edit then saved a section with the rest of
+  // its settings missing. The seed and `configReady` change together, so the
+  // form never renders a partial config.
+  const [configReady, setConfigReady] = useState(!!globalConfig);
+  useEffect(() => {
+    if (configReady || !globalConfig) return;
+    setConfig(effectiveConfig(globalConfig, device));
+    setConfigReady(true);
+  }, [globalConfig]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   // Which config sections this device overrides (ids from CONFIG_SECTIONS).
@@ -2484,7 +2494,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               {/* Scoping summary. Each section below carries its own
                   Fleet/Device switch — this is just the roll-up plus a way
                   back to fully inheriting. */}
-              {isAdmin && globalConfig && (
+              {isAdmin && configReady && (
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-6)',
                   background: sections.length ? 'rgba(40,96,64,0.08)' : 'rgba(64,88,120,0.08)',
@@ -2512,7 +2522,10 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               )}
 
               {/* Config form — each stage editable only when scoped to Device */}
-              <DeviceConfigForm
+              {!configReady && (
+                <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Loading settings…</div>
+              )}
+              {configReady && <DeviceConfigForm
                 config={config}
                 onChange={(k, v) => setConf(k, v)}
                 disabled={!isAdmin}
@@ -2549,7 +2562,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     : prev.filter(s => s !== id));
                   setDirty(true);
                 }}
-              />
+              />}
 
               {isAdmin && dirty && (
                 <div style={{ display: 'flex', gap: 'var(--space-5)', marginTop: 'var(--space-12)' }}>
