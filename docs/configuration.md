@@ -807,7 +807,7 @@ Diagnostics live on the device's **Status tab** (Bluetooth proxy panel):
 scanner state, advertisements seen, nearby device count, and whether Home
 Assistant is connected and receiving.
 
-## 07 — Sendspin (Early Access)
+## 07 — Sendspin
 
 **Sendspin player** makes the Echo a [Sendspin](https://github.com/Sendspin/spec)
 player, so Music Assistant can put it in a group with other speakers and play

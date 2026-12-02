@@ -4,7 +4,7 @@
 > outcomes experienced.**
 
 > **Which target?** On the Dot, either. `unlock fireos5` leaves it on
-> FireOS 5, where the wizard installs emOS. `unlock fireos6`
+> FireOS 5, where the wizard offers emOS or FireOS with root. `unlock fireos6`
 > (firebreak's default) leaves it on FireOS 6, where the wizard offers emOS.
 > [firebreak](#unlocking-with-firebreak) moves a Dot between them. The Echo
 > 2nd gen has only `unlock fireos6`, and EchoMuse runs on it as emOS only.
@@ -140,13 +140,12 @@ from a device already in that state; it does not run the exploit.
 
 **This matters before you start, because they are not equally reversible.**
 
-- **emOS** — the flow the wizard runs. Eight steps: six that reach TWRP and work
-  there, then two over the USB serial console once emOS boots. It escrows your
+- **emOS** — the current default. Nine steps, all inside TWRP. It escrows your
   boot partition and hands you the file, then replaces that partition with an
   image built from your own kernel and device trees plus our init. The result
   runs no Amazon userspace at all. See [`emos/README.md`](../emos/README.md).
-- **FireOS** — thirteen steps. No longer offered on the wizard's first step;
-  adding `?flow=fireos` to the dashboard URL still selects it, for support.
+- **FireOS** — thirteen steps, chosen on the wizard's first step (or by
+  adding `?flow=fireos` to the dashboard URL).
   Keeps Android and adds root: the SELinux cmdline patch, Magisk, and the
   root-grant database. This is the path every device in the field took.
 
@@ -249,7 +248,8 @@ The **emOS** flow has completed end to end on hardware, but only recently and
 on a handful of devices. Its first full run against a device restored to
 genuine stock failed at four separate steps before it worked — all four were
 faults in the wizard's own checks rather than in the writes, and all four are
-fixed, but that is the maturity to price in.
+fixed, but that is the maturity to price in. If you want the better-evidenced
+path today, pick FireOS on the wizard's first step.
 
 ## Recovery
 

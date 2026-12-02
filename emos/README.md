@@ -15,7 +15,7 @@ emOS runs on both of the Echo Dot 2's kernels: FireOS 5's 64-bit one
 runs it on FireOS 6 (since 0.11). The wizard picks the matching init by
 reading your own boot image.
 
-**Status: 0.11.** The wizard's only flow, and updated over the network since
+**Status: 0.11.** The wizard's default, and updated over the network since
 0.10. A complete voice turn has run on it — wake word
 scored on-device, Home Assistant pipeline, spoken answer — along with WiFi, the
 9-channel mic array, hardware AEC, the BLE proxy, buttons, ambient light, jack
@@ -86,8 +86,8 @@ what made a day of failed boots cheap rather than frightening.
 Or use the **provisioning wizard**, which does all three from TWRP and never
 boots Android: it escrows your boot partition (and hands you the file), sends
 it to the controller to be repacked, flashes it and reads it back to check.
-The wizard installs emOS only; the old thirteen-step FireOS install is no
-longer offered and is reachable only by `?flow=fireos`, kept for support.
+The wizard defaults to emOS and offers FireOS beside it on the first step;
+`?flow=fireos` still selects the old thirteen-step FireOS install directly.
 
 ### Releasing emOS
 
@@ -457,8 +457,8 @@ cannot disagree with the file `build.sh` stamps. It prints AFTER
 `console_gate()`, so it is not a free hint to somebody who has not answered the
 password prompt.
 
-**It also constrains the wizard.** Step 7 (Reboot and Watch) decides a device
-is emOS by reading `/etc/os-release` over this console, and the banner now says "emOS" and the
+**It also constrains the wizard.** Step 8 decides a device is emOS by reading
+`/etc/os-release` over this console, and the banner now says "emOS" and the
 version too — so that check is anchored to `^ID=emos$` rather than matching the
 substring anywhere in the reply. A loose match could otherwise be satisfied by
 the banner rather than the file, which is a false positive on the one test that
