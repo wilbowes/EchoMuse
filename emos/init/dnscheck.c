@@ -22,6 +22,7 @@
 #define RESOLV_CONF  "/tmp/emos-dnscheck.resolv"
 #define DHCPCD_LEASE "/tmp/emos-dnscheck.lease"
 #define UDHCPC_DNS   "/tmp/emos-dnscheck.udhcpc"
+#define UDHCPC_BOUND "/tmp/emos-dnscheck.bound"
 #define DHCPCD_LEASE_DIR "/tmp/emos-dnscheck.d"
 #define main         init_main_unused
 
