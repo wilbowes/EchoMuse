@@ -1,7 +1,7 @@
 {
  "files": {
   "em_db.py": 3581,
-  "em_esphome.py": 3176
+  "em_esphome.py": 3200
  },
  "functions": {
   "em_barge_watcher.barge_watcher": 293,
@@ -10,7 +10,7 @@
   "em_device.Device.__init__": 391,
   "em_device_view.merge_device": 183,
   "em_esphome.EchoMuseSatellite._handle_voice_event": 225,
-  "em_esphome.EchoMuseSatellite._stream_mic_audio": 374,
+  "em_esphome.EchoMuseSatellite._stream_mic_audio": 398,
   "em_esphome.EchoMuseSatellite.handle_message": 364,
   "em_esphome.EchoMuseSatellite.run_esphome_voice_turn": 383,
   "em_ota._run_update_locked": 229,
