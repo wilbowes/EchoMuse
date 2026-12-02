@@ -47,57 +47,180 @@
 #define CACHE     "/dev/block/mmcblk0p15"
 #define USBDIR    "/sys/class/android_usb/android0"
 #define TTY       "/dev/ttyGS0"
-#define TRAIL_OFF 1024
+/* The raw trail fits in the 1024 bytes before ext4's superblock, the only
+ * part of the cache filesystem ext4 never reads or writes. Writing from 1024
+ * destroyed the superblock on every boot: biscuit's cache recovers it from a
+ * backup group, the donut's 32 MB single-group cache has none (2026-10-24). */
+#define TRAIL_RAW 1024
+/* The whole trail, once /data is mounted. */
+#ifndef TRAILFILE
+#define TRAILFILE "/data/emos/trail"
+#endif
 
 
-/* Every device node this system needs, created by hand.
+/* Device nodes, made from what the kernel says it registered.
  *
  * There is no devtmpfs on this kernel — Android's /dev is a tmpfs populated by
- * ueventd from uevents, and we do not run ueventd. Numbers were read off a
- * running FireOS device, never guessed. The firmware resolves input devices by
- * NAME via /proc/bus/input/devices, so the node numbering here only has to
- * make them openable, not meaningful: event2 is the volume button on biscuit
- * and something else entirely on other boards.
+ * ueventd from uevents, and we do not run ueventd. So we read the same thing
+ * ueventd would: every registered device has /sys/dev/{char,block}/MAJ:MIN,
+ * and its uevent gives MAJOR, MINOR, DEVNAME and, for the few that want
+ * something other than root-only, DEVMODE. That is devtmpfs's own recipe.
+ *
+ * It replaced a table of numbers read off a biscuit, which was right on
+ * biscuit and wrong everywhere else: majors such as ttyGS's are allocated at
+ * boot, so on the Echo Dot 3 ttyGS0 is 246:0 and 247:0 is the jack detector.
+ * The console's shell opened that and the USB console sat silent (41C8,
+ * 2026-10-24). The sound minors differ by board as well.
+ *
+ * A device registered after a walk has no node until the next one, so init
+ * walks again where drivers are known to appear: around the WiFi chip's
+ * bring-up, and while waiting for the console's tty. A walk only adds nodes,
+ * so repeating it is safe.
  */
-struct node { const char *path; int major, minor; };
+/* Overridable so devcheck.c can drive the walk off-target. */
+#ifndef SYSDEV
+#define SYSDEV  "/sys/dev"
+#endif
+#ifndef DEVROOT
+#define DEVROOT "/dev"
+#endif
 
-static const struct node nodes[] = {
-    { "/dev/input/event0", 13, 64 },   /* ACCDET  */
-    { "/dev/input/event1", 13, 65 },   /* mtk-kpd */
-    { "/dev/input/event2", 13, 66 },   /* keys    */
+/* SSH paths, overridable for sshcheck.c; see ssh_main(). */
+#ifndef SSH_DIR
+#define SSH_DIR    "/data/local/etc/echomuse/ssh"
+#endif
+#ifndef SSH_HOME
+#define SSH_HOME   "/run/ssh"
+#endif
+/* The login shell tinysshd is given: SSH_SH with the console's bionic env. */
+#define SSH_LOGIN  SSH_HOME "/login"
+#ifndef SSH_SAFE_TOP
+#define SSH_SAFE_TOP "/"
+#endif
+/* A bare tmpfs is 1777; tinysshd refuses keys under a dir others can write. */
+#define RUN_MOUNT_OPTS "size=4m,mode=0755"
+#ifndef SSH_PASSWD
+#define SSH_PASSWD "/etc/passwd"
+#endif
+#ifndef SSH_BIN
+#define SSH_BIN    "/sbin/tinysshd"
+#endif
+#ifndef SSH_PORT
+#define SSH_PORT   22
+#endif
+#ifndef SSH_SH
+#define SSH_SH     "/system/bin/sh"
+#endif
+#ifndef FW_MARK
+#define FW_MARK    "/run/fw-up"
+#endif
+#define SSH_POLL_S   2
+#define SSH_MAX_CONN 4
 
-    { "/dev/snd/controlC0", 116,  2 },
-    { "/dev/snd/seq",       116,  1 },
-    { "/dev/snd/timer",     116, 33 },
-    { "/dev/snd/pcmC0D0p",  116,  3 }, { "/dev/snd/pcmC0D1c",  116,  4 },
-    { "/dev/snd/pcmC0D2p",  116,  5 }, { "/dev/snd/pcmC0D2c",  116,  6 },
-    { "/dev/snd/pcmC0D3p",  116,  7 }, { "/dev/snd/pcmC0D3c",  116,  8 },
-    { "/dev/snd/pcmC0D4p",  116,  9 }, { "/dev/snd/pcmC0D4c",  116, 10 },
-    { "/dev/snd/pcmC0D5p",  116, 11 }, { "/dev/snd/pcmC0D5c",  116, 12 },
-    { "/dev/snd/pcmC0D6p",  116, 13 }, { "/dev/snd/pcmC0D6c",  116, 14 },
-    { "/dev/snd/pcmC0D7p",  116, 15 }, { "/dev/snd/pcmC0D7c",  116, 16 },
-    { "/dev/snd/pcmC0D8p",  116, 17 }, { "/dev/snd/pcmC0D9c",  116, 18 },
-    { "/dev/snd/pcmC0D10p", 116, 19 }, { "/dev/snd/pcmC0D11p", 116, 20 },
-    { "/dev/snd/pcmC0D12c", 116, 21 }, { "/dev/snd/pcmC0D13c", 116, 22 },
-    { "/dev/snd/pcmC0D14p", 116, 23 }, { "/dev/snd/pcmC0D15c", 116, 24 },
-    { "/dev/snd/pcmC0D16c", 116, 25 }, { "/dev/snd/pcmC0D17p", 116, 26 },
-    { "/dev/snd/pcmC0D17c", 116, 27 }, { "/dev/snd/pcmC0D18p", 116, 28 },
-    { "/dev/snd/pcmC0D19p", 116, 29 }, { "/dev/snd/pcmC0D20p", 116, 30 },
-    { "/dev/snd/pcmC0D21p", 116, 31 }, { "/dev/snd/pcmC0D21c", 116, 34 },
-    { "/dev/snd/pcmC0D22p", 116, 35 }, { "/dev/snd/pcmC0D22c", 116, 36 },
-    { "/dev/snd/pcmC0D23p", 116, 37 }, /* speaker */
-    { "/dev/snd/pcmC0D24c", 116, 38 }, /* the 9-channel mic array */
-    { "/dev/snd/pcmC0D25p", 116, 39 },
+/* Where one uevent's node goes and what it is. 0 on success; -1 for a device
+ * with no node, or a name we refuse to turn into a path. */
+static int uevent_node(const char *ev, int block, char *path, size_t plen,
+                       unsigned *maj, unsigned *min, mode_t *mode)
+{
+    int have_maj = 0, have_min = 0;
+    const char *name = NULL;
+    size_t nlen = 0;
+    *mode = 0600;
+    for (const char *l = ev; *l; ) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        if (len > 6 && !strncmp(l, "MAJOR=", 6)) {
+            *maj = (unsigned)strtoul(l + 6, NULL, 10);
+            have_maj = 1;
+        } else if (len > 6 && !strncmp(l, "MINOR=", 6)) {
+            *min = (unsigned)strtoul(l + 6, NULL, 10);
+            have_min = 1;
+        } else if (len > 8 && !strncmp(l, "DEVNAME=", 8)) {
+            name = l + 8;
+            nlen = len - 8;
+        } else if (len > 8 && !strncmp(l, "DEVMODE=", 8)) {
+            unsigned long m = strtoul(l + 8, NULL, 8);
+            if (m <= 0777)
+                *mode = (mode_t)m;
+        }
+        l += len + (e ? 1 : 0);
+    }
+    if (!have_maj || !have_min || !name || !nlen)
+        return -1;
+    /* The name becomes a path under /dev, so it may not climb out of it. */
+    if (name[0] == '/')
+        return -1;
+    for (size_t i = 0; i < nlen; i++) {
+        if (name[i] <= ' ' || name[i] > '~')
+            return -1;
+        if (name[i] == '.' && (i == 0 || name[i - 1] == '/') &&
+            i + 1 < nlen && name[i + 1] == '.' &&
+            (i + 2 == nlen || name[i + 2] == '/'))
+            return -1;
+    }
+    int n = snprintf(path, plen, "%s/%s%.*s", DEVROOT, block ? "block/" : "",
+                     (int)nlen, name);
+    return n > 0 && (size_t)n < plen ? 0 : -1;
+}
 
-    /* MediaTek combo chip (WiFi + BT). wmtdetect is registered by the kernel
-     * at boot; the other three chrdevs do not exist until wmt_loader has
-     * detected the chip, but a node is only a pair of numbers, so creating
-     * them up front is harmless and keeps all the numbering in one table. */
-    { "/dev/wmtdetect", 154, 0 },
-    { "/dev/stpwmt",    190, 0 },
-    { "/dev/wmtWifi",   153, 0 },
-    { "/dev/stpbt",     192, 0 },
-};
+/* mkdir -p for the directories above a node, e.g. /dev/snd. */
+static void mkparents(const char *path)
+{
+    char d[160];
+    snprintf(d, sizeof d, "%s", path);
+    for (char *s = d + 1; *s; s++) {
+        if (*s != '/')
+            continue;
+        *s = 0;
+        mkdir(d, 0755);
+        *s = '/';
+    }
+}
+
+/* Make a node for every registered device that lacks one. Returns how many
+ * were made. */
+static int mknodes(void)
+{
+    static const char *const kinds[] = { "char", "block" };
+    int made = 0;
+    /* mknod's mode is masked by the umask: under 022 /dev/null comes out 0644,
+     * which is how dhcpcd's hook script once could not write to it. The mask
+     * is put back afterwards because every child inherits it, and a PID 1
+     * left at 0 made the syslog and anything a shell created world-writable. */
+    mode_t old = umask(0);
+    for (int k = 0; k < 2; k++) {
+        char dir[64];
+        snprintf(dir, sizeof dir, "%s/%s", SYSDEV, kinds[k]);
+        DIR *d = opendir(dir);
+        if (!d)
+            continue;
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            if (de->d_name[0] == '.')
+                continue;
+            char p[160], ev[512], path[160];
+            snprintf(p, sizeof p, "%s/%s/uevent", dir, de->d_name);
+            int fd = open(p, O_RDONLY);
+            if (fd < 0)
+                continue;
+            ssize_t n = read(fd, ev, sizeof ev - 1);
+            close(fd);
+            if (n <= 0)
+                continue;
+            ev[n] = 0;
+            unsigned ma, mi;
+            mode_t mode;
+            if (uevent_node(ev, k, path, sizeof path, &ma, &mi, &mode))
+                continue;
+            mkparents(path);
+            if (mknod(path, (k ? S_IFBLK : S_IFCHR) | mode, makedev(ma, mi)) == 0)
+                made++;
+        }
+        closedir(d);
+    }
+    umask(old);
+    return made;
+}
 
 /* ── The boot progress ring ──────────────────────────────────────────────────
  *
@@ -140,12 +263,61 @@ static const struct node nodes[] = {
  * 1 for seconds at a time. The parent only ever publishes the stage it has
  * reached into shared memory; it never writes a frame while the child lives.
  */
-/* Overridable so the ring animation can be rendered and checked off-target;
- * see emos/init/ringsim.c. */
-#ifndef LEDDIR
-#define LEDDIR "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"
-#endif
+/* Found by the i2c device's name, as the firmware finds it (device/pkg/board
+ * I2CDevice): biscuit's sits at 11007000.i2c, the donut's at
+ * platform/soc/11009000.i2c, and a path that misses leaves the kernel's own
+ * animation running for ever. Biscuit's path is the fallback.
+ *
+ * LEDDIR is overridable so the ring animation can be rendered and checked
+ * off-target (emos/init/ringsim.c); defined, it is used as given. */
+#define LED_DRIVER  "is31fl3236"
+#define LED_FALLBACK "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"
 #define LED_N  12
+
+static char led_dir_buf[256];
+
+/* Resolved once, in led_claim before the animator forks, so both share it. */
+static const char *led_dir(void)
+{
+    if (led_dir_buf[0])
+        return led_dir_buf;
+#ifdef LEDDIR
+    snprintf(led_dir_buf, sizeof led_dir_buf, "%s", LEDDIR);
+#else
+    int found = 0;
+    DIR *d = opendir("/sys/bus/i2c/devices");
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        char p[256], name[64];
+        snprintf(p, sizeof p, "/sys/bus/i2c/devices/%s/name", e->d_name);
+        int fd = open(p, O_RDONLY);
+        if (fd < 0)
+            continue;
+        ssize_t n = read(fd, name, sizeof name - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        name[n] = 0;
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, LED_DRIVER) == 0 && !found++)
+            snprintf(led_dir_buf, sizeof led_dir_buf,
+                     "/sys/bus/i2c/devices/%s", e->d_name);
+    }
+    if (d)
+        closedir(d);
+    if (found != 1)
+        snprintf(led_dir_buf, sizeof led_dir_buf, "%s", LED_FALLBACK);
+#endif
+    return led_dir_buf;
+}
+
+/* led_dir()/leaf, for the four attributes the ring is driven through. */
+static int led_open(const char *leaf, int flags)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", led_dir(), leaf);
+    return open(p, flags);
+}
 
 /* Defined further down; declared here so the orbit probe and the stage marks
  * can record into the boot trail and the network log. */
@@ -196,9 +368,12 @@ static long mono_ms(void);
  * the orbit ever needs re-measuring, on this board or another. */
 #define ORBIT_PROBE 0
 
-/* The orbit's ring, which is also what the tail repaints it with. */
-static const unsigned char C_ORBIT[3]  = { 0x00, 0x00, 0xFF };
-static const unsigned char C_HEAD[3]   = { 0x00, 0xFF, 0xFF }; /* the orbit's head */
+/* The orbit's ring, which is also what the tail repaints it with. Biscuit's
+ * kernel draws these; the donut's draws 0000C1 and 00FFC1 (41C8,
+ * 2026-10-25), so led_claim reads both off the orbit it is taking over
+ * (orbit_learn) and these are what is used when there is none to read. */
+static unsigned char C_ORBIT[3]  = { 0x00, 0x00, 0xFF };
+static unsigned char C_HEAD[3]   = { 0x00, 0xFF, 0xFF }; /* the orbit's head */
 static const unsigned char C_FAIL[3]   = { 0xFF, 0x00, 0x00 };
 static const unsigned char C_AMBER[3]  = { 0xFF, 0x60, 0x00 };
 /* Cyan is already full on two channels, so the only way UP is toward white —
@@ -265,7 +440,7 @@ static void led_write(const unsigned char f[LED_N][3])
         puthex(hex + p * 6 + 2, f[i][1]);
         puthex(hex + p * 6 + 4, f[i][2]);
     }
-    int fd = open(LEDDIR "/frame", O_WRONLY);
+    int fd = led_open("frame", O_WRONLY);
     if (fd < 0)
         return;
     write(fd, hex, sizeof hex);
@@ -391,10 +566,16 @@ static void anim_render(int head_q, int still, int failed, int trail)
      * the first version of this — put the tail and the ground two shades of
      * the same blue apart, and on the device that read as no progress bar at
      * all (Wil, from video, 2026-09-05). The handover is covered by fading the
-     * ring out rather than by keeping it lit; see anim_handover. */
+     * ring out rather than by keeping it lit; see anim_handover.
+     *
+     * The trail includes segment i itself: once the head is past the midpoint
+     * that segment is the far one, taking the head's glow over whatever is
+     * beneath it. Over dark it faded to black and blinked back on as trail
+     * when the head reached the next segment; over the trail it fades straight
+     * down to blue. While the head is nearer, i is drawn as the head anyway. */
     int i = head_q / SUB, fr = head_q % SUB;
     for (int p = 0; p < LED_N; p++) {
-        if (trail && p < i)
+        if (trail && p <= i)
             memcpy(f[p], C_ORBIT, 3);
         else
             memset(f[p], 0, 3);
@@ -420,42 +601,76 @@ static void anim_render(int head_q, int still, int failed, int trail)
     led_write(f);
 }
 
-/* Where the kernel's orbit had got to, in logical positions, so ours can carry
- * on from there instead of jumping to the bottom. The head is whichever single
- * segment is not the ground colour; anything else — a dark ring, a frame
- * already claimed by somebody, two lit segments — is not an orbit we can join,
- * and returns -1 to start at the bottom as before. */
-static int orbit_head_pos(void)
+static int hexval(char c)
 {
-    int fd = open(LEDDIR "/frame", O_RDONLY);
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Read the ring as 12 physical RGB triplets; 0 when `frame` cannot be read or
+ * is not 72 hex digits. */
+static int frame_read(unsigned char f[LED_N][3])
+{
+    int fd = led_open("frame", O_RDONLY);
     if (fd < 0)
-        return -1;
+        return 0;
     char b[LED_N * 6 + 8];
     int n = read(fd, b, sizeof b - 1);
     close(fd);
     if (n < LED_N * 6)
-        return -1;
-
-    char want[6];
-    puthex(want,     C_ORBIT[0]);
-    puthex(want + 2, C_ORBIT[1]);
-    puthex(want + 4, C_ORBIT[2]);
-
-    int found = -1, count = 0;
-    for (int L = 0; L < LED_N; L++) {
-        int p = (LED_BOTTOM + LED_DIR * L) % LED_N;
-        if (p < 0)
-            p += LED_N;
-        int same = 1;
-        for (int k = 0; k < 6; k++) {
-            char a = b[p * 6 + k], w = want[k];
-            if (a >= 'a' && a <= 'f') a -= 32;   /* the kernel prints lower */
-            if (w >= 'a' && w <= 'f') w -= 32;
-            if (a != w) { same = 0; break; }
-        }
-        if (!same) { found = L; count++; }
+        return 0;
+    for (int i = 0; i < LED_N * 3; i++) {
+        int hi = hexval(b[i * 2]), lo = hexval(b[i * 2 + 1]);
+        if (hi < 0 || lo < 0)
+            return 0;
+        f[i / 3][i % 3] = (unsigned char)(hi << 4 | lo);
     }
-    return count == 1 ? found : -1;
+    return 1;
+}
+
+/* The kernel's orbit is eleven segments of one colour and one of another.
+ * Returns the PHYSICAL index of the odd one out, or -1 for anything else — a
+ * dark ring, a frame already claimed by somebody, two lit segments. */
+static int orbit_odd_one(const unsigned char f[LED_N][3])
+{
+    /* The ground is whichever colour two of the first three share. */
+    int g = memcmp(f[0], f[1], 3) == 0 || memcmp(f[0], f[2], 3) == 0 ? 0 : 1;
+    int odd = -1, count = 0;
+    for (int p = 0; p < LED_N; p++)
+        if (memcmp(f[p], f[g], 3) != 0) { odd = p; count++; }
+    return count == 1 ? odd : -1;
+}
+
+/* Take the orbit's two colours off the ring itself, so the continuation is
+ * drawn in whatever blues this board's kernel uses. */
+static void orbit_learn(void)
+{
+    unsigned char f[LED_N][3];
+    if (!frame_read(f))
+        return;
+    int odd = orbit_odd_one(f);
+    if (odd < 0)
+        return;
+    memcpy(C_HEAD, f[odd], 3);
+    memcpy(C_ORBIT, f[(odd + 1) % LED_N], 3);
+    note("orbit colours %02x%02x%02x head %02x%02x%02x\n", C_ORBIT[0],
+         C_ORBIT[1], C_ORBIT[2], C_HEAD[0], C_HEAD[1], C_HEAD[2]);
+}
+
+/* Where the kernel's orbit had got to, in logical positions, so ours can carry
+ * on from there instead of jumping to the bottom; -1 when there is no orbit
+ * to join, which starts at the bottom as before. */
+static int orbit_head_pos(void)
+{
+    unsigned char f[LED_N][3];
+    if (!frame_read(f))
+        return -1;
+    int p = orbit_odd_one(f);
+    if (p < 0)
+        return -1;
+    return ((p - LED_BOTTOM) * LED_DIR % LED_N + LED_N) % LED_N;
 }
 
 /* Boot complete: close the ring, fill both sides from the bottom to the top,
@@ -559,9 +774,9 @@ static void anim_claim(void)
             break;
         usleep(20000);
     }
-    int fd = open(LEDDIR "/boot_animation", O_WRONLY);
+    int fd = led_open("boot_animation", O_WRONLY);
     if (fd >= 0) { write(fd, "0", 1); close(fd); }
-    fd = open(LEDDIR "/led_current", O_WRONLY);
+    fd = led_open("led_current", O_WRONLY);
     if (fd >= 0) { write(fd, "3", 1); close(fd); }
 }
 
@@ -637,7 +852,7 @@ static void orbit_probe(void)
 {
 #if ORBIT_PROBE
     for (int i = 0; i < 10; i++) {
-        int fd = open(LEDDIR "/frame", O_RDONLY);
+        int fd = led_open("frame", O_RDONLY);
         if (fd < 0) {
             note("orbit probe: frame unreadable errno=%d\n", errno);
             return;
@@ -663,6 +878,8 @@ static void orbit_probe(void)
 static void led_claim(void)
 {
     main_pid = getpid();
+    note("led ring at %s\n", led_dir());
+    orbit_learn();
     orbit_probe();
     note("orbit head at %d\n", orbit_head_pos());
 
@@ -751,6 +968,10 @@ static void netlog(const char *fmt, ...);
 static int  readint(const char *path);
 
 /* Overridable so trialcheck.c can point them at files and run off-target. */
+/* boot_a_x, so emOS can reflash itself over the network. It is also the
+ * recovery target, so verify any write to it by dropping caches and reading
+ * BACK — a dd here can complete at page-cache speed, verify against that same
+ * cache, and be lost on the next reboot. Real writes run at about 9MB/s. */
 #ifndef BOOTDEV
 #define BOOTDEV   "/dev/block/mmcblk0p10"
 #endif
@@ -1065,6 +1286,12 @@ static long mono_ms(void)
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
+/* The trail file, open from /data's mount to the shutdown. Kept at its full
+ * size so that each line is one pwrite and an fdatasync with no change of
+ * size: one data block per line, no journal commit, which matters to an eMMC
+ * that cannot be replaced. */
+static int trail_fd = -1;
+
 static void note(const char *fmt, ...)
 {
     char line[256];
@@ -1080,12 +1307,47 @@ static void note(const char *fmt, ...)
     n += p;
     if (n > (int)sizeof line - 1)
         n = sizeof line - 1;
-    if (trail_len + n + 1 < sizeof trail) {
-        memcpy(trail + trail_len, line, n);
-        trail_len += n;
-        trail[trail_len] = 0;
+    /* Full: nothing new to write, so nothing is written. */
+    if (trail_len + n + 1 >= sizeof trail)
+        return;
+    size_t off = trail_len;
+    memcpy(trail + trail_len, line, n);
+    trail_len += n;
+    trail[trail_len] = 0;
+
+    /* The raw 1024 is zeroed by the first line of each boot, so a shorter
+     * trail never leaves an earlier boot's tail to be misread; after that each
+     * line is written at its own offset until the 1024 is full. */
+    static int raw_fresh;
+    if (!raw_fresh) {
+        char raw[TRAIL_RAW] = { 0 };
+        memcpy(raw, trail, trail_len < TRAIL_RAW ? trail_len : TRAIL_RAW);
+        write_at(0, raw, sizeof raw);
+        raw_fresh = 1;
+    } else if (off < TRAIL_RAW) {
+        write_at(off, line, off + n <= TRAIL_RAW ? (size_t)n : TRAIL_RAW - off);
     }
-    write_at(TRAIL_OFF, trail, trail_len);
+    if (trail_fd >= 0) {
+        if (pwrite(trail_fd, line, n, off) == n)
+            fdatasync(trail_fd);
+    }
+}
+
+/* Called once /data is mounted. The file is opened without O_TRUNC and
+ * rewritten whole at its fixed size, so after the first boot it keeps the
+ * blocks it already has. */
+static void trail_open(void)
+{
+    mkdir("/data/emos", 0755);
+    int fd = open(TRAILFILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return;
+    if (pwrite(fd, trail, sizeof trail, 0) != (ssize_t)sizeof trail) {
+        close(fd);
+        return;
+    }
+    fsync(fd);
+    trail_fd = fd;
 }
 
 static int wr(const char *path, const char *val)
@@ -1295,6 +1557,50 @@ static const char *serialno(void)
     return buf;
 }
 
+/* Which board this is: Amazon's idme product id, the identity the firmware
+ * uses too (device/pkg/board), because the device tree reads MT8163 on every
+ * product. Matched exactly, with serial_copy's rules for idme's trailing NUL.
+ * Anything else is biscuit, which every emOS image before radar assumed. */
+#define RADAR_TYPE_ID "A7WXQPH584YP"
+#define DONUT_TYPE_ID "A32DOYMUN6DTXA"
+
+enum board { BOARD_BISCUIT, BOARD_RADAR, BOARD_DONUT };
+
+static int idme_type_is(const char *raw, const char *id)
+{
+    char got[32];
+    return serial_copy(raw, got, sizeof got) && strcmp(got, id) == 0;
+}
+
+static enum board board_of(const char *raw)
+{
+    if (idme_type_is(raw, RADAR_TYPE_ID))
+        return BOARD_RADAR;
+    if (idme_type_is(raw, DONUT_TYPE_ID))
+        return BOARD_DONUT;
+    return BOARD_BISCUIT;
+}
+
+static enum board board(void)
+{
+    static int known;
+    static enum board b;
+    if (known)
+        return b;
+    known = 1;
+    char raw[64];
+    int fd = open("/proc/idme/device_type_id", O_RDONLY);
+    if (fd < 0)
+        return b;
+    ssize_t n = read(fd, raw, sizeof raw - 1);
+    close(fd);
+    if (n <= 0)
+        return b;
+    raw[n] = 0;
+    b = board_of(raw);
+    return b;
+}
+
 static void usbwr(const char *leaf, const char *val)
 {
     char p[256];
@@ -1491,46 +1797,253 @@ static int run_wait(char *const argv[])
     return st;
 }
 
-/* Write /etc/resolv.conf pointing at the default gateway.
+/* /etc/resolv.conf from the DHCP lease (#1066).
  *
  * The device has NO working DNS otherwise: FireOS keeps resolvers in Android
  * properties rather than a file, there is no /system/etc/resolv.conf at all,
  * and dhcpcd's "could not set property" lines are it failing to publish them
- * to a property service we do not run. Nothing noticed for a long time because
- * EchoMuse finds its controller over mDNS and connects by IP.
+ * to a property service we do not run.
  *
- * The gateway is an ASSUMPTION, not a lease value: parsing dhcpcd's binary
- * lease would be the correct source, and on the overwhelming majority of home
- * networks the router that served DHCP is also the resolver. Stated here so
- * that whoever hits the exception knows exactly which line lied to them.
+ * The servers come from the lease, DHCP option 6 (RFC 2132 3.8), from
+ * whichever client this layout runs: Amazon's dhcpcd keeps the raw DHCPACK in
+ * DHCPCD_LEASE, and the udhcpc hook writes $dns to UDHCPC_DNS. The gateway is
+ * used only when the lease names no server, as before #1066, where it was
+ * always used and a network whose router serves no DNS resolved nothing.
+ * init is the one writer; update_resolv() runs every turn of net_main's loop,
+ * so a renewal or a WiFi change reaches the file within one turn.
  */
+#ifndef RESOLV_CONF
+#define RESOLV_CONF  "/etc/resolv.conf"
+#endif
+#ifndef DHCPCD_LEASE
+#define DHCPCD_LEASE "/data/misc/dhcp/dhcpcd-wlan0.lease"
+#endif
+#ifndef UDHCPC_DNS
+#define UDHCPC_DNS   "/run/udhcpc-dns"
+#endif
+/* Made by the hook on bound/renew, removed before each udhcpc start: whether
+ * THIS client got a lease. has_ip() cannot say -- the address of the network
+ * before a WiFi change stays on wlan0 until a new lease replaces it. */
+#ifndef UDHCPC_BOUND
+#define UDHCPC_BOUND "/run/udhcpc-bound"
+#endif
+#ifndef DHCPCD_LEASE_DIR
+#define DHCPCD_LEASE_DIR "/data/misc/dhcp"
+#endif
+#define AID_DHCP 1014
+
+/* The directory dhcpcd keeps DHCPCD_LEASE in, as Android's init.rc makes it
+ * (`mkdir /data/misc/dhcp 0770 dhcp dhcp`). Nothing else makes it under emOS,
+ * and the wizard wipes /data, so on a fresh install dhcpcd (which drops to the
+ * dhcp user) had nowhere to write a lease and the DNS fell back to the gateway
+ * silently -- seen on C95. Writes only what differs: a chown to the same owner
+ * still dirties the inode, and this runs every boot (eMMC wear). */
+static int lease_dir_ready(const char *dir, uid_t uid, gid_t gid)
+{
+    struct stat sb;
+    if (stat(dir, &sb) != 0) {
+        if (mkdir(dir, 0770) != 0 || stat(dir, &sb) != 0)
+            return -1;
+    }
+    if (!S_ISDIR(sb.st_mode))
+        return -1;
+    if ((sb.st_uid != uid || sb.st_gid != gid) && chown(dir, uid, gid) != 0)
+        return -1;
+    if ((sb.st_mode & 07777) != 0770 && chmod(dir, 0770) != 0)
+        return -1;
+    return 0;
+}
+/* MAXNS in bionic, musl and glibc: a fourth nameserver line is ignored. */
+#define RESOLV_MAXNS 3
+
 static char gwip[32];
 
-static void write_resolv_conf(void)
+/* Append an address to ns[] unless it is unusable or already there. */
+static int add_ns(uint32_t *ns, int n, int max, const unsigned char *a)
+{
+    uint32_t v = (uint32_t)a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3];
+    if (v == 0 || v == 0xffffffffu || n >= max)
+        return n;
+    for (int i = 0; i < n; i++)
+        if (ns[i] == v)
+            return n;
+    ns[n] = v;
+    return n + 1;
+}
+
+/* Collect option `code` from one area of a DHCP message, concatenating
+ * repeated instances (RFC 3396). Returns the new length of buf, or -1 for an
+ * option that runs past the end of the area. *overload picks up option 52. */
+static int dhcp_area(const unsigned char *a, size_t len, int code,
+                     unsigned char *buf, int have, int cap, int *overload)
+{
+    size_t i = 0;
+    while (i < len) {
+        int t = a[i];
+        if (t == 0) { i++; continue; }          /* pad */
+        if (t == 255) break;                    /* end */
+        if (i + 1 >= len || i + 2 + a[i + 1] > len)
+            return -1;
+        int l = a[i + 1];
+        if (t == code) {
+            if (have + l > cap)
+                return -1;
+            memcpy(buf + have, a + i + 2, l);
+            have += l;
+        } else if (t == 52 && overload && l == 1) {
+            *overload = a[i + 2];
+        }
+        i += 2 + l;
+    }
+    return have;
+}
+
+/* The DNS servers in a raw DHCP reply (RFC 2131 message, RFC 2132 option 6),
+ * at most max, in the order given. Options are read from the options field,
+ * then file and sname when option 52 overloads them (RFC 3396 7's order).
+ * Anything malformed reads as no servers, so the caller falls back. */
+static int lease_dns(const unsigned char *b, size_t n, uint32_t *ns, int max)
+{
+    static const unsigned char magic[4] = { 99, 130, 83, 99 };
+    if (n < 240 || b[0] != 2 || memcmp(b + 236, magic, 4) != 0)
+        return 0;
+    unsigned char buf[255 * 3];
+    int overload = 0;
+    int have = dhcp_area(b + 240, n - 240, 6, buf, 0, sizeof buf, &overload);
+    if (have >= 0 && (overload & 1))
+        have = dhcp_area(b + 108, 128, 6, buf, have, sizeof buf, NULL);
+    if (have >= 0 && (overload & 2))
+        have = dhcp_area(b + 44, 64, 6, buf, have, sizeof buf, NULL);
+    if (have <= 0 || have % 4)
+        return 0;
+    int c = 0;
+    for (int i = 0; i < have; i += 4)
+        c = add_ns(ns, c, max, buf + i);
+    return c;
+}
+
+/* The servers in udhcpc's $dns: dotted quads separated by spaces. A token
+ * that is not exactly a.b.c.d is skipped. */
+static int text_dns(const char *s, uint32_t *ns, int max)
+{
+    int c = 0;
+    while (*s) {
+        while (*s == ' ' || *s == '\t' || *s == '\n')
+            s++;
+        if (!*s)
+            break;
+        unsigned char a[4];
+        int ok = 1, k = 0;
+        for (; k < 4 && ok; k++) {
+            int v = 0, d = 0;
+            while (*s >= '0' && *s <= '9' && d < 4) { v = v * 10 + (*s++ - '0'); d++; }
+            if (d == 0 || d > 3 || v > 255) ok = 0;
+            a[k] = (unsigned char)v;
+            if (k < 3) { if (*s == '.') s++; else ok = 0; }
+        }
+        if (ok && (*s == 0 || *s == ' ' || *s == '\t' || *s == '\n'))
+            c = add_ns(ns, c, max, a);
+        while (*s && *s != ' ' && *s != '\t' && *s != '\n')
+            s++;
+    }
+    return c;
+}
+
+/* resolv.conf's text: the lease's servers, else the gateway, else nothing. */
+static int resolv_text(const uint32_t *ns, int n, const char *gw, char *out, size_t sz)
+{
+    size_t o = 0;
+    out[0] = 0;
+    for (int i = 0; i < n && o < sz; i++)
+        o += snprintf(out + o, sz - o, "nameserver %u.%u.%u.%u\n",
+                      ns[i] >> 24, (ns[i] >> 16) & 0xff, (ns[i] >> 8) & 0xff, ns[i] & 0xff);
+    if (n == 0 && gw[0])
+        o += snprintf(out + o, sz - o, "nameserver %s\n", gw);
+    return o < sz ? (int)o : -1;
+}
+
+static void read_gateway(char *out, size_t sz)
 {
     FILE *f = fopen("/proc/net/route", "r");
+    out[0] = 0;
     if (!f)
         return;
     char line[256], iface[32];
     unsigned dest, gw;
     while (fgets(line, sizeof line, f)) {
         if (sscanf(line, "%31s %x %x", iface, &dest, &gw) == 3 && dest == 0 && gw) {
-            snprintf(gwip, sizeof gwip, "%u.%u.%u.%u",
+            snprintf(out, sz, "%u.%u.%u.%u",
                      gw & 0xff, (gw >> 8) & 0xff, (gw >> 16) & 0xff, (gw >> 24) & 0xff);
             break;
         }
     }
     fclose(f);
-    if (!gwip[0])
+}
+
+/* dhcpcd's lease survives reboots in /data, so the one there at boot may be
+ * another network's. It is believed only once dhcpcd has rewritten it. */
+static struct stat lease_at_boot;
+static int lease_at_boot_ok;
+
+static void lease_snapshot(void)
+{
+    lease_at_boot_ok = stat(DHCPCD_LEASE, &lease_at_boot) == 0;
+}
+
+static int lease_fresh(const struct stat *st)
+{
+    return !lease_at_boot_ok || st->st_ino != lease_at_boot.st_ino
+        || st->st_size != lease_at_boot.st_size
+        || st->st_mtime != lease_at_boot.st_mtime;
+}
+
+/* The servers this boot's lease names, from either client. */
+static int current_dns(uint32_t *ns, int max)
+{
+    char txt[512];
+    int fd = open(UDHCPC_DNS, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t r = read(fd, txt, sizeof txt - 1);
+        close(fd);
+        txt[r > 0 ? r : 0] = 0;
+        return text_dns(txt, ns, max);
+    }
+    struct stat st;
+    if (stat(DHCPCD_LEASE, &st) != 0 || !lease_fresh(&st))
+        return 0;
+    unsigned char b[4096];
+    fd = open(DHCPCD_LEASE, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    ssize_t r = read(fd, b, sizeof b);
+    close(fd);
+    return r > 0 ? lease_dns(b, (size_t)r, ns, max) : 0;
+}
+
+/* Rewrite resolv.conf when what it should say has changed. /etc is the
+ * ramdisk, but an unchanged file is still left alone. */
+static void update_resolv(void)
+{
+    static char last[256];
+    uint32_t ns[RESOLV_MAXNS];
+    int n = current_dns(ns, RESOLV_MAXNS);
+    /* gwip is also ntpd's server, so a turn with no route keeps the last. */
+    char gw[32];
+    read_gateway(gw, sizeof gw);
+    if (gw[0])
+        memcpy(gwip, gw, sizeof gwip);
+    char want[256];
+    if (resolv_text(ns, n, gw, want, sizeof want) <= 0 || strcmp(want, last) == 0)
         return;
-    int fd = open("/etc/resolv.conf", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(RESOLV_CONF ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         return;
-    char buf[64];
-    int n = snprintf(buf, sizeof buf, "nameserver %s\n", gwip);
-    write(fd, buf, n);
+    ssize_t w = write(fd, want, strlen(want));
     close(fd);
-    netlog("resolv.conf nameserver %s\n", gwip);
+    if (w != (ssize_t)strlen(want) || rename(RESOLV_CONF ".tmp", RESOLV_CONF) != 0)
+        return;
+    memcpy(last, want, sizeof last);
+    netlog("resolv.conf from %s: %s", n ? "the lease" : "the gateway", want);
 }
 
 /* Outbound-only packet filter, applied BEFORE the interface comes up.
@@ -1561,7 +2074,7 @@ static void write_resolv_conf(void)
  *   - udp sport 5353: mDNS responses. The device FINDS ITS CONTROLLER this
  *     way, so dropping these is a device that boots perfectly and never
  *     connects to anything. Tested by killing the server and watching it
- *     rediscover: "mDNS: found Clara server at 10.10.1.81:8767".
+ *     rediscover: "mDNS: found Clara server at 192.0.2.81:8767".
  *
  * ICMP is allowed deliberately. It is not attack surface in any meaningful
  * sense and ping is the cheapest way to tell whether a device is alive — the
@@ -1682,6 +2195,18 @@ static int ifup(const char *name)
 #define WMT_STP_BTIF_FULL 0x3
 #define WMT_FM_COMM       0x2
 #define WMT_HIF_ARG       ((WMT_FM_COMM << 4) | WMT_STP_BTIF_FULL)
+
+/* Radar's kernel also wants what Amazon's radar launcher sends, captured from
+ * it with an ioctl shim in #687 and confirmed there on two units: the chip id
+ * on /dev/wmtdetect first, then three calls on stpwmt after SET_STP_MODE.
+ * Without them SET_STP_MODE succeeds, the HIF stays unset and the wmtWifi
+ * write fails EIO. Names from MediaTek's wmt_dev.c and wmt_detect.c. */
+#define WMT_DETECT_IOC_MAGIC        'w'
+#define WMT_DETECT_SET_CHIP_ID      _IOW(WMT_DETECT_IOC_MAGIC, 1, int)
+#define WMT_IOCTL_LPBK_POWER_CTRL   _IOW(WMT_IOC_MAGIC, 7, int)
+#define WMT_IOCTL_SET_LAUNCHER_KILL _IOW(WMT_IOC_MAGIC, 13, int)
+#define WMT_IOCTL_COREDUMP_CTRL     _IOW(WMT_IOC_MAGIC, 24, int)
+#define RADAR_CHIP_ID               0x8163
 
 #define WMT_PATCH_MAX 8
 
@@ -1816,8 +2341,12 @@ static void wmt_daemon(int fd, const char *dir)
         }
         char cmd[64] = { 0 };
         ssize_t n = read(fd, cmd, sizeof cmd - 1);
-        if (n <= 0)
+        if (n <= 0) {
+            /* Readable with nothing to read: radar's stpwmt does this while
+             * the chip is between power cycles. Without the pause it spins. */
+            usleep(50000);
             continue;
+        }
         cmd[n] = '\0';
         if (!strncmp(cmd, "srh_patch", 9)) {
             int got = wmt_answer_patches(fd, dir);
@@ -1834,9 +2363,20 @@ static void wmt_daemon(int fd, const char *dir)
     }
 }
 
-/* Configure the HIF and fork the daemon. Returns 0 when the HIF took. */
-static int wmt_bringup(const char *patch_dir)
+/* Configure the HIF and fork the daemon. Returns 0 when the HIF took.
+ *
+ * On radar the daemon is forked FIRST, because the power-on its setup calls
+ * start asks for patches before they return, and nobody would answer. */
+static int wmt_bringup(const char *patch_dir, int radar)
 {
+    if (radar) {
+        int det = open("/dev/wmtdetect", O_RDWR);
+        int r = det < 0 ? -1 : ioctl(det, WMT_DETECT_SET_CHIP_ID, RADAR_CHIP_ID);
+        netlog("wmt: radar chip id 0x%x rc=%d errno=%d\n", RADAR_CHIP_ID, r,
+               r ? errno : 0);
+        if (det >= 0)
+            close(det);
+    }
     int fd = open("/dev/stpwmt", O_RDWR);
     if (fd < 0) {
         netlog("wmt: open /dev/stpwmt failed errno=%d\n", errno);
@@ -1845,16 +2385,32 @@ static int wmt_bringup(const char *patch_dir)
     if (ioctl(fd, WMT_IOCTL_SET_PATCH_NAME, patch_dir) < 0)
         netlog("wmt: SET_PATCH_NAME failed errno=%d\n", errno);
 
+    pid_t p = -1;
+    if (radar && (p = fork()) == 0) {
+        wmt_daemon(fd, patch_dir);
+        _exit(0);
+    }
+
     int r = ioctl(fd, WMT_IOCTL_SET_STP_MODE, WMT_HIF_ARG);
     netlog("wmt: SET_STP_MODE(0x%x) rc=%d errno=%d\n",
            WMT_HIF_ARG, r, r ? errno : 0);
     if (r < 0) {
+        if (p > 0)
+            kill(p, SIGKILL);
         close(fd);
         return -1;
     }
 
-    pid_t p = fork();
-    if (p == 0) {
+    if (radar) {
+        /* LPBK_POWER_CTRL takes a POINTER: given the value it runs the whole
+         * power-on and then fails the copy-out with EFAULT (#687). */
+        int zero = 0, one = 1;
+        int c = ioctl(fd, WMT_IOCTL_COREDUMP_CTRL, zero);
+        int k = ioctl(fd, WMT_IOCTL_SET_LAUNCHER_KILL, zero);
+        int l = ioctl(fd, WMT_IOCTL_LPBK_POWER_CTRL, &one);
+        netlog("wmt: radar setup coredump=%d launcher=%d power=%d errno=%d\n",
+               c, k, l, errno);
+    } else if ((p = fork()) == 0) {
         wmt_daemon(fd, patch_dir);
         _exit(0);
     }
@@ -1888,6 +2444,61 @@ static const char *wpa_conf(void)
     if (access(ANDROID_WPA_CONF, R_OK) == 0)
         return ANDROID_WPA_CONF;
     return NULL;
+}
+
+/* A WiFi change the firmware never confirmed (device/internal/wifi): its
+ * marker, and the old conf it backed up beside the one it wrote (ours; the
+ * second path is where firmware before 2026-11 put it).
+ *
+ * The firmware undoes an unconfirmed change itself, in RecoverIfPending at
+ * start, but it starts only after /run/net-up. A new network that gives no
+ * address therefore stranded the Echo for good: no address, so no firmware,
+ * so no undo (#1163, 2026-11-19). So init puts the old conf back when a boot
+ * has had no network for WIFI_UNDO_TURNS with a change still pending, and
+ * leaves the marker and backup: the firmware, once up, restores the same
+ * bytes again, clears both and reports the failed change to the controller. */
+#define WIFI_PENDING     "/data/local/etc/echomuse/wifi_pending"
+#define WIFI_BAK         EMOS_WPA_CONF ".echomuse-bak"
+#define WIFI_BAK_OLD     ANDROID_WPA_CONF ".echomuse-bak"
+#define WIFI_UNDO_TURNS  36             /* 5s turns: three minutes */
+
+/* Copy the backup over `conf`, owner and mode taken from `cur` (the conf the
+ * supplicant reads now, so it can still read this one), through a temp file
+ * and a rename so a power cut leaves one whole conf or the other. Returns
+ * 1 when restored, 0 when there is nothing to undo, -1 on failure. */
+static int wifi_undo(const char *marker, const char *bak, const char *bak_old,
+                     const char *conf, const char *cur)
+{
+    if (access(marker, F_OK) != 0)
+        return 0;
+    const char *from = access(bak, R_OK) == 0 ? bak
+                     : access(bak_old, R_OK) == 0 ? bak_old : NULL;
+    if (!from)
+        return 0;
+    int in = open(from, O_RDONLY);
+    if (in < 0)
+        return -1;
+    struct stat st, cs;
+    if (fstat(in, &st) != 0 || st.st_size <= 0) { close(in); return -1; }
+    char tmp[256];
+    snprintf(tmp, sizeof tmp, "%s.undo", conf);
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (out < 0) { close(in); return -1; }
+    int rc = copy_range(in, out, st.st_size);
+    if (rc == 0 && cur && stat(cur, &cs) == 0) {
+        if (fchown(out, cs.st_uid, cs.st_gid) != 0 ||
+            fchmod(out, cs.st_mode & 07777) != 0)
+            rc = -1;
+    }
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    close(out);
+    close(in);
+    if (rc != 0 || rename(tmp, conf) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 1;
 }
 
 /* The control socket directory is declared INSIDE the conf, so it cannot be a
@@ -1938,7 +2549,114 @@ static void wpa_ctrl_dir(const char *conf, char *out, size_t n)
     }
 }
 
+/* The Dot 3's WiFi is an MT7668 on SDIO: two kernel modules and no WMT
+ * stack, so no wmt_loader, no launcher and no /dev/wmtWifi. Under FireOS
+ * its init loads them; under emOS nothing does.
+ *
+ * The firmware path is set FIRST. Without it the driver's direct load fails
+ * -2 and the kernel falls back to the user helper, which waits out its
+ * timeout once per file with nobody to answer (41C8, 2026-10-24). Never
+ * unload mid-probe: an rmmod then panicked the kernel. */
+#define SDIO_FW_DIR "/system/vendor/firmware"
+
+static int sdio_wifi_bringup(void)
+{
+    static const char *const mods[] = {
+        "/system/lib/modules/wlan_mt76x8_sdio_prealloc.ko",
+        "/system/lib/modules/wlan_mt76x8_sdio.ko", NULL };
+    int r = wr("/sys/module/firmware_class/parameters/path", SDIO_FW_DIR);
+    netlog("wifi: firmware path rc=%d errno=%d\n", r, r ? errno : 0);
+    for (int i = 0; mods[i]; i++) {
+        int fd = open(mods[i], O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            netlog("wifi: open %s failed errno=%d\n", mods[i], errno);
+            return -1;
+        }
+        long m = syscall(SYS_finit_module, fd, "", 0);
+        int e = errno;
+        close(fd);
+        netlog("wifi: load %s rc=%ld errno=%d\n", mods[i], m, m ? e : 0);
+        /* EEXIST: already loaded, by an earlier stage or by hand. */
+        if (m && e != EEXIST)
+            return -1;
+    }
+    return 0;
+}
+
+/* The udhcpc hook. $dns goes to a file for update_resolv(), written whole
+ * and renamed so init never reads half of it; written even when empty, so a
+ * new network without DNS falls back to its own gateway rather than keeping
+ * the last one's servers. The old default route is removed first: a second
+ * `route add default` fails, and kept the previous network's. $router may
+ * list several; the first is used. Returns snprintf's length. */
+static int udhcpc_hook(char *out, size_t sz, const char *bbp)
+{
+    return snprintf(out, sz,
+             "#!/system/bin/sh\n"
+             "[ \"$1\" = bound ] || [ \"$1\" = renew ] || exit 0\n"
+             ": > " UDHCPC_BOUND "\n"
+             "%s ifconfig $interface $ip netmask $subnet\n"
+             "if [ -n \"$router\" ]; then %s route del default 2>/dev/null;"
+             " %s route add default gw ${router%%%% *}; fi\n"
+             "echo \"$dns\" > " UDHCPC_DNS ".tmp && %s mv " UDHCPC_DNS ".tmp " UDHCPC_DNS "\n",
+             bbp, bbp, bbp, bbp);
+}
+
+/* The donut's Bluetooth is the same MT7668 behind its own module, which
+ * FireOS loads and nothing here did, so /dev/stpbt never existed under emOS.
+ * Loaded after WiFi (measured on 41C8, 2026-11-07: the ROM patch downloads
+ * from SDIO_FW_DIR in ~280ms with wlan0 up, and the link stayed up), and the
+ * node made from the uevent it registers (BT_chrdev, DEVNAME=stpbt). A
+ * failure costs Bluetooth only: WiFi is already up and the firmware's
+ * scanner reports the missing node. */
+static void sdio_bt_bringup(void)
+{
+    static const char mod[] = "/system/lib/modules/btmtksdio.ko";
+    int fd = open(mod, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        netlog("bt: open %s failed errno=%d\n", mod, errno);
+        return;
+    }
+    long m = syscall(SYS_finit_module, fd, "", 0);
+    int e = errno;
+    close(fd);
+    netlog("bt: load %s rc=%ld errno=%d\n", mod, m, m ? e : 0);
+    if (m && e != EEXIST)
+        return;
+    netlog("bt: nodes after load=%d\n", mknodes());
+}
+
 #define UDHCPC_SCRIPT "/tmp/udhcpc.sh"
+
+/* Whether the next udhcpc asks for its replies broadcast (-B).
+ *
+ * Neither answer works on every network, and both failures are total: the
+ * client sees no OFFER, sends no REQUEST, and the Echo sits associated with
+ * no address for as long as it runs.
+ *
+ *   - #704/#714: a FireOS 6 Dot 2 got no lease until -B was added, so the
+ *     router's unicast replies never reached it.
+ *   - #1163 (two reporters, 2026-11 and 2026-12): with -B, the router logs
+ *     DHCPDISCOVER and DHCPOFFER to 255.255.255.255, and the Echo never sends
+ *     a REQUEST. Some access points (guest networks, broadcast filtering)
+ *     never deliver a broadcast reply. A WiFi change from the dashboard to such
+ *     a network is reverted ("no IP"), so it looks like it did not stick.
+ *
+ * Reproduced off-device with busybox udhcpc and dnsmasq across a veth, dropping
+ * one kind of reply: -B with broadcasts dropped and no -B with unicast to the
+ * client's MAC dropped never bind; every other pairing binds at once.
+ *
+ * So the client takes turns: each start that ended without a lease flips the
+ * mode, and a start after a lease begins from the mode that got it. RFC 2131
+ * 4.1 leaves the flag to the client, and a client that cannot know which its
+ * path delivers can only try both. `fails` is consecutive starts without a
+ * lease; `last` the mode that last bound, or -1 before any. -B first, as
+ * every device bound before this change. */
+static int dhcp_broadcast(int fails, int last)
+{
+    int first = last < 0 ? 1 : !!last;
+    return (fails & 1) ? !first : first;
+}
 
 /* 24 turns of a 5s loop = two minutes. */
 #define WIFI_FAIL_TURNS 24
@@ -1952,8 +2670,11 @@ static void net_main(void)
     static const char *const loaders[] = { "/system/bin/wmt_loader",
                                            "/system/vendor/bin/wmt_loader", NULL };
     const char *ldr = first_exec(loaders);
-    int vendor = access("/system/bin/6620_launcher", X_OK) != 0
-              && access("/system/vendor/bin/wmt_launcher", X_OK) == 0;
+    /* The donut has neither launcher but is a FireOS 6 userspace, so it takes
+     * the vendor layout's supplicant and DHCP. */
+    int sdio = board() == BOARD_DONUT;
+    int vendor = sdio || (access("/system/bin/6620_launcher", X_OK) != 0
+                          && access("/system/vendor/bin/wmt_launcher", X_OK) == 0);
     char *loader[] = { (char *)(ldr ? ldr : loaders[0]), NULL };
     char *launch[] = { vendor ? "/system/vendor/bin/wmt_launcher"
                               : "/system/bin/6620_launcher", "-p",
@@ -1979,7 +2700,9 @@ static void net_main(void)
                                          "/system/bin/wpa_supplicant", NULL };
     const char *sup = first_exec(supps);
     netlog("wifi tools: %s layout, loader %s, supplicant %s\n",
-           vendor ? "vendor (FireOS 6)" : "system (FireOS 5)", loader[0],
+           sdio ? "SDIO modules" : vendor ? "vendor (FireOS 6)"
+                                         : "system (FireOS 5)",
+           sdio ? "none" : loader[0],
            sup ? sup : supps[1]);
     char cflag[160] = "-c" ANDROID_WPA_CONF;
     char *supp[]   = { (char *)(sup ? sup : supps[1]), "-iwlan0", "-Dnl80211",
@@ -1994,16 +2717,13 @@ static void net_main(void)
      *
      * FireOS 5 keeps dhcpcd: it works on the fleet today. */
     /* Sized generously: the busybox path is itself up to ~40 bytes and appears
-     * twice, and snprintf truncates SILENTLY -- a short buffer here cost a
+     * four times, and snprintf truncates SILENTLY -- a short buffer here cost a
      * boot with an address but no default route, because the line that adds
      * it was cut in half. */
-    char udhcpc_script[512];
-    snprintf(udhcpc_script, sizeof udhcpc_script,
-             "#!/system/bin/sh\n"
-             "[ \"$1\" = bound ] || [ \"$1\" = renew ] || exit 0\n"
-             "%s ifconfig $interface $ip netmask $subnet\n"
-             "[ -n \"$router\" ] && %s route add default gw $router\n",
-             bbp, bbp);
+    char udhcpc_script[1024];
+    int sl = udhcpc_hook(udhcpc_script, sizeof udhcpc_script, bbp);
+    if (sl >= (int)sizeof udhcpc_script)
+        netlog("udhcpc script truncated (%d bytes)\n", sl);
     /* Not wr(): that is for sysfs and opens O_WRONLY without O_CREAT, so it
      * cannot make a file that does not exist yet. */
     int sfd = open(UDHCPC_SCRIPT, O_WRONLY | O_CREAT | O_TRUNC, 0755);
@@ -2018,34 +2738,62 @@ static void net_main(void)
 
     char *dhcp_fos5[] = { "/system/bin/dhcpcd", "-ABK", "-f",
                           "/system/etc/dhcpcd/dhcpcd.conf", "wlan0", NULL };
-    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-i", "wlan0",
-                          "-s", (char *)UDHCPC_SCRIPT, NULL };
-    char **dhcp = vendor ? dhcp_fos6 : dhcp_fos5;
-    int st = 0;
+    /* -n -t 3 -T 2: give up after three DISCOVERs two seconds apart and
+     * exit, so the loop below restarts it the other way (dhcp_broadcast)
+     * within a turn. The firmware reverts a WiFi change that has no address
+     * 20s after association (ipTimeout in device/internal/wifi), so both modes
+     * must get a try inside that: ~6s + up to one 5s turn + ~6s. -n changes
+     * nothing once bound; a lost lease later exits the same way. The
+     * unicast argv is the same list with -B left out. */
+    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-n", "-t", "3", "-T", "2",
+                          "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    char *dhcp_fos6_ucast[] = { "/sbin/udhcpc", "-f", "-n", "-t", "3", "-T", "2",
+                                "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    int dhcp_fails = 0, dhcp_last = -1, dhcp_bcast = 1;
+    if (!vendor && lease_dir_ready(DHCPCD_LEASE_DIR, AID_DHCP, AID_DHCP) != 0)
+        netlog("%s not usable (errno=%d): DNS will come from the gateway\n",
+               DHCPCD_LEASE_DIR, errno);
+    lease_snapshot();
+    int st = 0, r;
 
-    waitpid(spawn(loader), &st, 0);
-    netlog("wmt_loader status=%d\n", st);
-
-    /* FireOS 6's wmt_launcher does not work here (see wmt_bringup above), so
-     * on that layout emOS configures the HIF and answers patch searches
-     * itself. FireOS 5's 6620_launcher is left alone: it works today on the
-     * fleet, and replacing a working path with an untested one is not a trade
-     * worth making until ours has run on hardware. */
     pid_t launcher = -1;
-    if (vendor) {
-        if (wmt_bringup("/system/vendor/firmware/"))
-            netlog("wmt: bring-up failed, wlan0 will not appear\n");
+    if (sdio) {
+        if (sdio_wifi_bringup())
+            netlog("wifi: module load failed, wlan0 will not appear\n");
+        else
+            sdio_bt_bringup();
     } else {
-        launcher = spawn(launch);
-    }
-    sleep(2);
+        waitpid(spawn(loader), &st, 0);
+        netlog("wmt_loader status=%d\n", st);
+        /* wmt_loader's chip detection is what registers stpwmt and stpbt. */
+        netlog("wmt: nodes after loader=%d\n", mknodes());
 
-    int r = wr("/dev/wmtWifi", "1");
-    netlog("wmtWifi=1 rc=%d errno=%d\n", r, r ? errno : 0);
+        /* FireOS 6's wmt_launcher does not work here (see wmt_bringup
+         * above), so on that layout emOS configures the HIF and answers patch
+         * searches itself. FireOS 5's 6620_launcher is left alone: it works
+         * today on the fleet, and replacing a working path with an untested
+         * one is not a trade worth making until ours has run on hardware. */
+        if (vendor) {
+            if (wmt_bringup("/system/vendor/firmware/", board() == BOARD_RADAR))
+                netlog("wmt: bring-up failed, wlan0 will not appear\n");
+        } else {
+            launcher = spawn(launch);
+        }
+        sleep(2);
+
+        mknodes();                          /* wmtWifi, once the chip is up */
+        r = wr("/dev/wmtWifi", "1");
+        netlog("wmtWifi=1 rc=%d errno=%d\n", r, r ? errno : 0);
+    }
 
     for (int i = 0; i < 20 && access("/sys/class/net/wlan0", F_OK); i++)
         sleep(1);
     firewall();                 /* before the interface is ever up */
+    /* ssh waits for this: firewall() flushes INPUT, which would drop the
+     * port 22 rule if ssh_main had opened it first. A new inode each time,
+     * so a respawned net's flush tells ssh_main to admit port 22 again. */
+    unlink(FW_MARK);
+    close(open(FW_MARK, O_WRONLY | O_CREAT, 0644));
     r = ifup("wlan0");
     netlog("wlan0 present=%d ifup=%d\n",
          access("/sys/class/net/wlan0", F_OK) == 0, r);
@@ -2104,13 +2852,21 @@ static void net_main(void)
      * exist and are not working, which is a fault worth showing. Waiting with
      * NO conf is not a fault and never turns it red -- see below. */
     int nocarrier = 0, said_fail = 0, said_noconf = 0;
+    int offline = 0, undone = 0;                /* see wifi_undo */
 
     for (;;) {
         pid_t d;
         while ((d = waitpid(-1, &st, WNOHANG)) > 0) {
             if (launcher > 0 && d == launcher) launcher = spawn(launch);
             else if (d == wpa)   wpa = -1;
-            else if (d == dhc)   dhc = -1;
+            else if (d == dhc) {
+                /* Exited on its own: -n and no lease, so the next start
+                 * flips the mode. Our own kills clear dhc first and count
+                 * (or deliberately do not count) themselves. */
+                dhc = -1;
+                if (vendor && access(UDHCPC_BOUND, F_OK) != 0)
+                    dhcp_fails++;
+            }
             else if (d == ntp)   ntp = netup ? spawn(ntpd) : -1;
         }
 
@@ -2154,9 +2910,33 @@ static void net_main(void)
             nocarrier = 0;
         }
 
+        /* No network this boot for three minutes, with a WiFi change still
+         * unconfirmed: back to the network it replaced (wifi_undo). Once. */
+        if (!netup && !undone && ++offline >= WIFI_UNDO_TURNS) {
+            undone = 1;
+            int u = wifi_undo(WIFI_PENDING, WIFI_BAK, WIFI_BAK_OLD,
+                              EMOS_WPA_CONF, conf);
+            if (u != 0)
+                netlog("wifi: unconfirmed change, no network for %ds - "
+                       "previous conf %s\n", WIFI_UNDO_TURNS * 5,
+                       u > 0 ? "restored" : "restore FAILED");
+            if (u > 0) {
+                if (dhc > 0) kill(dhc, SIGTERM);
+                kill(wpa, SIGTERM);              /* respawned on the restored conf */
+                wpa = -1;
+                sleep(5);
+                continue;
+            }
+        }
+
         if (readint("/sys/class/net/wlan0/carrier") != 1) {
-            if (dhc > 0)
+            /* Not a DHCP failure, so not counted: the next udhcpc keeps its
+             * mode. dhcpcd (FireOS 5) is left to be reaped as before. */
+            if (dhc > 0) {
                 kill(dhc, SIGTERM);
+                if (vendor)
+                    dhc = -1;
+            }
             if (nudges++ % 3 == 0)
                 spawn(reassoc);
             bootstep = 10; led_step();           /* 11: associating.
@@ -2178,10 +2958,25 @@ static void net_main(void)
             nudges = 0;
             nocarrier = 0;
             if (dhc < 0) {
+                char **dhcp = dhcp_fos5;
+                if (vendor) {
+                    dhcp_bcast = dhcp_broadcast(dhcp_fails, dhcp_last);
+                    dhcp = dhcp_bcast ? dhcp_fos6 : dhcp_fos6_ucast;
+                    netlog("dhcp: udhcpc, %s replies (try %d)\n",
+                           dhcp_bcast ? "broadcast" : "unicast", dhcp_fails + 1);
+                    unlink(UDHCPC_BOUND);
+                }
                 dhc = spawn(dhcp);
                 dry = 0;
             } else if (has_ip("wlan0")) {
                 dry = 0;
+                if (vendor && (dhcp_fails || dhcp_last != dhcp_bcast)
+                    && access(UDHCPC_BOUND, F_OK) == 0) {
+                    netlog("dhcp: bound with %s replies\n",
+                           dhcp_bcast ? "broadcast" : "unicast");
+                    dhcp_last = dhcp_bcast;
+                    dhcp_fails = 0;
+                }
                 /* First address of this boot: DNS, then the clock.
                  *
                  * ntpd is CLIENT-ONLY and must stay that way — busybox ntpd
@@ -2213,12 +3008,18 @@ static void net_main(void)
                         write_state(0);
                         promote_good();
                     }
-                    write_resolv_conf();
+                    update_resolv();
                     ntp = spawn(ntpd);
                 }
+                update_resolv();
             } else if (++dry >= 4) {
+                /* Backstop for a client that neither binds nor exits. */
                 kill(dhc, SIGTERM);
                 dry = 0;
+                if (vendor) {
+                    dhcp_fails++;
+                    dhc = -1;
+                }
             }
         }
         sleep(5);
@@ -2238,6 +3039,7 @@ static void rdstate(const char *tag)
 static void svc_add(const char *name, char *const *argv, const char *req,
                     const char *after);
 static void supervise(void);
+static void ssh_main(void);
 
 /* Run as anything other than PID 1, this binary is a small tool instead of an
  * init. It is the obvious place for the reboot: it is already static, already
@@ -2271,21 +3073,8 @@ static int tool_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    char buf[512];
-
     if (getpid() != 1)
         return tool_main(argc, argv);
-
-    /* mknod's mode is masked by the umask, so without this every node below
-     * comes out 0644 no matter what it asks for — which is how dhcpcd's hook
-     * script ended up unable to open /dev/null for writing.
-     *
-     * It is restored to 022 as soon as the nodes exist, and that matters more
-     * than it looks: umask is INHERITED by every child, so leaving it at 0
-     * made PID 1 hand a permissive mask to every process on the device. The
-     * syslog and anything a spawned shell created came out world-writable
-     * (-rw-rw-rw-). Narrow the window to the thing that needs it. */
-    umask(0);
 
     mkdir("/dev", 0755);
     mkdir("/proc", 0755);
@@ -2313,53 +3102,15 @@ int main(int argc, char **argv)
     mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
     mkdir("/dev/block", 0755);
 
-    /* Every device node is created by hand.
-     *
-     * This kernel has no devtmpfs — Android's /dev is a plain tmpfs populated
-     * by ueventd from uevents, and we are not running ueventd. Nothing appears
-     * on its own. The block nodes worked only because they were mknod'd
-     * explicitly; /dev/ttyGS0 was assumed and therefore absent, which is why
-     * the gadget reached CONFIGURED with nothing listening on it.
-     *
-     * 247:0 is ttyGS0, read off a running FireOS device rather than guessed.
-     */
-    mknod(CACHE, S_IFBLK | 0600, makedev(179, 15));
-    /* boot_a_x, so emOS can reflash itself over the network: the device has
-     * curl, busybox and dd, which turns a flash cycle from a TWRP trip into
-     * about thirty seconds. It is also the recovery target, so verify any
-     * write to it by dropping caches and reading BACK — a dd here can complete
-     * at page-cache speed, verify against that same cache, and be lost on the
-     * next reboot. Real writes to this eMMC run at about 9MB/s. */
-    mknod("/dev/block/mmcblk0p10", S_IFBLK | 0600, makedev(179, 10));
-    mknod("/dev/null",    S_IFCHR | 0666, makedev(1, 3));
-    mknod("/dev/zero",    S_IFCHR | 0666, makedev(1, 5));
-    mknod("/dev/tty",     S_IFCHR | 0666, makedev(5, 0));
-    mknod("/dev/console", S_IFCHR | 0600, makedev(5, 1));
-    mknod("/dev/ptmx",    S_IFCHR | 0666, makedev(5, 2));
-    /* wpa_supplicant refuses to start without both of these. */
-    mknod("/dev/random",  S_IFCHR | 0666, makedev(1, 8));
-    mknod("/dev/urandom", S_IFCHR | 0666, makedev(1, 9));
-    mknod(TTY,            S_IFCHR | 0600, makedev(247, 0));
+    /* Every device node, from sysfs -- see mknodes(). Before anything else,
+     * because the boot trail is written to a raw partition node. */
+    int nodes = mknodes();
     mkdir("/dev/pts", 0755);
     mount("devpts", "/dev/pts", "devpts", 0, NULL);
-    mkdir("/dev/input", 0755);
-    mkdir("/dev/snd", 0755);
-    for (unsigned i = 0; i < sizeof nodes / sizeof nodes[0]; i++)
-        mknod(nodes[i].path, S_IFCHR | 0600,
-              makedev(nodes[i].major, nodes[i].minor));
 
-    umask(022);   /* nodes exist; every child inherits a sane mask from here */
-
-    snprintf(buf, sizeof buf, "EM64-INIT-OK acm-console\n");
-    write_at(0, buf, strlen(buf));
-
-    int fd = open("/proc/version", O_RDONLY);
-    if (fd >= 0) {
-        int n = read(fd, buf, sizeof buf - 1);
-        close(fd);
-        if (n > 0) write_at(512, buf, n);
-    }
-    note("stage=mounts done devtmpfs_rc=%d tty=%d\n", dtr, access(TTY, F_OK));
+    note("EM64-INIT-OK acm-console\n");
+    note("stage=mounts done devtmpfs_rc=%d nodes=%d tty=%d\n", dtr, nodes,
+         access(TTY, F_OK));
     led_claim();
     led_step();                                  /* 1: mounts and device nodes */
 
@@ -2380,7 +3131,6 @@ int main(int argc, char **argv)
     int sysp = cmdline_system_part(cmdl);
     char sysdev[48];
     snprintf(sysdev, sizeof sysdev, "/dev/block/mmcblk0p%d", sysp);
-    mknod(sysdev, S_IFBLK | 0600, makedev(179, sysp));
     int r = mount(sysdev, "/system", "ext4", MS_RDONLY, NULL);
 
     /* FireOS 6 is SYSTEM-AS-ROOT: the partition's root is the Android root
@@ -2426,7 +3176,6 @@ int main(int argc, char **argv)
      * there. /system stays read-only — nothing here should be able to damage
      * the Android install we still rely on for recovery. */
     mkdir("/data", 0755);
-    mknod("/dev/block/mmcblk0p16", S_IFBLK | 0600, makedev(179, 16));
 
     /* Check /data before mounting it read-write.
      *
@@ -2436,14 +3185,40 @@ int main(int argc, char **argv)
      * fix only what is unambiguously safe and never ask a question, because
      * there is nobody at the console to answer one. Anything needing a real
      * decision is left alone and shows up in the trail.
+     *
+     * OURS FIRST (/sbin/e2fsck, emos/tools/build-e2fsck.sh), then Amazon's.
+     * The Dot 3's FireOS 6 has no ext4 checker at all, so before emOS carried
+     * one every donut boot mounted /data unchecked behind a failed exec's
+     * status. Now a missing checker is named in the trail.
      */
-    char *fsck[] = { "/system/bin/e2fsck", "-p", "/dev/block/mmcblk0p16", NULL };
-    int fs = run_wait(fsck);
-    note("stage=fsck_data status=%d\n", fs);
+    static const char *const fscks[] = { "/sbin/e2fsck", "/system/bin/e2fsck",
+                                         NULL };
+    const char *fsck_bin = first_exec(fscks);
+    int fs = -1;
+    if (fsck_bin) {
+        char *fsck[] = { (char *)fsck_bin, "-p", "/dev/block/mmcblk0p16", NULL };
+        fs = run_wait(fsck);
+    }
+    note("stage=fsck_data status=%d by=%s\n", fs, fsck_bin ? fsck_bin : "none");
     led_step();                                  /* 3: fsck /data */
 
     r = mount("/dev/block/mmcblk0p16", "/data", "ext4", 0, NULL);
+    if (r == 0)
+        trail_open();
     note("stage=mount_data rc=%d errno=%d\n", r, r ? errno : 0);
+    /* Which kernel booted, in the file only: it is ~200 bytes the raw 1024
+     * cannot spare, and only matters once the boot gets this far. */
+    int vfd = open("/proc/version", O_RDONLY);
+    if (vfd >= 0) {
+        char v[200];
+        int vn = read(vfd, v, sizeof v - 1);
+        close(vfd);
+        if (vn > 0) {
+            v[vn] = 0;
+            v[strcspn(v, "\n")] = 0;
+            note("kernel %s\n", v);
+        }
+    }
     if (r) led_fail(); else led_step();          /* 4: /data */
 
     /* Android's own root has these two symlinks and a surprising amount of
@@ -2505,7 +3280,7 @@ int main(int argc, char **argv)
      * touches the eMMC. 4MB is ample for a 256KB x2 syslog rotation. */
     mkdir("/tmp", 01777);          /* rootfs is a ramdisk: RAM-backed, as on stock */
     mkdir("/run", 0755);
-    mount("tmpfs", "/run", "tmpfs", 0, "size=4m");
+    mount("tmpfs", "/run", "tmpfs", 0, RUN_MOUNT_OPTS);
 
     mkdir("/data/emos", 0755);
 
@@ -2521,7 +3296,7 @@ int main(int argc, char **argv)
      * no property service — and then the LITERAL string "android". So the
      * hostname was set correctly on every boot and every prompt still read
      * root@android. Measured on EFF 2026-09-21: `hostname` answered
-     * em-G090LF1180440EFF while $HOSTNAME in the same shell was "android".
+     * em-G090LF9920110EFF while $HOSTNAME in the same shell was "android".
      *
      * The fix is to put HOSTNAME in the environment init hands its children,
      * which makes mkshrc's `: ${HOSTNAME:=...}` a no-op. Both envp arrays
@@ -2654,6 +3429,8 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < 15; i++) {
         sleep(1);
+        if (access(TTY, F_OK))
+            mknodes();                  /* registered with the gadget */
         char tag[32];
         snprintf(tag, sizeof tag, "wait=%d tty=%d", i, access(TTY, F_OK));
         rdstate(tag);
@@ -2738,6 +3515,10 @@ int main(int argc, char **argv)
      * passed and the ring throbbing happily. Every other service would have
      * said `svc <name> absent` once and stopped. */
     svc_add("console", NULL, "/system/bin/sh", NULL);  /* tty is its stdio */
+    /* SSH, forked in-process like net. Independent of EchoMuse on purpose:
+     * it is the way in when the server will not start. Absent on an image
+     * with no tinysshd, said once. Off until the owner turns it on. */
+    svc_add("ssh", NULL, SSH_BIN, FW_MARK);
 
     supervise();
     return 0;
@@ -3336,10 +4117,323 @@ static void do_shutdown(void)
     run_wait(dump);
     sync();
     sync();
-    mount(NULL, "/data", NULL, MS_REMOUNT | MS_RDONLY, NULL);
     note("stage=shutdown done\n");
+    if (trail_fd >= 0) {
+        close(trail_fd);
+        trail_fd = -1;
+    }
+    mount(NULL, "/data", NULL, MS_REMOUNT | MS_RDONLY, NULL);
     sync();
     reboot(RB_AUTOBOOT);
+}
+
+/* ── SSH (tinysshd), per-Echo opt-in ─────────────────────────────────────────
+ *
+ * Off unless the owner turns it on for this Echo. The firmware writes the flag
+ * and the keys from the controller's config push (config.WriteSSH); everything
+ * else is here, in init, so SSH stays reachable when the EchoMuse server is
+ * not running -- an out-of-band way in, which is the point of having it (Wil,
+ * 2026-11-11). The firmware only REPORTS what is listening.
+ *
+ * init does the accept, because busybox is built with no listening daemons
+ * (build-busybox.sh refuses tcpsvd) and tinysshd serves one connection on
+ * stdin/stdout. Port 22 is opened in the filter only while listening, so an
+ * Echo with SSH off stays outbound-only (see firewall()).
+ *
+ * Re-read every SSH_POLL_S: removing the flag, or the last key, closes the
+ * port, ends live sessions and clears the copied keys within one tick.
+ *
+ * Keys are COPIED to a home on the ramdisk because tinysshd refuses an
+ * authorized_keys whose directories are group-writable or not owned by the
+ * user or root, and /data (system 0771) and /data/local (shell 0751) are
+ * both. The host key stays on /data so its fingerprint survives a reboot.
+ */
+/* SSH_DIR and the rest are defined at the top, beside SYSDEV. */
+
+/* Whether the owner wants SSH: the flag exists and at least one Ed25519 key
+ * line is on record. A flag with no usable key is off -- a listener nobody can
+ * log into is attack surface with no use. */
+static int ssh_wanted(void)
+{
+    if (access(SSH_DIR "/enabled", F_OK) != 0)
+        return 0;
+    FILE *f = fopen(SSH_DIR "/authorized_keys", "r");
+    if (!f)
+        return 0;
+    char line[2048];
+    int ok = 0;
+    while (!ok && fgets(line, sizeof line, f))
+        ok = strncmp(line, "ssh-ed25519 ", 12) == 0;
+    fclose(f);
+    return ok;
+}
+
+/* Write `body` to `path` via a temp file and rename, so tinysshd never reads
+ * a half-written file. Skips the write when the content is already there. */
+static int ssh_put(const char *path, const char *body, size_t n, mode_t mode)
+{
+    char cur[8192];
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t r = read(fd, cur, sizeof cur);
+        close(fd);
+        if (r == (ssize_t)n && memcmp(cur, body, n) == 0)
+            return 0;
+    }
+    char tmp[256];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0)
+        return -1;
+    int bad = write(fd, body, n) != (ssize_t)n;
+    fchmod(fd, mode);
+    close(fd);
+    if (bad || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 1;
+}
+
+/* Copy only the ssh-ed25519 lines, the one key type tinysshd accepts, so
+ * nothing else on record is passed to it. Returns how many were copied. */
+static int ssh_copy_keys(void)
+{
+    char out[8192];
+    size_t n = 0;
+    int keys = 0;
+    FILE *f = fopen(SSH_DIR "/authorized_keys", "r");
+    if (f) {
+        char line[2048];
+        while (fgets(line, sizeof line, f)) {
+            size_t l = strlen(line);
+            if (strncmp(line, "ssh-ed25519 ", 12) != 0 || line[l - 1] != '\n'
+                || n + l >= sizeof out)
+                continue;
+            memcpy(out + n, line, l);
+            n += l;
+            keys++;
+        }
+        fclose(f);
+    }
+    mkdir(SSH_HOME, 0755);
+    chmod(SSH_HOME, 0755);
+    mkdir(SSH_HOME "/.ssh", 0700);
+    chmod(SSH_HOME "/.ssh", 0700);
+    if (ssh_put(SSH_HOME "/.ssh/authorized_keys", out, n, 0600) < 0)
+        return -1;
+    return keys;
+}
+
+/* tinysshd refuses authorized_keys when any directory from the home up to /
+ * is group- or world-writable, sticky or not: with /run a bare 1777 tmpfs it
+ * refused every key (15LE, 2026-11-23). Returns the first such directory, or
+ * NULL when the whole path is safe. */
+static const char *ssh_unsafe_dir(void)
+{
+    static char p[256];
+    snprintf(p, sizeof p, "%s", SSH_HOME);
+    for (;;) {
+        struct stat st;
+        if (stat(p, &st) != 0 || (st.st_mode & 022))
+            return p;
+        if (!strcmp(p, SSH_SAFE_TOP) || !strcmp(p, "/"))
+            return NULL;
+        char *sl = strrchr(p, '/');
+        if (sl == p)
+            p[1] = 0;
+        else
+            *sl = 0;
+    }
+}
+
+/* tinysshd builds the session's environment from scratch, so without this
+ * every /system binary that reads the clock prints bionic's two
+ * `__bionic_open_tzdata_path: ... not set!` lines and falls back to UTC
+ * (15LE, 2026-11-23). Same two variables as the console's envp. */
+static int ssh_login(void)
+{
+    static const char sh[] =
+        "#!" SSH_SH "\n"
+        "ANDROID_ROOT=/system ANDROID_DATA=/data\n"
+        "export ANDROID_ROOT ANDROID_DATA\n"
+        "exec " SSH_SH " \"$@\"\n";
+    return ssh_put(SSH_LOGIN, sh, sizeof sh - 1, 0755) < 0 ? -1 : 0;
+}
+
+/* tinysshd finds root's home and shell with getpwnam(), and Android ships no
+ * /etc/passwd; /etc is the ramdisk's own directory (a symlink farm), so this
+ * file never reaches /system. */
+static int ssh_passwd(void)
+{
+    static const char pw[] = "root:x:0:0:root:" SSH_HOME ":" SSH_LOGIN "\n";
+    struct stat st;
+    if (lstat(SSH_PASSWD, &st) == 0 && S_ISLNK(st.st_mode))
+        unlink(SSH_PASSWD);
+    return ssh_put(SSH_PASSWD, pw, sizeof pw - 1, 0644) < 0 ? -1 : 0;
+}
+
+/* The host key, made once and kept on /data. tinysshd is a multi-call binary
+ * that picks the program from argv[0]. */
+static int ssh_hostkey(void)
+{
+    if (access(SSH_DIR "/hostkeys/ed25519.pk", F_OK) == 0)
+        return 0;
+    char *mk[] = { "tinysshd-makekey", SSH_DIR "/hostkeys", NULL };
+    pid_t p = fork();
+    if (p == 0) {
+        execv(SSH_BIN, mk);
+        _exit(127);
+    }
+    int st = 0;
+    if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st)
+        || WEXITSTATUS(st) != 0)
+        return -1;
+    return access(SSH_DIR "/hostkeys/ed25519.pk", F_OK) == 0 ? 0 : -1;
+}
+
+/* Admit or stop admitting inbound TCP to SSH_PORT. -D is repeated so a rule
+ * added twice (a restart mid-open) is removed whole. */
+static void ssh_firewall(int open_it)
+{
+    char cmd[256];
+    if (open_it)
+        snprintf(cmd, sizeof cmd,
+                 "for T in iptables ip6tables; do $T -C INPUT -p tcp --dport %d"
+                 " -j ACCEPT 2>/dev/null || $T -I INPUT -p tcp --dport %d"
+                 " -j ACCEPT 2>/dev/null; done; true", SSH_PORT, SSH_PORT);
+    else
+        snprintf(cmd, sizeof cmd,
+                 "for T in iptables ip6tables; do i=0; while [ $i -lt 8 ] &&"
+                 " $T -D INPUT -p tcp --dport %d -j ACCEPT 2>/dev/null; do"
+                 " i=$((i+1)); done; done; true", SSH_PORT);
+    char *argv[] = { SSH_SH, "-c", cmd, NULL };
+    run_wait(argv);
+}
+
+static int ssh_listen(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0)
+        return -1;
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = { .sin_family = AF_INET,
+                             .sin_port = htons(SSH_PORT),
+                             .sin_addr.s_addr = htonl(INADDR_ANY) };
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 4) != 0) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
+/* One connection: tinysshd on the socket, in its own session so turning SSH
+ * off can end it and everything under it. stderr is tinysshd's log. */
+static pid_t ssh_serve(int c)
+{
+    pid_t p = fork();
+    if (p != 0)
+        return p;
+    setsid();
+    dup2(c, 0);
+    dup2(c, 1);
+    int n = netlog_open();
+    if (n < 0)
+        n = open("/dev/null", O_RDWR);
+    if (n >= 0)
+        dup2(n, 2);
+    for (int fd = 3; fd < 64; fd++)
+        close(fd);
+    char *argv[] = { "tinysshd", SSH_DIR "/hostkeys", NULL };
+    char *envp[] = { "PATH=/sbin:/system/bin:/system/xbin",
+                     "ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
+    execve(SSH_BIN, argv, envp);
+    _exit(127);
+}
+
+/* FW_MARK's inode: net_main replaces it after every firewall() flush. */
+static ino_t ssh_fw_ino(void)
+{
+    struct stat st;
+    return stat(FW_MARK, &st) == 0 ? st.st_ino : 0;
+}
+
+/* The service: wait for the owner to want SSH, listen while they do, close
+ * everything when they stop. Never returns; init respawns it if it dies. */
+static void ssh_main(void)
+{
+    pid_t conn[SSH_MAX_CONN] = {0};
+    int ls = -1;
+    ino_t fw = 0;
+    for (;;) {
+        int pid;
+        while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
+            for (int i = 0; i < SSH_MAX_CONN; i++)
+                if (conn[i] == pid)
+                    conn[i] = 0;
+
+        int want = ssh_wanted();
+        if (want && ssh_copy_keys() < 1)
+            want = 0;
+        if (want && ls < 0) {
+            const char *bad = ssh_unsafe_dir();
+            if (bad) {
+                netlog("ssh: %s is writable by others, so tinysshd would "
+                       "refuse every key; not listening\n", bad);
+                sleep(30);
+                continue;
+            }
+            if (ssh_login() == 0 && ssh_passwd() == 0 && ssh_hostkey() == 0
+                && (ls = ssh_listen()) >= 0) {
+                fw = ssh_fw_ino();
+                ssh_firewall(1);
+                netlog("ssh: listening on %d\n", SSH_PORT);
+            } else {
+                netlog("ssh: cannot start (errno=%d)\n", errno);
+                sleep(30);
+                continue;
+            }
+        } else if (!want && ls >= 0) {
+            ssh_firewall(0);
+            close(ls);
+            ls = -1;
+            for (int i = 0; i < SSH_MAX_CONN; i++)
+                if (conn[i] > 0)
+                    kill(-conn[i], SIGTERM);
+            netlog("ssh: off\n");
+        }
+        if (!want) {
+            unlink(SSH_HOME "/.ssh/authorized_keys");
+            sleep(SSH_POLL_S);
+            continue;
+        }
+        /* net respawned and flushed INPUT: listening behind a dropped rule
+         * is SSH unreachable exactly when it is the way in. */
+        ino_t now = ssh_fw_ino();
+        if (now != fw) {
+            fw = now;
+            ssh_firewall(1);
+            netlog("ssh: filter flushed, port %d admitted again\n", SSH_PORT);
+        }
+
+        struct pollfd pf = { .fd = ls, .events = POLLIN };
+        if (poll(&pf, 1, SSH_POLL_S * 1000) <= 0)
+            continue;
+        int c = accept(ls, NULL, NULL);
+        if (c < 0)
+            continue;
+        int slot = -1;
+        for (int i = 0; i < SSH_MAX_CONN && slot < 0; i++)
+            if (conn[i] == 0)
+                slot = i;
+        if (slot >= 0) {
+            pid_t p = ssh_serve(c);
+            if (p > 0)
+                conn[slot] = p;
+        }
+        close(c);
+    }
 }
 
 static void supervise(void)
@@ -3400,6 +4494,10 @@ static void supervise(void)
             else if (!strcmp(s->name, "net")) {
                 pid_t p = fork();
                 if (p == 0) { net_main(); _exit(0); }
+                s->pid = p;
+            } else if (!strcmp(s->name, "ssh")) {
+                pid_t p = fork();
+                if (p == 0) { ssh_main(); _exit(0); }
                 s->pid = p;
             } else
                 s->pid = spawn(s->argv);

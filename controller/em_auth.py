@@ -30,6 +30,7 @@ import asyncio
 import logging
 import os
 import secrets
+import sqlite3
 from functools import wraps
 from typing import Optional
 
@@ -37,6 +38,7 @@ import bcrypt
 from aiohttp import web
 
 import em_db as db
+import em_http
 import em_ingressauth
 
 log = logging.getLogger("echomuse.auth")
@@ -126,7 +128,8 @@ async def login(username: str, password: str) -> tuple[str, str]:
         raise AuthError("invalid_credentials", "Invalid username or password", 401)
 
     token = generate_token()
-    expiry_days = int(db.get_config("session_expiry_days", "30") or 30)
+    expiry_days = int(await loop.run_in_executor(
+        None, db.get_config, "session_expiry_days", "30") or 30)
 
     await loop.run_in_executor(
         None, db.create_session, token, user["id"], expiry_days
@@ -172,7 +175,8 @@ async def login_via_ingress(identity) -> tuple[str, str]:
         existing = await loop.run_in_executor(None, db.ha_admin_count)
         role = em_ingressauth.role_for(
             existing_ha_admins=existing,
-            configured_default=db.get_config("ingress_default_role", "readonly"),
+            configured_default=await loop.run_in_executor(
+                None, db.get_config, "ingress_default_role", "readonly"),
         )
         user_id = await loop.run_in_executor(
             None, db.create_ha_user, identity.user_id, identity.username, role)
@@ -183,13 +187,91 @@ async def login_via_ingress(identity) -> tuple[str, str]:
         )
 
     token = generate_token()
-    expiry_days = int(db.get_config("session_expiry_days", "30") or 30)
+    expiry_days = int(await loop.run_in_executor(
+        None, db.get_config, "session_expiry_days", "30") or 30)
     await loop.run_in_executor(
         None, db.create_session, token, user["id"], expiry_days
     )
     log.info(f"[auth] Ingress login: {user['username']} ({user['role']})")
     return token, user["role"]
 
+
+
+async def _provision_oidc_user(loop, identity, role: str):
+    """
+    Create the account for a first sign-in, or return the one a simultaneous
+    request created a moment earlier.
+
+    Two requests can both look the person up, both find nothing, and both
+    insert. The unique (issuer, subject) index lets exactly one through; the
+    loser re-reads and carries on as an ordinary sign-in, so the person sees
+    a login rather than an internal error. A row that STILL cannot be found
+    after a constraint failure is something else, and is raised.
+    """
+    try:
+        user_id = await loop.run_in_executor(
+            None, db.create_oidc_user,
+            identity.issuer, identity.subject, identity.username, role)
+    except sqlite3.IntegrityError:
+        user = await loop.run_in_executor(
+            None, db.get_user_by_oidc, identity.issuer, identity.subject)
+        if user is None:
+            raise
+        return user
+    user = await loop.run_in_executor(None, db.get_user_by_id, user_id)
+    log.info(f"[auth] OIDC user provisioned: {user['username']} ({role})")
+    return user
+
+
+async def login_via_oidc(identity, role: Optional[str], *,
+                         session_hours: float) -> tuple[str, str]:
+    """
+    Create a session for a person an OpenID Connect provider has vouched for,
+    provisioning the account on first sight. Returns (token, role).
+
+    `role` is what em_oidc.role_for_groups decided from the token's groups;
+    None means the person is in no mapped group and is refused.
+
+    Unlike Home Assistant ingress, the provider is the source of truth for
+    the role, so it is re-applied on EVERY sign-in: removing someone from a
+    group is how their access is removed. Two consequences follow, both here
+    rather than left to the caller:
+
+      * a role change ends the sessions issued before it, so a demoted admin
+        is not still an admin for the rest of the session lifetime;
+      * a refusal ends the person's existing sessions too, for the same
+        reason, and creates no account.
+
+    The account is keyed on (issuer, subject) and never on the name, which
+    the provider lets people change.
+    """
+    loop = asyncio.get_event_loop()
+    user = await loop.run_in_executor(
+        None, db.get_user_by_oidc, identity.issuer, identity.subject)
+
+    if role is None:
+        if user is not None:
+            await loop.run_in_executor(None, db.delete_user_sessions, user["id"])
+        log.warning(f"[auth] OIDC sign-in refused (no mapped group): "
+                    f"{identity.username}")
+        raise AuthError("no_access",
+                        "This account is not in a group that may use EchoMuse",
+                        403)
+
+    if user is None:
+        user = await _provision_oidc_user(loop, identity, role)
+
+    if user["role"] != role:
+        await loop.run_in_executor(None, db.set_user_role, user["id"], role)
+        await loop.run_in_executor(None, db.delete_user_sessions, user["id"])
+        log.info(f"[auth] OIDC role change: {user['username']} "
+                 f"{user['role']} -> {role}")
+
+    token = generate_token()
+    await loop.run_in_executor(
+        None, db.create_session, token, user["id"], session_hours / 24)
+    log.info(f"[auth] OIDC login: {user['username']} ({role})")
+    return token, role
 
 
 async def logout(token: str) -> None:
@@ -273,7 +355,7 @@ def require_auth(handler):
     async def wrapper(request: web.Request) -> web.Response:
         user = await resolve_session(request)
         if user is None:
-            return _error("not_authenticated", "Authentication required", 401)
+            return em_http.error("not_authenticated", "Authentication required", 401)
         request["user"] = user
         return await handler(request)
     return wrapper
@@ -289,9 +371,9 @@ def require_admin(handler):
     async def wrapper(request: web.Request) -> web.Response:
         user = await resolve_session(request)
         if user is None:
-            return _error("not_authenticated", "Authentication required", 401)
+            return em_http.error("not_authenticated", "Authentication required", 401)
         if user["role"] != "admin":
-            return _error("forbidden", "Admin access required", 403)
+            return em_http.error("forbidden", "Admin access required", 403)
         request["user"] = user
         return await handler(request)
     return wrapper
@@ -420,7 +502,7 @@ async def _create_first_admin_locked(
     if not secrets.compare_digest(bootstrap_token, _bootstrap_token):
         raise AuthError("invalid_token", "Invalid setup token", 401)
 
-    if db.user_count() > 0:
+    if await asyncio.get_running_loop().run_in_executor(None, db.user_count) > 0:
         raise AuthError("setup_complete", "A user already exists", 403)
 
     _validate_credentials(username, password)
@@ -471,20 +553,10 @@ class AuthError(Exception):
         self.status = status
 
     def to_response(self) -> web.Response:
-        return _error(self.code, self.message, self.status)
+        return em_http.error(self.code, self.message, self.status)
 
 
 # ─── Internal helpers ─────────────────────────────────────────────────────────
-
-def _error(code: str, message: str, status: int) -> web.Response:
-    """Consistent error response shape per spec."""
-    import json
-    return web.Response(
-        status=status,
-        content_type="application/json",
-        body=json.dumps({"error": message, "code": code}),
-    )
-
 
 # A pre-hashed dummy password used to make failed login timing
 # indistinguishable from a successful bcrypt check on a wrong password.

@@ -595,6 +595,77 @@ func TestBargeBarNeedsTwoConsecutiveFrames(t *testing.T) {
 	})
 }
 
+// TestBargeBarFiresOnOneFrameAtTheWakeBar: one frame at the normal wake bar
+// is a wake word while the speaker plays too, and is dated from that frame.
+// Under the echo a real one often holds the bar for a single frame.
+func TestBargeBarFiresOnOneFrameAtTheWakeBar(t *testing.T) {
+	got := make(chan time.Time, 4)
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	defer s.Close()
+	s.SetBargeThreshold(0.25, func() bool { return true })
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	// The reply's worst single frame in a 20-minute soak: not a barge.
+	inf.set(0.302, 0)
+	pushAll(t, s, 1)
+	inf.set(0.0, 0)
+	pushAll(t, s, 1)
+	inf.set(0.6, 0)
+	at := time.Now().Add(-300 * time.Millisecond)
+	b := make([]byte, wakeword.ChunkSamples*2)
+	s.PushBytesAt(b, at)
+	select {
+	case c := <-got:
+		if !c.Equal(at) {
+			t.Fatalf("crossing dated %v off its frame", c.Sub(at))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("one frame at the wake bar did not cross during playback")
+	}
+	select {
+	case <-got:
+		t.Fatal("crossed twice: the 0.302 frame counted")
+	default:
+	}
+}
+
+// TestMinFramesKeepsTheBargeBarAtTwoFrames: with OWW_MIN_FRAMES above 1 a
+// wake needs that many frames, so one frame at the wake bar does not barge.
+func TestMinFramesKeepsTheBargeBarAtTwoFrames(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+		mu.Lock()
+		crosses++
+		mu.Unlock()
+	})
+	defer s.Close()
+	s.SetMinFrames(2)
+	s.SetBargeThreshold(0.25, func() bool { return true })
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	for i := 0; i < 4; i++ {
+		inf.set(0.9, 0)
+		pushAll(t, s, 1)
+		inf.set(0.0, 0)
+		pushAll(t, s, 1)
+	}
+	inf.set(0.3, 0)
+	pushAll(t, s, 2)
+	waitFor(t, "only the two-frame crossing", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return crosses == 1
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if crosses != 1 {
+		t.Fatalf("crossed %d times, want 1", crosses)
+	}
+}
+
 // TestNormalBarStillFiresOnOneFrame: the two-frame rule is for the barge bar
 // only. At the wake threshold one frame is a wake, as it always was.
 func TestNormalBarStillFiresOnOneFrame(t *testing.T) {
@@ -612,6 +683,147 @@ func TestNormalBarStillFiresOnOneFrame(t *testing.T) {
 	inf.set(0.9, 0)
 	pushAll(t, s, 1)
 	waitFor(t, "a one-frame crossing", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return crosses == 1
+	})
+}
+
+// TestNormalBarMinFramesNeedsConsecutiveFrames: with SetMinFrames(2) a wake
+// needs two frames in a row at the normal bar, so a one-frame spike (a click, a
+// consonant in passing speech) does not cross while a held score still does.
+func TestNormalBarMinFramesNeedsConsecutiveFrames(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+		mu.Lock()
+		crosses++
+		mu.Unlock()
+	})
+	defer s.Close()
+	s.SetMinFrames(2)
+
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	// Alternate above and below the bar: never two in a row.
+	for i := 0; i < 6; i++ {
+		inf.set(0.9, 0)
+		pushAll(t, s, 1)
+		inf.set(0.0, 0)
+		pushAll(t, s, 1)
+	}
+	if got := s.peek().Crossings; got != 0 {
+		t.Fatalf("crossed %d times on isolated frames with minFrames=2", got)
+	}
+	inf.set(0.9, 0)
+	pushAll(t, s, 2)
+	waitFor(t, "a two-frame crossing", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return crosses == 1
+	})
+}
+
+// TestNormalBarMinFramesCountsToN: the rule is "N in a row", not just two.
+func TestNormalBarMinFramesCountsToN(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+		mu.Lock()
+		crosses++
+		mu.Unlock()
+	})
+	defer s.Close()
+	s.SetMinFrames(3)
+
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	inf.set(0.9, 0)
+	pushAll(t, s, 2)
+	if got := s.peek().Crossings; got != 0 {
+		t.Fatalf("crossed after 2 frames with minFrames=3")
+	}
+	pushAll(t, s, 1)
+	waitFor(t, "a three-frame crossing", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return crosses == 1
+	})
+}
+
+// TestNormalBarMinFramesDatesFromTheFirstFrame: as at the barge bar, the
+// private session starts from the crossing's date, so a multi-frame wake is
+// dated from the first frame of the run, not the frame that completed it.
+func TestNormalBarMinFramesDatesFromTheFirstFrame(t *testing.T) {
+	got := make(chan time.Time, 1)
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	defer s.Close()
+	s.SetMinFrames(2)
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	inf.set(0.9, 0)
+	first := time.Now().Add(-500 * time.Millisecond)
+	b := make([]byte, wakeword.ChunkSamples*2)
+	s.PushBytesAt(b, first)
+	s.PushBytesAt(b, first.Add(80*time.Millisecond))
+	select {
+	case at := <-got:
+		if !at.Equal(first) {
+			t.Fatalf("crossing dated %v after the first frame, want 0", at.Sub(first))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no crossing")
+	}
+}
+
+// TestMinFramesIsCapped: a value past MaxMinFrames is held to it, so a typo
+// in OWW_MIN_FRAMES cannot leave an Echo that never wakes.
+func TestMinFramesIsCapped(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+		mu.Lock()
+		crosses++
+		mu.Unlock()
+	})
+	defer s.Close()
+	s.SetMinFrames(50)
+
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	inf.set(0.9, 0)
+	pushAll(t, s, MaxMinFrames)
+	waitFor(t, "a crossing at the cap", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return crosses == 1
+	})
+}
+
+// TestMinFramesDoesNotChangeTheBargeBar: the barge bar keeps its own two-frame
+// rule whatever minFrames is, so a larger value cannot make barge-in sluggish.
+func TestMinFramesDoesNotChangeTheBargeBar(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+		mu.Lock()
+		crosses++
+		mu.Unlock()
+	})
+	defer s.Close()
+	s.SetMinFrames(3)
+	s.SetBargeThreshold(0.10, func() bool { return true })
+
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	inf.set(0.2, 0)
+	pushAll(t, s, 2)
+	waitFor(t, "a two-frame barge crossing", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return crosses == 1
@@ -637,6 +849,32 @@ func TestCrossingReportsCaptureTime(t *testing.T) {
 	case at := <-got:
 		if !at.Equal(captured) {
 			t.Fatalf("callback got %v, want the capture time %v", at, captured)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no crossing")
+	}
+}
+
+// TestBargeCrossingIsDatedFromItsFirstFrame: at the barge bar a crossing
+// needs two frames, and the private session starts from its date, so dating
+// it from the second started the session a frame into the command.
+func TestBargeCrossingIsDatedFromItsFirstFrame(t *testing.T) {
+	got := make(chan time.Time, 1)
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	defer s.Close()
+	s.SetBargeThreshold(0.25, func() bool { return true })
+	inf.set(0.0, 0)
+	pushAll(t, s, wakeword.FeatWindow+1)
+	inf.set(0.3, 0)
+	first := time.Now().Add(-500 * time.Millisecond)
+	b := make([]byte, wakeword.ChunkSamples*2)
+	s.PushBytesAt(b, first)
+	s.PushBytesAt(b, first.Add(80*time.Millisecond))
+	select {
+	case at := <-got:
+		if !at.Equal(first) {
+			t.Fatalf("barge crossing dated %v, want the first frame's %v", at.Sub(first), time.Duration(0))
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no crossing")
@@ -670,5 +908,24 @@ func TestBargeWindowReportsThePeakAtTheBargeBar(t *testing.T) {
 	}
 	if _, _, n := s.TakeBargeWindow(); n != 0 {
 		t.Fatal("window not reset")
+	}
+}
+
+// A primed scorer scores the very next frame: a tap starting a reply cold was
+// deaf for its first ~1.5s (41C8, 2026-11-20). The history takes one queue
+// slot, so it cannot crowd out live frames.
+func TestPrimeLetsTheNextFrameScore(t *testing.T) {
+	inf := &fakeInferer{}
+	s := NewScorer(inf, 0.5, nil)
+	defer s.Close()
+	s.Prime(make([]byte, 25*2*wakeword.ChunkSamples))
+	waitFor(t, "primed", s.Ready)
+	if st := s.peek(); st.Frames != 0 {
+		t.Fatalf("priming counted %d frames as scored", st.Frames)
+	}
+	s.Push(frame())
+	waitFor(t, "first frame", func() bool { return s.processed() == 1 })
+	if st := s.peek(); st.NotReady != 0 {
+		t.Errorf("first frame after priming was not ready (%d)", st.NotReady)
 	}
 }

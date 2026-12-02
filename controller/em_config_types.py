@@ -27,6 +27,7 @@ say which it is.
 
 from __future__ import annotations
 
+import logging
 import math
 
 INT = "an integer"
@@ -47,6 +48,9 @@ KINDS: dict[str, str] = {
     "owwThreshold": FLOAT,
     "owwModel": STR,
     "owwOnDevice": STR,
+    "owwMinFrames": INT,
+    "sshEnabled": BOOL,
+    "sshAuthorizedKeys": STR,
     "bargeInEnabled": BOOL,
     "bargeInThreshold": FLOAT,
     "duckDb": FLOAT,
@@ -84,6 +88,7 @@ KINDS: dict[str, str] = {
     "saveUtterances": BOOL,
     "wakeClipCapture": BOOL,
     "wakeClipMinScore": FLOAT,
+    "wakeClipKeep": INT,
 }
 
 
@@ -136,3 +141,21 @@ def drop_invalid(config: dict) -> tuple[dict, list[str]]:
     if not bad:
         return config, []
     return {k: v for k, v in config.items() if k not in bad}, bad
+
+
+log = logging.getLogger("echomuse.api")
+
+
+def well_typed(device_id: str, config: dict) -> dict:
+    """
+    `config` without stored values of the wrong type, for a push to a device.
+
+    One mistyped field fails the device's whole decode, and the conversions in
+    em_device_config.apply_live_config raise on it; a dropped key reads as absent at
+    both ends. Every full-config push goes through here.
+    """
+    config, bad = drop_invalid(config)
+    if bad:
+        log.warning(f"[api] {device_id}: stored config has values of the wrong "
+                    f"type, not sent: {', '.join(bad)}")
+    return config

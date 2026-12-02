@@ -248,7 +248,7 @@ function eventAccent(level) {
 
 // ─── Components ───────────────────────────────────────────────────────────────
 
-function Lcd({ label, value, color, size = 16, maxChars }) {
+function Lcd({ label, value, color, size = 'var(--fs-xl)', maxChars }) {
   return (
     <div className="em-lcd">
       {label && <div className="em-lcd__label">{label}</div>}
@@ -257,7 +257,7 @@ function Lcd({ label, value, color, size = 16, maxChars }) {
           call sites became var(--lcd-green) it produced `var(--lcd-green)88`,
           invalid CSS that drops the whole declaration. The glow silently
           disappeared. color-mix takes a var(); 0x88 is 53%. */}
-      <div style={{ fontFamily: "'DM Mono',monospace", fontSize: size, color: color || 'var(--lcd-green)', lineHeight: 1,
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: size, color: color || 'var(--lcd-green)', lineHeight: 1,
                     textShadow: `0 0 8px color-mix(in srgb, ${color || 'var(--lcd-green)'} 53%, transparent)`,
                     whiteSpace: 'nowrap' }}
            title={maxChars && typeof value === 'string' && value.length > maxChars ? value : undefined}>
@@ -398,7 +398,7 @@ function CircleButton({ onClick, title, color, children }) {
       background: 'linear-gradient(180deg,var(--sunken),var(--border))', border: '1px solid var(--muted)',
       borderRadius: '50%', width: 28, height: 28, display: 'flex', alignItems: 'center',
       justifyContent: 'center', cursor: 'pointer', boxShadow: '0 1px 0 var(--sheen) inset',
-      color: color || 'var(--text2)', fontSize: 15, fontWeight: 300, lineHeight: 1,
+      color: color || 'var(--text2)', fontSize: 'var(--fs-xl)', fontWeight: 300, lineHeight: 1,
     }}>{children}</button>
   );
 }
@@ -411,13 +411,13 @@ function Slider({ label, sub, value, min, max, step = 1, unit = '', formatValue,
   // label row forced narrow grid columns wider than their track — the
   // controls leaked past the panel edge on phone widths.
   return (
-    <div style={{ marginBottom: 20, minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 7, minWidth: 0, gap: 8 }}>
+    <div className="em-field">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 'var(--space-3)', minWidth: 0, gap: 'var(--space-4)' }}>
         <div style={{ minWidth: 0 }}>
-          <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: disabled ? 'var(--muted)' : 'var(--text2)' }}>{label}</span>
-          {sub && <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginLeft: 8 }}>{sub}</span>}
+          <span className={disabled ? 'em-field__label em-field__label--disabled' : 'em-field__label'}>{label}</span>
+          {sub && <span className="em-field__aside">{sub}</span>}
         </div>
-        <Lcd value={display} size={12} />
+        <Lcd value={display} size="var(--fs-base)" />
       </div>
       {/* A control whose feature the device lacks is shown disabled WITH the
           reason (in sub), never as one that silently does nothing. */}
@@ -477,12 +477,12 @@ function NumberField({ label, sub, value, min = 0, max = 100, unit = '',
   };
 
   return (
-    <div style={{ marginBottom: 20, minWidth: 0 }}>
-      <div style={{ marginBottom: 6 }}>
-        <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: disabled ? 'var(--muted)' : 'var(--text2)' }}>{label}</span>
+    <div className="em-field">
+      <div style={{ marginBottom: 'var(--space-3)' }}>
+        <span className={disabled ? 'em-field__label em-field__label--disabled' : 'em-field__label'}>{label}</span>
       </div>
-      {sub && <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', lineHeight: 1.6, marginBottom: 8 }}>{sub}</div>}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
+      {sub && <div className="em-field__help">{sub}</div>}
+      <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', minWidth: 0 }}>
         {/* text, not type="number": a number input still ACCEPTS "0.1" and
             "1e3" (and reports an empty string for them in some browsers,
             which is worse), so the filtering below would have nothing to bite
@@ -502,11 +502,8 @@ function NumberField({ label, sub, value, min = 0, max = 100, unit = '',
             setText(String(v));
             commit(String(v));
           }}
-          className="em-inset"
-          style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, width: 84, minWidth: 0,
-                   color: 'var(--text)', border: '1px solid var(--field-line)',
-                   opacity: disabled ? 0.45 : 1 }}/>
-        {unit && <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)' }}>{unit}</span>}
+          className="em-inset em-input" style={{ width: 84, opacity: disabled ? 0.45 : 1 }}/>
+        {unit && <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>{unit}</span>}
       </div>
     </div>
   );
@@ -527,10 +524,10 @@ function Toggle({ label, sub, value, onChange, disabled = false }) {
   // every caller that wanted it had to fake it by neutering `value` and
   // `onChange` at the call site.
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, minWidth: 0, gap: 10 }}>
+    <div className="em-field" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-5)' }}>
       <div style={{ minWidth: 0, flex: 1 }}>
-        <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: disabled ? 'var(--muted)' : 'var(--text2)' }}>{label}</span>
-        {sub && <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginLeft: 8 }}>{sub}</span>}
+        <span className={disabled ? 'em-field__label em-field__label--disabled' : 'em-field__label'}>{label}</span>
+        {sub && <span className="em-field__aside">{sub}</span>}
       </div>
       {/* A switch to assistive tech and the keyboard, not only to a mouse:
           role, state, focus and Space/Enter. Also what release UAT finds it
@@ -580,25 +577,23 @@ function PasswordField({ label, sub, isSet, onChange, disabled = false }) {
   const stop = () => { setEditing(false); setText(''); };
 
   return (
-    <div style={{ marginBottom: 20, minWidth: 0 }}>
-      <div style={{ marginBottom: 6 }}>
-        <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: disabled ? 'var(--muted)' : 'var(--text2)' }}>{label}</span>
-        <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginLeft: 8 }}>
+    <div className="em-field">
+      <div style={{ marginBottom: 'var(--space-3)' }}>
+        <span className={disabled ? 'em-field__label em-field__label--disabled' : 'em-field__label'}>{label}</span>
+        <span className="em-field__aside">
           {disabled ? '' : (isSet ? 'set' : 'not set')}
         </span>
       </div>
-      {sub && <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', lineHeight: 1.6, marginBottom: 8 }}>{sub}</div>}
+      {sub && <div className="em-field__help">{sub}</div>}
       {!disabled && (editing ? (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap' }}>
           <input type="password" autoFocus value={text} placeholder="new password"
             onChange={e => { setText(e.target.value); onChange(e.target.value); }}
-            className="em-inset"
-            style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, flex: '1 1 180px', minWidth: 0,
-                     color: 'var(--text)', border: '1px solid var(--field-line)' }}/>
+            className="em-inset em-input" style={{ flex: '1 1 180px' }}/>
           <Pill small onClick={() => { onChange('__unchanged__'); stop(); }}>Cancel</Pill>
         </div>
       ) : (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
           <Pill small onClick={() => { setEditing(true); setText(''); onChange(''); }}>
             {isSet ? 'Change' : 'Set password'}
           </Pill>
@@ -620,7 +615,7 @@ function ControllerEndpointsField({ value, onChange, readOnly = false }) {
     API.get('/api/system/status').then(s => setLink(s.link || null)).catch(() => {});
   }, [readOnly]);
   const rows = Array.isArray(value) ? value : [];
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
   const put = (i, k, v) => onChange(rows.map((r, j) => j === i ? { ...r, [k]: v } : r));
   const digits = v => { const d = String(v).replace(/\D/g, '').slice(0, 5); return d === '' ? '' : Number(d); };
   const add = () => onChange([...rows, {
@@ -628,35 +623,33 @@ function ControllerEndpointsField({ value, onChange, readOnly = false }) {
     port: link ? link.port : 8767,
     tlsPort: link ? link.tls_port : 8770,
   }]);
-  const input = { fontFamily: mono, fontSize: 11, color: 'var(--text)',
-                  border: '1px solid var(--field-line)', minWidth: 0 };
   return (
-    <div style={{ marginBottom: 20, minWidth: 0 }}>
-      <div style={{ fontFamily: mono, fontSize: 11, color: readOnly ? 'var(--muted)' : 'var(--text2)', marginBottom: 6 }}>
+    <div className="em-field">
+      <div className={readOnly ? 'em-field__label em-field__label--disabled' : 'em-field__label'} style={{ marginBottom: 'var(--space-3)' }}>
         Controller address
       </div>
-      <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--muted)', lineHeight: 1.6, marginBottom: 8 }}>
+      <div className="em-field__help">
         {readOnly
           ? 'set for the whole fleet on the fleet Config tab'
           : 'for Echos that cannot find this controller by mDNS — a VLAN or a tunnel. Tried in order, then mDNS. Written to connected Echos on save, the rest when they reconnect; used from the next reconnect. Needs firmware v2.16.0 or later.'}
       </div>
       {rows.length === 0 && (
-        <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--muted)', marginBottom: 8 }}>none — mDNS only</div>
+        <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginBottom: 'var(--space-4)' }}>none — mDNS only</div>
       )}
       {rows.map((r, i) => (
-        <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
+        <div key={i} style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
           <input type="text" autoComplete="off" spellCheck="false" placeholder="IP or hostname"
-            value={r.host ?? ''} disabled={readOnly} className="em-inset"
+            value={r.host ?? ''} disabled={readOnly} className="em-inset em-input"
             onChange={e => put(i, 'host', e.target.value)}
-            style={{ ...input, flex: '3 1 160px' }}/>
+            style={{ flex: '3 1 160px' }}/>
           <input type="text" inputMode="numeric" placeholder="port" title="port"
-            value={r.port ?? ''} disabled={readOnly} className="em-inset"
+            value={r.port ?? ''} disabled={readOnly} className="em-inset em-input"
             onChange={e => put(i, 'port', digits(e.target.value))}
-            style={{ ...input, flex: '1 1 60px' }}/>
+            style={{ flex: '1 1 60px' }}/>
           <input type="text" inputMode="numeric" placeholder="TLS port" title="TLS port (0 = plain)"
-            value={r.tlsPort ?? ''} disabled={readOnly} className="em-inset"
+            value={r.tlsPort ?? ''} disabled={readOnly} className="em-inset em-input"
             onChange={e => put(i, 'tlsPort', digits(e.target.value))}
-            style={{ ...input, flex: '1 1 60px' }}/>
+            style={{ flex: '1 1 60px' }}/>
           {!readOnly && <Pill small danger onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</Pill>}
         </div>
       ))}
@@ -672,12 +665,12 @@ function ControllerEndpointsField({ value, onChange, readOnly = false }) {
 // entirely, which reads as the feature not existing at all.
 function Select({ label, sub, value, options, onChange, disabled = false }) {
   return (
-    <div style={{ marginBottom: 20, minWidth: 0 }}>
-      <div style={{ marginBottom: 7, minWidth: 0 }}>
-        <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--text2)' }}>{label}</span>
+    <div className="em-field">
+      <div style={{ marginBottom: 'var(--space-3)', minWidth: 0 }}>
+        <span className="em-field__label">{label}</span>
       </div>
       <div role="radiogroup" aria-label={typeof label === 'string' ? label : undefined}
-        style={{ display: 'flex', gap: 6, minWidth: 0 }}>
+        style={{ display: 'flex', gap: 'var(--space-3)', minWidth: 0 }}>
         {options.map(o => (
           <button
             key={o.value}
@@ -691,7 +684,7 @@ function Select({ label, sub, value, options, onChange, disabled = false }) {
         ))}
       </div>
       {sub && (
-        <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginTop: 7 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-4)' }}>
           {sub}
         </div>
       )}
@@ -701,11 +694,25 @@ function Select({ label, sub, value, options, onChange, disabled = false }) {
 
 // ─── EQ frequency response curve ─────────────────────────────────────────────
 
-function EqCurve({ bands, fs = 22050 }) {
-  const FREQS = [125, 250, 500, 1000, 2000, 3500, 5500, 8000];
-  const Q = 1.4, DB_RANGE = 14, N = 130, F_MIN = 60, F_MAX = 11000;
-  const W = 380, H = 90, PT = 8, PB = 20, PL = 8, PR = 8;
-  const IW = W - PL - PR, IH = H - PT - PB;
+// The x axis gives each band an equal column, so every band's centre sits
+// directly above its fader in EqSliders (both span the same width with eight
+// equal columns). Between centres it is logarithmic; past the ends it carries
+// on at the outer pair's spacing. fs is the device's chain rate: drawn at
+// 22050 the 8k shelf bent the top of the curve the device never produces.
+const EQ_FREQS = [125, 250, 500, 1000, 2000, 3500, 5500, 8000];
+
+function eqFreqAt(u) {
+  const F = EQ_FREQS, n = F.length, s = u * n - 0.5;
+  if (s < 0) return F[0] * Math.pow(F[1] / F[0], s);
+  if (s >= n - 1) return F[n-1] * Math.pow(F[n-1] / F[n-2], s - (n - 1));
+  const i = Math.floor(s);
+  return F[i] * Math.pow(F[i+1] / F[i], s - i);
+}
+
+function EqCurve({ bands, fs = 48000 }) {
+  const Q = 1.4, DB_RANGE = 14, N = 160;
+  const W = 400, H = 120, PT = 8, PB = 8;
+  const IH = H - PT - PB;
 
   function peakCoeffs(fc, g) {
     const A = Math.pow(10, g/40), w0 = 2*Math.PI*fc/fs;
@@ -732,47 +739,39 @@ function EqCurve({ bands, fs = 22050 }) {
     const dR=1+a[1]*c1+a[2]*c2,    dI=-(a[1]*s1+a[2]*s2);
     return Math.sqrt((nR*nR+nI*nI)/(dR*dR+dI*dI));
   }
+  const n = EQ_FREQS.length;
+  const filters = bands.map((g, i) =>
+    i === 0 ? loShelfCoeffs(EQ_FREQS[i], g) : i === n-1 ? hiShelfCoeffs(EQ_FREQS[i], g) : peakCoeffs(EQ_FREQS[i], g));
+  const dbAt = f => 20*Math.log10(Math.max(filters.reduce((m, c) => m * biquadMag(c, f), 1), 1e-10));
 
-  const pts = Array.from({length:N}, (_,i) => Math.exp(Math.log(F_MIN) + i/(N-1)*Math.log(F_MAX/F_MIN)));
-  const dbs = pts.map(f => {
-    let mag = 1;
-    bands.forEach((g,i) => {
-      mag *= biquadMag(i===0 ? loShelfCoeffs(FREQS[i],g) : i===7 ? hiShelfCoeffs(FREQS[i],g) : peakCoeffs(FREQS[i],g), f);
-    });
-    return 20*Math.log10(Math.max(mag, 1e-10));
-  });
-
-  const xOf = f  => PL + IW*(Math.log(f/F_MIN)/Math.log(F_MAX/F_MIN));
+  const xOf = u  => W * u;
   const yOf = db => PT + IH*(1 - (Math.max(-DB_RANGE, Math.min(DB_RANGE, db))+DB_RANGE)/(2*DB_RANGE));
 
-  const line = pts.map((f,i) => `${i===0?'M':'L'}${xOf(f).toFixed(1)},${yOf(dbs[i]).toFixed(1)}`).join(' ');
-  const fill = `${line} L${xOf(F_MAX).toFixed(1)},${yOf(0).toFixed(1)} L${xOf(F_MIN).toFixed(1)},${yOf(0).toFixed(1)}Z`;
+  const us = Array.from({length: N}, (_, i) => i / (N - 1));
+  const line = us.map((u, i) => `${i===0?'M':'L'}${xOf(u).toFixed(1)},${yOf(dbAt(eqFreqAt(u))).toFixed(1)}`).join(' ');
+  const fill = `${line} L${W},${yOf(0).toFixed(1)} L0,${yOf(0).toFixed(1)}Z`;
+  const centres = EQ_FREQS.map((f, i) => ({ x: xOf((i + 0.5) / n), y: yOf(dbAt(f)), on: bands[i] !== 0 }));
 
-  const dbTicks = [-12,-6,0,6,12];
-  const fTicks  = [{f:125,label:'125'},{f:500,label:'500'},{f:1000,label:'1k'},{f:4000,label:'4k'},{f:8000,label:'8k'}];
-
+  const mono = { fontFamily: "var(--font-mono)", fontSize: 8, fill: 'var(--muted)' };
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width:'100%', display:'block', marginBottom:4, borderRadius:4, overflow:'hidden' }}>
-      <rect x={PL} y={PT} width={IW} height={IH} fill="var(--hairline)" rx="2"/>
-      {dbTicks.map(db => (
-        <line key={db} x1={PL} x2={PL+IW} y1={yOf(db)} y2={yOf(db)}
-          stroke={db===0?'rgba(0,0,0,0.18)':'var(--hairline)'}
-          strokeWidth={db===0?1:0.5} strokeDasharray={db===0?undefined:'2,3'}/>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width:'100%', display:'block', marginBottom:'var(--space-3)', borderRadius:'var(--radius-sm)', overflow:'hidden' }}>
+      <rect x={0} y={0} width={W} height={H} fill="var(--hairline)"/>
+      {[-12, -6, 6, 12].map(db => (
+        <line key={db} x1={0} x2={W} y1={yOf(db)} y2={yOf(db)}
+          stroke="var(--muted)" strokeOpacity={0.25} strokeWidth={0.5} strokeDasharray="2,3"/>
       ))}
-      {fTicks.map(({f}) => (
-        <line key={f} x1={xOf(f)} x2={xOf(f)} y1={PT} y2={PT+IH}
-          stroke="var(--hairline)" strokeWidth={0.5}/>
+      {centres.map(({x}, i) => (
+        <line key={i} x1={x} x2={x} y1={PT} y2={H-PB} stroke="var(--muted)" strokeOpacity={0.15} strokeWidth={0.5}/>
       ))}
-      <path d={fill} fill="rgba(64,88,120,0.10)"/>
-      <path d={line} fill="none" stroke="var(--accent)" strokeWidth="1.5"
-        style={{filter:'drop-shadow(0 0 4px rgba(64,88,120,0.4))'}}/>
-      {dbTicks.filter(d=>d!==0).map(db => (
-        <text key={db} x={PL+2} y={yOf(db)+4}
-          style={{fontFamily:"'DM Mono',monospace",fontSize:6,fill:'var(--muted)'}}>{db>0?'+':''}{db}</text>
+      <line x1={0} x2={W} y1={yOf(0)} y2={yOf(0)} stroke="var(--muted)" strokeOpacity={0.5} strokeWidth={0.75}/>
+      <path d={fill} fill="color-mix(in srgb, var(--accent) 18%, transparent)"/>
+      <path d={line} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"/>
+      {centres.map(({x, y, on}, i) => (
+        <circle key={i} cx={x} cy={y} r={3} fill={on ? 'var(--accent)' : 'var(--hairline)'}
+          stroke="var(--accent)" strokeWidth={1.25}/>
       ))}
-      {fTicks.map(({f,label}) => (
-        <text key={f} x={xOf(f)} y={H-4} textAnchor="middle"
-          style={{fontFamily:"'DM Mono',monospace",fontSize:6,fill:'var(--muted)'}}>{label}</text>
+      {[-12, -6, 6, 12].map(db => (
+        <text key={db} x={3} y={yOf(db) + 3} style={mono}>{db > 0 ? '+' : ''}{db}</text>
       ))}
     </svg>
   );
@@ -822,7 +821,7 @@ const SEV = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--error)', none: '
 // them, instead of being three bare numbers stacked at the end of the panel.
 function MicroMeter({ pct, sev }) {
   return (
-    <div style={{ height:2, borderRadius:1, background:'var(--track)', overflow:'hidden', marginTop:5 }}>
+    <div style={{ height:2, borderRadius:1, background:'var(--track)', overflow:'hidden', marginTop:'var(--space-2)' }}>
       {pct != null && <div style={{ height:'100%', width:`${Math.max(2, Math.min(100, pct))}%`,
         background:SEV[sev] ?? SEV.ok, borderRadius:1, transition:'width 0.6s' }}/>}
     </div>
@@ -849,12 +848,12 @@ function LinkStrip({ minutes }) {
   const now = Math.floor(Date.now() / 60000);
   const hhmm = m => new Date(m * 60000).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
   return (
-    <div style={{ marginTop:10 }}>
-      <div style={{ display:'flex', justifyContent:'space-between', fontFamily:"'DM Mono',monospace",
-                    fontSize:9, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'0.08em' }}>
+    <div style={{ marginTop:'var(--space-5)' }}>
+      <div style={{ display:'flex', justifyContent:'space-between', fontFamily:"var(--font-mono)",
+                    fontSize:'var(--fs-xs)', color:'var(--muted)', textTransform:'uppercase', letterSpacing:'var(--tracking-label)' }}>
         <span>Link quality · last {n} min</span><span>now</span>
       </div>
-      <div style={{ display:'flex', gap:2, marginTop:4, height:10 }}>
+      <div style={{ display:'flex', gap:'var(--space-1)', marginTop:'var(--space-2)', height:10 }}>
         {minutes.map((p, i) => {
           const sev = p == null ? null : p >= 5 ? 'bad' : p >= 1 ? 'warn' : 'ok';
           const at = hhmm(now - (n - 1 - i));
@@ -878,8 +877,8 @@ function StatTile({ label, value, unit, sev = 'ok', pct, glyph, note, sub, grade
   const dim = value == null;
   return (
     <div style={{ flex:'1 1 0', minWidth:0 }} title={grade ? `${label}: ${grade}` : undefined}>
-      <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
-                    textTransform:'uppercase', letterSpacing:'0.08em', whiteSpace:'nowrap' }}>{label}</div>
+      <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
+                    textTransform:'uppercase', letterSpacing:'var(--tracking-label)', whiteSpace:'nowrap' }}>{label}</div>
       {/* FIXED height, and the glyph is centre-aligned rather than
           baseline-aligned.
 
@@ -890,19 +889,19 @@ function StatTile({ label, value, unit, sev = 'ok', pct, glyph, note, sub, grade
           glyphs are ordinary text. Pinning the height decouples the meters'
           vertical position from whatever a tile puts in this row, so the row
           of meters lines up by construction rather than by coincidence. */}
-      <div style={{ display:'flex', alignItems:'baseline', gap:4, marginTop:3, height:18 }}>
-        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:12,
+      <div style={{ display:'flex', alignItems:'baseline', gap:'var(--space-2)', marginTop:'var(--space-2)', height:18 }}>
+        <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-base)',
                        color: dim ? 'var(--muted)' : SEV[sev] ?? 'var(--text2)' }}>
           {dim ? '—' : value}
         </span>
-        {!dim && unit && <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)' }}>{unit}</span>}
+        {!dim && unit && <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)' }}>{unit}</span>}
         {grade && <span style={SR_ONLY}>, {grade}</span>}
         {glyph && <span style={{ marginLeft:'auto', display:'flex', alignItems:'center',
                                  alignSelf:'center', flexShrink:0 }}>{glyph}</span>}
       </div>
       <MicroMeter pct={dim ? null : pct} sev={sev}/>
-      {note && <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:SEV.bad, marginTop:3 }}>{note}</div>}
-      {!note && sub && <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', marginTop:3 }}>{sub}</div>}
+      {note && <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:SEV.bad, marginTop:'var(--space-1)' }}>{note}</div>}
+      {!note && sub && <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', marginTop:'var(--space-1)' }}>{sub}</div>}
     </div>
   );
 }
@@ -913,13 +912,13 @@ function StatBar({ label, pct, text }) {
               : pct > 65   ? 'var(--warn)'
               :               'var(--ok)';
   return (
-    <div style={{ marginBottom: 13 }}>
-      <div style={{ display:'flex', justifyContent:'space-between', marginBottom:5 }}>
-        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'0.08em' }}>{label}</span>
-        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--text2)' }}>{text ?? '—'}</span>
+    <div style={{ marginBottom: 'var(--space-6)' }}>
+      <div style={{ display:'flex', justifyContent:'space-between', marginBottom:'var(--space-3)' }}>
+        <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', textTransform:'uppercase', letterSpacing:'var(--tracking-label)' }}>{label}</span>
+        <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--text2)' }}>{text ?? '—'}</span>
       </div>
-      <div style={{ height:3, borderRadius:2, background:'var(--track)', overflow:'hidden' }}>
-        {pct != null && <div style={{ height:'100%', width:`${pct}%`, background:color, borderRadius:2, transition:'width 0.6s' }}/>}
+      <div style={{ height:3, borderRadius:'var(--radius-xs)', background:'var(--track)', overflow:'hidden' }}>
+        {pct != null && <div style={{ height:'100%', width:`${pct}%`, background:color, borderRadius:'var(--radius-xs)', transition:'width 0.6s' }}/>}
       </div>
     </div>
   );
@@ -927,14 +926,19 @@ function StatBar({ label, pct, text }) {
 
 
 
-function LedRing({ state, size = 120 }) {
+// `flash` pulses the drawn ring in the violet Identify uses (#860), so the
+// picture flashes in step with the real Echo's ring. The colour lives here with
+// the rest of the ring's literal colours: it is the LED's own, not chrome.
+function LedRing({ state, size = 120, flash = false }) {
+  const flashColor = flash ? '#9646ff' : null;
   const cx = size / 2, cy = size / 2, r = size * 0.38;
   const stateKey = state?.key || 'idle';
   const stateColor = state?.dot || '#aaaaaa';
   const isPending = stateKey === 'pending';
   const isOffline = stateKey === 'offline';
 
-  const ledColor = isPending ? '#c8c8c8'
+  const ledColor = flashColor ? flashColor
+                 : isPending ? '#c8c8c8'
                  : isOffline ? '#d4703a'
                  : stateKey === 'muted' ? '#c04040'
                  : stateKey === 'speaking' ? '#4080d0'
@@ -942,7 +946,7 @@ function LedRing({ state, size = 120 }) {
                  : stateKey === 'thinking' ? '#a08020'
                  : '#3a4a30';
 
-  const shouldPulse = isPending || isOffline;
+  const shouldPulse = isPending || isOffline || !!flashColor;
   const circumference = 2 * Math.PI * (size * 0.38);
   const segLen = circumference / 12 * 0.72;
   const gapLen = circumference / 12 * 0.28;
@@ -974,8 +978,9 @@ function LedRing({ state, size = 120 }) {
           stroke={ledColor} strokeWidth={size*0.045}
           strokeDasharray={`${segLen} ${gapLen}`}
           transform={`rotate(-90 ${cx} ${cy})`}
-          filter={stateKey !== 'idle' ? `url(#glow-${size})` : undefined}
-          style={shouldPulse ? { animation: 'ledpulse 1.8s ease-in-out infinite' } : undefined}
+          filter={stateKey !== 'idle' || flashColor ? `url(#glow-${size})` : undefined}
+          style={flashColor ? { animation: 'em-identify 0.6s ease-in-out infinite' }
+               : shouldPulse ? { animation: 'ledpulse 1.8s ease-in-out infinite' } : undefined}
         />
         <circle cx={cx} cy={cy} r={r} fill="none"
           stroke="#141414" strokeWidth={size*0.065}
@@ -1125,16 +1130,17 @@ function turnSegments(t) {
   return { listen, transcribe, respond, shown: listen + transcribe + respond };
 }
 
-function WakeSampleReview({ deviceId, isAdmin }) {
+function WakeSampleReview({ deviceId, isAdmin, keep }) {
   const [samples, setSamples] = useState([]);
   const [playing, setPlaying] = useState(null);
+  const [zipError, setZipError] = useState('');
   const audioRef = useRef(null);
   const urlsRef = useRef({});
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
 
   const load = async () => {
     if (!isAdmin) return;
-    try { setSamples(await API.get(`/api/devices/${deviceId}/wake-samples?limit=50`) || []); }
+    try { setSamples(await API.get(`/api/devices/${deviceId}/wake-samples?limit=${keep ?? 50}`) || []); }
     catch {}
   };
   useEffect(() => {
@@ -1146,7 +1152,7 @@ function WakeSampleReview({ deviceId, isAdmin }) {
       Object.values(urlsRef.current).forEach(URL.revokeObjectURL);
       urlsRef.current = {};
     };
-  }, [deviceId, isAdmin]);
+  }, [deviceId, isAdmin, keep]);
 
   const sampleUrl = async sample => {
     if (urlsRef.current[sample.id]) return urlsRef.current[sample.id];
@@ -1189,16 +1195,36 @@ function WakeSampleReview({ deviceId, isAdmin }) {
     const a = document.createElement('a'); a.href = url;
     a.download = `wake-sample-${sample.id}.wav`; a.click();
   };
+  // One archive of every retained sample, grouped one folder per label —
+  // API.blob for the Bearer header, and a late revoke because the zip is too
+  // big to cache in urlsRef for a button pressed once in a while.
+  const downloadZip = async () => {
+    setZipError('');
+    try {
+      const url = URL.createObjectURL(await API.blob(
+        `/api/devices/${deviceId}/wake-samples/zip`));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wake-samples-${deviceId}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) { setZipError(e.error || e.message || 'Could not download the samples'); }
+  };
 
   if (!isAdmin || !samples.length) return null;
-  return <div style={{ marginTop: 16, borderTop: '1px solid var(--track)', paddingTop: 12 }}>
-    <div className="em-label" style={{ marginBottom: 8 }}>Wake-word samples · newest 50</div>
+  return <div style={{ marginTop: 'var(--space-8)', borderTop: '1px solid var(--track)', paddingTop: 'var(--space-6)' }}>
+    <div className="em-label" style={{ marginBottom: 'var(--space-4)', display: 'flex', alignItems: 'center' }}>
+      <span style={{ flex: 1 }}>Wake-word samples · newest {keep ?? 50}</span>
+      {zipError && <span role="alert" style={{ color: 'var(--error)', marginRight: 'var(--space-4)' }}>{zipError}</span>}
+      <button onClick={downloadZip} title="Download every retained sample as one ZIP, grouped by label" style={{ background: 'none', border: 0, color: 'var(--text2)', cursor: 'pointer' }}>⤓ all (.zip)</button>
+    </div>
     <div style={{ maxHeight: 220, overflowY: 'auto' }}>
-      {samples.map(sample => <div key={sample.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 2px', borderBottom: '1px solid var(--hairline)', fontFamily: mono, fontSize: 10 }}>
-        <span style={{ color: 'var(--muted)', width: 72, flexShrink: 0 }}>{new Date(sample.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+      {samples.map(sample => <div key={sample.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', padding: 'var(--space-2) var(--space-1)', borderBottom: '1px solid var(--hairline)', fontFamily: mono, fontSize: 'var(--fs-sm)' }}>
+        <span style={{ color: 'var(--muted)', minWidth: '16ch', flexShrink: 0, whiteSpace: 'nowrap' }}>{new Date(sample.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
         <button onClick={() => play(sample)} title="Play wake sample" style={{ background: 'none', border: 0, color: 'var(--text2)', cursor: 'pointer' }}>{playing === sample.id ? '▮' : '▶'}</button>
         <span style={{ flex: 1, color: 'var(--text2)' }}>{sample.kind}{sample.score != null ? ` · controller ${sample.score.toFixed(3)}` : ''}{sample.threshold != null ? ` / ${sample.threshold.toFixed(2)}` : ''}{sample.device_score != null ? ` · Echo ${sample.device_score.toFixed(3)}` : ''}{sample.trigger_source ? ` · ${sample.trigger_source}` : ''}</span>
-        <select value={sample.label} onChange={e => label(sample, e.target.value)} aria-label="Wake sample label" style={{ fontSize: 10, maxWidth: 105 }}>
+        <select value={sample.label} onChange={e => label(sample, e.target.value)} aria-label="Wake sample label" className="em-inset em-input"
+          style={{ '--em-inset-pad': 'var(--space-1) var(--space-3)', '--em-inset-radius': 'var(--radius-sm)', fontSize: 'var(--fs-sm)', maxWidth: 105 }}>
           <option value="unreviewed">Review…</option><option value="wake">Wake word</option><option value="not_wake">Not wake word</option><option value="uncertain">Unsure</option>
         </select>
         <button onClick={() => download(sample)} title="Download WAV" style={{ background: 'none', border: 0, color: 'var(--muted)', cursor: 'pointer' }}>⤓</button>
@@ -1208,9 +1234,9 @@ function WakeSampleReview({ deviceId, isAdmin }) {
   </div>;
 }
 
-function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMisses, stateLabel, stateColor, isAdmin }) {
+function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMisses, stateLabel, stateColor, isAdmin, keep }) {
   const [hover, setHover] = useState(null); // index into `recent`
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
 
   // Saved utterances — play in place or download the WAV. Both go through
   // one fetched object URL per turn (API.blob; see the auth note there), so
@@ -1292,7 +1318,7 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
   return (
     <div>
       {/* Stat tiles */}
-      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 16 }}>
+      <div style={{ display: 'flex', gap: 'var(--space-6)', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 'var(--space-8)' }}>
         <Lcd label="State" value={stateLabel} color={stateColor} size={16}/>
         <Lcd label="Turns (last 50)" value={turns.length} color="var(--lcd-green)" size={16}/>
         <Lcd label="Success" value={successPct != null ? successPct + '%' : '—'}
@@ -1305,28 +1331,28 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
       </div>
 
       {recent.length === 0 ? (
-        <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--muted)' }}>
+        <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--muted)' }}>
           No voice turns recorded yet — history starts when the device is next used.
         </div>
       ) : (
         <div style={{ position: 'relative' }}>
           {/* Legend */}
-          <div style={{ display: 'flex', gap: 14, marginBottom: 10 }}>
+          <div style={{ display: 'flex', gap: 'var(--space-7)', marginBottom: 'var(--space-5)' }}>
             {TURN_STAGES.map(s => (
-              <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: mono, fontSize: 9, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                <span style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'inline-block' }}/>
+              <span key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)' }}>
+                <span style={{ width: 8, height: 8, borderRadius: 'var(--radius-xs)', background: s.color, display: 'inline-block' }}/>
                 {s.label}
               </span>
             ))}
             {(recordingsOn || anyAudio) && (
-              <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginLeft: 'auto' }}>
+              <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', marginLeft: 'auto' }}>
                 ▶ hear the mic{anyAudio ? '' : ' — next turn'}
               </span>
             )}
           </div>
 
           {/* One stacked bar per turn, newest first — own scroll container */}
-          <div style={{ maxHeight: 230, overflowY: 'auto', paddingRight: 4 }}>
+          <div style={{ maxHeight: 230, overflowY: 'auto', paddingRight: 'var(--space-2)' }}>
           {recent.map((t, i) => {
             const seg = turnSegments(t);
             const time = new Date(t.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1334,32 +1360,32 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
             return (
               <div key={i}
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '3px 0', cursor: 'default', background: hover === i ? 'var(--hairline)' : 'transparent', borderRadius: 4 }}>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)', width: 38, flexShrink: 0, textAlign: 'right' }}>{time}</span>
+                style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', padding: 'var(--space-2) 0', cursor: 'default', background: hover === i ? 'var(--hairline)' : 'transparent', borderRadius: 'var(--radius-sm)' }}>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)', minWidth: '8ch', flexShrink: 0, textAlign: 'right', whiteSpace: 'nowrap' }}>{time}</span>
                 <div style={{ flex: 1, display: 'flex', height: 14, alignItems: 'stretch' }}>
                   {TURN_STAGES.map(s => seg[s.key] > 0 && (
                     <div key={s.key} style={{
                       width: `${seg[s.key] / scale * 100}%`, background: s.color,
-                      borderRadius: 3, marginRight: 2, minWidth: 3,
+                      borderRadius: 'var(--radius-xs)', marginRight: 'var(--space-1)', minWidth: 3,
                     }}/>
                   ))}
                 </div>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--text2)', width: 34, flexShrink: 0 }}>{fmtS(seg.shown)}</span>
-                <span style={{ fontFamily: mono, fontSize: 8, textTransform: 'uppercase', letterSpacing: '0.08em', width: 62, flexShrink: 0, color: failed ? 'var(--warn)' : 'var(--ok)' }}>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', width: 34, flexShrink: 0 }}>{fmtS(seg.shown)}</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', width: '18ch', whiteSpace: 'nowrap', flexShrink: 0, color: failed ? 'var(--warn)' : 'var(--ok)' }}>
                   {t.outcome === 'ok' ? 'ok' : (t.outcome || '?').replace(/_/g, ' ')}
                 </span>
                 {/* Saved utterance: listen in place, or download the WAV.
                     The slot is reserved even when a turn has no recording so
                     the columns stay aligned as the retention window rolls. */}
-                <span style={{ width: 34, flexShrink: 0, display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+                <span style={{ width: 34, flexShrink: 0, display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
                   {isAdmin && t.audio_file && !gone.has(t.turn_id) && (<>
                     <button onClick={() => toggleAudio(t)}
                       title={playing === t.turn_id ? 'Stop' : 'Play the mic audio for this turn'}
-                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 10, lineHeight: 1, color: playing === t.turn_id ? 'var(--warn)' : 'var(--text2)' }}>
+                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 'var(--fs-sm)', lineHeight: 1, color: playing === t.turn_id ? 'var(--warn)' : 'var(--text2)' }}>
                       {playing === t.turn_id ? '▮' : '▶'}
                     </button>
                     <button onClick={() => downloadAudio(t)} title="Download the WAV"
-                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 10, lineHeight: 1, color: 'var(--muted)' }}>⤓</button>
+                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: 'var(--fs-sm)', lineHeight: 1, color: 'var(--muted)' }}>⤓</button>
                   </>)}
                 </span>
               </div>
@@ -1371,7 +1397,7 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
           {hover != null && recent[hover] && (() => {
             const t = recent[hover]; const seg = turnSegments(t);
             return (
-              <div style={{ marginTop: 10, background: 'var(--hairline)', border: '1px solid var(--track)', borderRadius: 6, padding: '8px 12px', fontFamily: mono, fontSize: 10, color: 'var(--text2)', lineHeight: 1.7 }}>
+              <div style={{ marginTop: 'var(--space-5)', background: 'var(--hairline)', border: '1px solid var(--track)', borderRadius: 'var(--radius-md)', padding: 'var(--space-4) var(--space-6)', fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--text2)', lineHeight: 1.7 }}>
                 <span style={{ color: 'var(--muted)' }}>{t.trigger}</span>
                 {' · '}listening {fmtS(seg.listen)} · transcribe {fmtS(seg.transcribe)} · respond {fmtS(seg.respond)} · total {fmtS(Math.max(t.total_ms, 0))}
                 {t.wake_model ? <><br/>wake {t.wake_model.replace(/\.[a-z]+$/, '').split('/').pop()} score {t.wake_score?.toFixed(3)} (thr {t.wake_threshold?.toFixed(2)}) · noise floor {t.noise_floor?.toFixed(4)}</> : null}
@@ -1382,7 +1408,7 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
           })()}
         </div>
       )}
-      <WakeSampleReview deviceId={deviceId} isAdmin={isAdmin}/>
+      <WakeSampleReview deviceId={deviceId} isAdmin={isAdmin} keep={keep}/>
     </div>
   );
 }
@@ -1436,7 +1462,7 @@ function ConnectivityTab({ device, row }) {
     }
   }
 
-  const mono  = "'DM Mono',monospace";
+  const mono  = "var(--font-mono)";
   const busy  = !!pending;
   const seenNet = (networks || []).find(n => n.ssid === ssid && n.ssid_hex);
   const inputProblem = ssid
@@ -1446,66 +1472,66 @@ function ConnectivityTab({ device, row }) {
   const valid = !!ssid && !inputProblem;
 
   return (
-    <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:16 }}>
+    <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:'var(--space-8)' }}>
 
       {/* Outcome banners — pending wins over last result */}
       {pending && (
-        <div style={{ background:'rgba(64,88,120,0.10)', border:'1px solid rgba(64,88,120,0.25)', borderRadius:8, padding:'12px 16px' }}>
-          <div style={{ fontFamily:mono, fontSize:11, color:'var(--accent)' }}>
+        <div style={{ background:'rgba(64,88,120,0.10)', border:'1px solid rgba(64,88,120,0.25)', borderRadius:'var(--radius-lg)', padding:'var(--space-6) var(--space-8)' }}>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-md)', color:'var(--accent)' }}>
             Switching to “{pending.ssid}” — the device will drop offline while it changes network.
           </div>
-          <div style={{ fontFamily:mono, fontSize:10, color:'var(--muted)', marginTop:4 }}>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', marginTop:'var(--space-2)' }}>
             If it can't associate, get an IP, or reach this controller, it rolls back to the previous
             network automatically and reports the failure here (allow ~2 minutes).
           </div>
         </div>
       )}
       {!pending && result && (
-        <div style={{ background: result.ok ? 'rgba(40,96,64,0.08)' : 'rgba(192,96,26,0.08)', border:`1px solid ${result.ok ? 'rgba(40,96,64,0.25)' : 'rgba(192,96,26,0.3)'}`, borderRadius:8, padding:'12px 16px' }}>
-          <div style={{ fontFamily:mono, fontSize:11, color: result.ok ? 'var(--ok)' : 'var(--warn)' }}>
+        <div style={{ background: result.ok ? 'rgba(40,96,64,0.08)' : 'rgba(192,96,26,0.08)', border:`1px solid ${result.ok ? 'rgba(40,96,64,0.25)' : 'rgba(192,96,26,0.3)'}`, borderRadius:'var(--radius-lg)', padding:'var(--space-6) var(--space-8)' }}>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-md)', color: result.ok ? 'var(--ok)' : 'var(--warn)' }}>
             {result.ok
               ? `Switched to “${result.ssid}” successfully.`
               : `Change to “${result.ssid}” failed — previous network restored.`}
           </div>
           {!result.ok && result.error && (
-            <div style={{ fontFamily:mono, fontSize:10, color:'var(--muted)', marginTop:4 }}>{result.error}</div>
+            <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', marginTop:'var(--space-2)' }}>{result.error}</div>
           )}
         </div>
       )}
 
-      <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16, alignItems:'start' }}>
+      <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'var(--space-8)', alignItems:'start' }}>
         <Panel label="Current connection">
           {row('Network', currentSsid || '—')}
           {row('IP', device.ip && device.ip !== '127.0.0.1' ? device.ip : '—')}
           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center' }}>
-            <span style={{ fontFamily:mono, fontSize:10, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'0.08em' }}>Signal</span>
-            <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-              <span style={{ fontFamily:mono, fontSize:10, color:'var(--text2)' }}>{s?.wifiRssi != null ? `${s.wifiRssi} dBm` : '—'}</span>
+            <span style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', textTransform:'uppercase', letterSpacing:'var(--tracking-label)' }}>Signal</span>
+            <div style={{ display:'flex', alignItems:'center', gap:'var(--space-4)' }}>
+              <span style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--text2)' }}>{s?.wifiRssi != null ? `${s.wifiRssi} dBm` : '—'}</span>
               <SignalBars rssi={s?.wifiRssi ?? null}/>
             </div>
           </div>
-          {!s && <div style={{ fontFamily:mono, fontSize:9, color:'var(--muted)', marginTop:8 }}>waiting for device stats…</div>}
+          {!s && <div style={{ fontFamily:mono, fontSize:'var(--fs-xs)', color:'var(--muted)', marginTop:'var(--space-4)' }}>waiting for device stats…</div>}
         </Panel>
 
         <Panel label="Visible networks">
-          <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:8 }}>
+          <div style={{ display:'flex', alignItems:'center', gap:'var(--space-5)', marginBottom:'var(--space-4)' }}>
             <Pill small disabled={scanning || !device.connected || busy} onClick={doScan}>
               {scanning ? 'Scanning…' : networks ? 'Rescan' : 'Scan'}
             </Pill>
-            {scanError && <span style={{ fontFamily:mono, fontSize:10, color:'var(--warn)' }}>{scanError}</span>}
+            {scanError && <span style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--warn)' }}>{scanError}</span>}
           </div>
           {networks && networks.length === 0 && (
-            <div style={{ fontFamily:mono, fontSize:10, color:'var(--muted)' }}>No networks found.</div>
+            <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)' }}>No networks found.</div>
           )}
           {networks && networks.length > 0 && (
             <div style={{ maxHeight:170, overflowY:'auto' }}>
               {networks.map(n => (
-                <div key={n.ssid} onClick={() => !busy && setSsid(n.ssid)}
-                  style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'5px 8px', borderRadius:6, cursor: busy ? 'default' : 'pointer', background: ssid === n.ssid ? 'rgba(64,88,120,0.12)' : 'transparent' }}>
-                  <span title={n.ssid} style={{ fontFamily:mono, fontSize:11, color: ssid === n.ssid ? 'var(--accent)' : 'var(--text)', ..._ROW_TEXT }}>
+                <div key={n.ssid} {...asButton(() => !busy && setSsid(n.ssid), { pressed: ssid === n.ssid, disabled: busy })}
+                  style={{ display:'flex', justifyContent:'space-between', alignItems:'center', padding:'var(--space-2) var(--space-4)', borderRadius:'var(--radius-md)', cursor: busy ? 'default' : 'pointer', background: ssid === n.ssid ? 'rgba(64,88,120,0.12)' : 'transparent' }}>
+                  <span title={n.ssid} style={{ fontFamily:mono, fontSize:'var(--fs-md)', color: ssid === n.ssid ? 'var(--accent)' : 'var(--text)', ..._ROW_TEXT }}>
                     {n.ssid}{n.ssid === currentSsid ? '  ← current' : ''}
                   </span>
-                  <span style={{ fontFamily:mono, fontSize:10, color:'var(--muted)', ..._ROW_SIDE }}>{n.signal} dBm</span>
+                  <span style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', ..._ROW_SIDE }}>{n.signal} dBm</span>
                 </div>
               ))}
             </div>
@@ -1514,44 +1540,44 @@ function ConnectivityTab({ device, row }) {
       </div>
 
       <Panel label="Change network">
-        <div style={{ fontFamily:mono, fontSize:10, color:'var(--muted)', marginBottom:12 }}>
+        <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-6)' }}>
           The device applies the change itself and rolls back automatically if the new network doesn't
           work out — including when it connects but can't reach this controller (wrong VLAN, isolated
           guest network). The previous network is only discarded once the device reports back here.
         </div>
-        <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr auto', gap:12, alignItems:'end' }}>
+        <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr auto', gap:'var(--space-6)', alignItems:'end' }}>
           <div>
-            <div style={{ fontFamily:mono, fontSize:9, color:'var(--text2)', letterSpacing:'0.08em', marginBottom:4 }}>SSID</div>
+            <div style={{ fontFamily:mono, fontSize:'var(--fs-xs)', color:'var(--text2)', letterSpacing:'var(--tracking-label)', marginBottom:'var(--space-2)' }}>SSID</div>
             <input type="text" value={ssid} disabled={busy} onChange={e => setSsid(e.target.value)}
-              placeholder="Network name" style={{ width:'100%', boxSizing:'border-box' }}/>
+              aria-label="SSID" placeholder="Network name" className="em-inset em-input" style={{ width:'100%' }}/>
           </div>
           <div>
-            <div style={{ fontFamily:mono, fontSize:9, color:'var(--text2)', letterSpacing:'0.08em', marginBottom:4 }}>Passphrase</div>
-            <div style={{ display:'flex', gap:6 }}>
+            <div style={{ fontFamily:mono, fontSize:'var(--fs-xs)', color:'var(--text2)', letterSpacing:'var(--tracking-label)', marginBottom:'var(--space-2)' }}>Passphrase</div>
+            <div style={{ display:'flex', gap:'var(--space-3)', alignItems:'center' }}>
               <input type={showPsk ? 'text' : 'password'} value={psk} disabled={busy} onChange={e => setPsk(e.target.value)}
-                placeholder="WPA passphrase (blank = open)" style={{ flex:1, boxSizing:'border-box' }}/>
+                aria-label="Passphrase" placeholder="WPA passphrase (blank = open)" className="em-inset em-input" style={{ flex:1 }}/>
               <Pill small onClick={() => setShowPsk(v => !v)}>{showPsk ? 'Hide' : 'Show'}</Pill>
             </div>
           </div>
           {!confirming ? (
             <Pill accent disabled={!valid || busy || !device.connected} onClick={() => setConfirming(true)}>Switch…</Pill>
           ) : (
-            <div style={{ display:'flex', gap:8 }}>
+            <div style={{ display:'flex', gap:'var(--space-4)' }}>
               <Pill danger onClick={doSwitch}>Confirm switch</Pill>
               <Pill small onClick={() => setConfirming(false)}>Cancel</Pill>
             </div>
           )}
         </div>
         {ssid && !valid && (
-          <div style={{ fontFamily:mono, fontSize:10, color:'var(--warn)', marginTop:8 }}>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--warn)', marginTop:'var(--space-4)' }}>
             {inputProblem}
           </div>
         )}
         {submitError && (
-          <div style={{ fontFamily:mono, fontSize:10, color:'var(--warn)', marginTop:8 }}>{submitError}</div>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--warn)', marginTop:'var(--space-4)' }}>{submitError}</div>
         )}
         {!device.connected && (
-          <div style={{ fontFamily:mono, fontSize:10, color:'var(--warn)', marginTop:8 }}>Device offline — connect it before changing networks.</div>
+          <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--warn)', marginTop:'var(--space-4)' }}>Device offline — connect it before changing networks.</div>
         )}
       </Panel>
     </div>
@@ -1565,6 +1591,16 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   // Seed from the EFFECTIVE config, not the raw stored one — see
   // effectiveConfig(). A migrated row's stored dict is not the truth.
   const [config, setConfig] = useState(() => effectiveConfig(globalConfig, device));
+  // An Echo can be opened before the fleet config has loaded. The form waits
+  // for it: seeded without it, one edit then saved a section with the rest of
+  // its settings missing. The seed and `configReady` change together, so the
+  // form never renders a partial config.
+  const [configReady, setConfigReady] = useState(!!globalConfig);
+  useEffect(() => {
+    if (configReady || !globalConfig) return;
+    setConfig(effectiveConfig(globalConfig, device));
+    setConfigReady(true);
+  }, [globalConfig]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   // Which config sections this device overrides (ids from CONFIG_SECTIONS).
@@ -1596,6 +1632,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [pairing, setPairing] = useState(false);
+  const [identifying, setIdentifying] = useState(false);
+  const [identifyNote, setIdentifyNote] = useState('');
   const [debloating, setDebloating] = useState(false);
   const [assets, setAssets] = useState(null);
   const [installing, setInstalling] = useState(false);
@@ -1719,6 +1757,24 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
     setTimeout(() => setPairing(false), 15000);
   }
 
+  async function doIdentify() {
+    // Flashes this Echo's whole ring for 30s (#860) so a row can be matched to
+    // the device in front of you. The firmware takes it above everything else,
+    // muted or mid-turn included. The controller refuses with a reason only
+    // when the Echo is offline or its firmware lacks identify_ring, and the
+    // reason is shown, never swallowed: a button that appears to work and
+    // lights nothing is worse than none.
+    setIdentifying(true);
+    setIdentifyNote('');
+    try {
+      const r = await API.post(`/api/devices/${device.device_id}/identify`, {});
+      setTimeout(() => setIdentifying(false), (r.seconds || 30) * 1000);
+    } catch(e) {
+      setIdentifyNote(e.error || 'Identify failed');
+      setIdentifying(false);
+    }
+  }
+
   async function doDebloat() {
     // Re-applies both debloat halves: syncs the boot script and hides any
     // package added to the list since this device was provisioned. Needed
@@ -1779,7 +1835,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
       setAssetNow(null);
       setAssetResult({ ok: true, text: n === 0
         ? 'Already up to date — nothing needed installing.'
-        : `Installed ${n} file${n === 1 ? '' : 's'}. Restart the device to start scoring on-device.` });
+        : `Installed ${n} file${n === 1 ? '' : 's'}.` });
       setAssets(await API.get(`/api/devices/${device.device_id}/oww_assets`));
     } catch(e) {
       setAssetNow(null);
@@ -2020,9 +2076,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   }
 
   const row = (k, v, c) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--hairline)' }}>
-      <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--muted)' }}>{k}</span>
-      <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 12, color: c || 'var(--text)', fontWeight: 600 }}>{v}</span>
+    <div style={{ display: 'flex', justifyContent: 'space-between', padding: 'var(--space-4) 0', borderBottom: '1px solid var(--hairline)' }}>
+      <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>{k}</span>
+      <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: c || 'var(--text)', fontWeight: 600 }}>{v}</span>
     </div>
   );
 
@@ -2032,14 +2088,14 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
       {/* Fixed height (not maxHeight): every tab renders in an identical
           frame — content scrolls inside, the window never resizes as you
           move between tabs. */}
-      <div className="em-modal" style={{ width: 'min(900px,95vw)', height: 'min(700px,90vh)', background: 'linear-gradient(170deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 16, boxShadow: '0 24px 80px rgba(0,0,0,0.3),0 2px 0 var(--sheen) inset', display: 'flex', flexDirection: 'column', overflow: 'hidden', animation: 'fadeIn 0.15s ease' }}>
+      <div className="em-modal" style={{ width: 'min(900px,95vw)', height: 'min(700px,90vh)', background: 'linear-gradient(170deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 'var(--radius-dialog)', boxShadow: '0 24px 80px rgba(0,0,0,0.3),0 2px 0 var(--sheen) inset', display: 'flex', flexDirection: 'column', overflow: 'hidden', animation: 'fadeIn 0.15s ease' }}>
         {/* Header */}
-        <div className="em-modal-head" style={{ background: 'linear-gradient(180deg,var(--card),var(--bg))', borderBottom: '1px solid var(--border-hard)', padding: '20px 24px 0', boxShadow: '0 1px 0 var(--sheen) inset' }}>
-          <div className="em-modal-headrow" style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 16 }}>
-            <LedRing state={state} size={72}/>
+        <div className="em-modal-head" style={{ background: 'linear-gradient(180deg,var(--card),var(--bg))', borderBottom: '1px solid var(--border-hard)', padding: 'var(--space-10) var(--space-12) 0', boxShadow: '0 1px 0 var(--sheen) inset' }}>
+          <div className="em-modal-headrow" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-10)', marginBottom: 'var(--space-8)' }}>
+            <LedRing state={state} size={72} flash={identifying}/>
             <div style={{ flex: 1, minWidth: 0 }}>
               {renaming ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
                   <input
                     type="text" value={renameValue} autoFocus maxLength={_MAX_LABEL}
                     onChange={e => setRenameValue(e.target.value)}
@@ -2047,24 +2103,24 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                       if (e.key === 'Enter') doRename();
                       if (e.key === 'Escape') { setRenaming(false); setRenameValue(device.label || ''); }
                     }}
-                    style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 20, fontWeight: 600, padding: '4px 8px', maxWidth: 280 }}
+                    style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-2xl)', fontWeight: 600, padding: 'var(--space-2) var(--space-4)', maxWidth: 280 }}
                   />
                   <Pill small onClick={doRename} disabled={renameSaving}>{renameSaving ? 'Saving…' : 'Save'}</Pill>
                   <Pill small onClick={() => { setRenaming(false); setRenameValue(device.label || ''); }}>Cancel</Pill>
                 </div>
               ) : (
                 <div
-                  onClick={() => isAdmin && setRenaming(true)}
+                  {...(isAdmin ? asButton(() => setRenaming(true)) : {})}
                   title={isAdmin ? `${device.label || device.device_id} — click to rename` : (device.label || device.device_id)}
                   style={{
-                    fontFamily: "'DM Sans',sans-serif", fontSize: 26, color: 'var(--text)', fontWeight: 600,
-                    letterSpacing: '-0.02em', lineHeight: 1, cursor: isAdmin ? 'pointer' : 'default',
+                    fontFamily: "var(--font-sans)", fontSize: 'var(--fs-2xl)', color: 'var(--text)', fontWeight: 600,
+                    letterSpacing: 'var(--tracking-tight)', lineHeight: 1, cursor: isAdmin ? 'pointer' : 'default',
                     display: 'inline-block',
                   }}>
-                  {device.label ? _middleEllipsis(device.label, 32) : <span style={{ color: 'var(--muted)', fontSize: 20 }}>{device.device_id.slice(0,8)}…</span>}
+                  {device.label ? _middleEllipsis(device.label, 32) : <span style={{ color: 'var(--muted)' }}>{device.device_id.slice(0,8)}…</span>}
                 </div>
               )}
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginTop: 4, letterSpacing: '0.05em',
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-2)', letterSpacing: 'var(--tracking-text)',
                             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                    title={[device.firmware_ver, _kernelTitle(device)].filter(Boolean).join(' · ') || undefined}>
                 {(() => {
@@ -2073,19 +2129,27 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   const os = [_osLabel(device), _kernelLabel(device)].filter(Boolean).join(' · ');
                   return <>{ipStr} · {device.device_id} · {_middleEllipsis(device.firmware_ver, 24, 7) || 'unknown'}{os && ` · ${os}`}</>;
                 })()}
-                {needsUpdate && <span style={{ color: 'var(--warn)', marginLeft: 10 }}>Update available</span>}
+                {needsUpdate && <span style={{ color: 'var(--warn)', marginLeft: 'var(--space-5)' }}>Update available</span>}
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div className="em-on-dark" style={{ background: 'linear-gradient(160deg,var(--lcd-face),var(--lcd-deep))', border: '1px solid var(--lcd-line)', borderRadius: 6, padding: '5px 12px', boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.5)' }}>
-                <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: state.lcd, textShadow: `0 0 8px ${state.dot}88`, letterSpacing: '0.05em' }}>{state.label.toUpperCase()}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)' }}>
+              <div className="em-on-dark" style={{ background: 'linear-gradient(160deg,var(--lcd-face),var(--lcd-deep))', border: '1px solid var(--lcd-line)', borderRadius: 'var(--radius-md)', padding: '5px 12px', boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.5)' }}>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: state.lcd, textShadow: `0 0 8px color-mix(in srgb, ${state.dot} 53%, transparent)`, letterSpacing: 'var(--tracking-text)' }}>{state.label.toUpperCase()}</span>
               </div>
+              {isAdmin && device.approved && device.connected && !confirmDelete && (
+                <span title={!device.identifyRingCapable ? 'This firmware cannot flash its ring on request'
+                              : 'Flash this Echo\u2019s ring for 30 seconds so you can find it'}>
+                  <Pill small disabled={identifying || !device.identifyRingCapable} onClick={doIdentify}>
+                    {identifying ? 'Flashing\u2026' : 'Identify'}
+                  </Pill>
+                </span>
+              )}
               {isAdmin && !confirmDelete && (
                 <CircleButton onClick={() => setConfirmDelete(true)} title="Delete device" color="var(--error)">🗑</CircleButton>
               )}
               {isAdmin && confirmDelete && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--error)' }}>Delete?</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--error)' }}>Delete?</span>
                   <Pill small danger disabled={deleting} onClick={doDelete}>{deleting ? '…' : 'Confirm'}</Pill>
                   <Pill small onClick={() => setConfirmDelete(false)} disabled={deleting}>Cancel</Pill>
                 </div>
@@ -2093,6 +2157,11 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               <CircleButton onClick={onClose} title="Close">×</CircleButton>
             </div>
           </div>
+          {identifyNote && (
+            <div role="status" style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--warn)', marginBottom: 'var(--space-4)' }}>
+              {identifyNote}
+            </div>
+          )}
           {/* What deleting leaves behind in Home Assistant (#375). Full width
               and under the header row, not beside Confirm: a sentence that
               fits next to a button is not read, and the port it names is the
@@ -2100,22 +2169,18 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               update banner — `em-on-dark` for the dark-theme text tokens it
               implies, `--notice-bg` for the panel. */}
           {isAdmin && confirmDelete && (
-            <div className="em-on-dark" style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 12, padding: '10px 14px', background: 'var(--notice-bg)', border: '1px solid var(--notice-line)', borderRadius: 8, fontFamily: "'DM Sans',sans-serif", fontSize: 12, color: 'var(--text)', lineHeight: 1.5 }}>
-              <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--warn)', fontWeight: 600, flexShrink: 0 }}>Home Assistant</span>
+            <div className="em-on-dark" style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-5)', marginBottom: 'var(--space-6)', padding: 'var(--space-5) var(--space-7)', background: 'var(--notice-bg)', border: '1px solid var(--notice-line)', borderRadius: 'var(--radius-lg)', fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--text)', lineHeight: 1.5 }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--warn)', fontWeight: 600, flexShrink: 0 }}>Home Assistant</span>
               <span>{_deleteHaWarning(device)}</span>
             </div>
           )}
           {device.approved ? (
-            <div className="em-tabs" style={{ display: 'flex', gap: 2 }}>
-              {TABS.map(t => (
-                <button key={t} onClick={() => setTab(t)} style={{ background: tab === t ? 'linear-gradient(180deg,var(--raised),var(--surface))' : 'transparent', border: tab === t ? '1px solid var(--border-hard)' : '1px solid transparent', borderBottom: tab === t ? '1px solid var(--surface)' : '1px solid transparent', borderRadius: '6px 6px 0 0', fontFamily: "'DM Mono',monospace", fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.1em', padding: '7px 14px', cursor: 'pointer', color: tab === t ? 'var(--text)' : 'var(--muted)', marginBottom: -1, transition: 'color 0.15s' }}>{t}</button>
-              ))}
-            </div>
+            <TabBar tabs={TABS} current={tab} onSelect={setTab} />
           ) : (
             // One tab is not a tab bar — it reads as a label and the approval
             // form sat behind a click. Pending devices get a banner instead.
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: -1, padding: '9px 14px', background: 'linear-gradient(180deg,var(--accent-tint),var(--surface))', border: '1px solid var(--accent-line)', borderBottom: '1px solid var(--surface)', borderRadius: '6px 6px 0 0', fontFamily: "'DM Sans',sans-serif", fontSize: 12, color: 'var(--accent-deep)', lineHeight: 1.4 }}>
-              <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--warn)', fontWeight: 600, flexShrink: 0 }}>Action required</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)', marginBottom: -1, padding: '9px 14px', background: 'linear-gradient(180deg,var(--accent-tint),var(--surface))', border: '1px solid var(--accent-line)', borderBottom: '1px solid var(--surface)', borderRadius: 'var(--radius-md) var(--radius-md) 0 0', fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--accent-deep)', lineHeight: 1.4 }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--warn)', fontWeight: 600, flexShrink: 0 }}>Action required</span>
               <span>Name this device below, then approve it to add it to your fleet.</span>
             </div>
           )}
@@ -2127,19 +2192,20 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
             be scrolled without a mouse (axe scrollable-region-focusable,
             UAT 2026-09-27 — a device with enough log lines to scroll). */}
         <div className="em-modal-body" tabIndex={0} role="region" aria-label={`${device.label || device.device_id} ${tab}`}
-             style={{ flex: 1, overflowY: 'auto', padding: 24 }}>
+             style={{ flex: 1, overflowY: 'auto', padding: 'var(--space-12)' }}>
 
           {/* APPROVE */}
           {!device.approved && (
             <div style={{ maxWidth: 400 }}>
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 16 }}>New Device — Pending Approval</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-8)' }}>New Device — Pending Approval</div>
               {row('Serial', device.device_id)}
               {row('IP', device.ip && device.ip !== '127.0.0.1' ? device.ip : '—')}
               {row('First seen', relTime(device.first_seen))}
-              <div style={{ marginTop: 24, marginBottom: 8 }}>
-                <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--text2)', marginBottom: 8 }}>Label</div>
-                <input type="text" value={approveLabel} maxLength={_MAX_LABEL} onChange={e => setApproveLabel(e.target.value)} placeholder="e.g. Kitchen" onKeyDown={e => e.key === 'Enter' && doApprove()}/>
-                <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>
+              <div style={{ marginTop: 'var(--space-12)', marginBottom: 'var(--space-4)' }}>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: 'var(--text2)', marginBottom: 'var(--space-4)' }}>Label</div>
+                <input type="text" value={approveLabel} maxLength={_MAX_LABEL} onChange={e => setApproveLabel(e.target.value)} placeholder="e.g. Kitchen" onKeyDown={e => e.key === 'Enter' && doApprove()}
+                  aria-label="Label" className="em-inset em-input"/>
+                <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-md)', color: 'var(--muted)', marginTop: 'var(--space-3)' }}>
                   Names the device everywhere — the dashboard, and “{approveLabel.trim() || '…'} Voice Assistant” in Home Assistant.
                 </div>
               </div>
@@ -2149,8 +2215,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   button used to be a default-weight pill reading "Approve
                   Device", which read as an acknowledgement rather than a
                   decision — say what it does, then size it like it matters. */}
-              <div style={{ marginTop: 24, background: 'linear-gradient(160deg,var(--text),var(--bg))', border: '1px solid var(--border)', borderRadius: 8, padding: '14px 16px' }}>
-                <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, color: 'var(--text2)', lineHeight: 1.5, marginBottom: 14 }}>
+              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--text),var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
+                <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--text2)', lineHeight: 1.5, marginBottom: 'var(--space-7)' }}>
                   Approving adds this device to your fleet: it receives the fleet
                   configuration, gets a voice satellite Home Assistant can drive,
                   and its microphone starts streaming to the controller when woken.
@@ -2159,7 +2225,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   {approving ? 'Approving…' : 'Approve & Add to Fleet'}
                 </Pill>
                 {!approveLabel.trim() && (
-                  <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 11, color: 'var(--muted)', marginTop: 10 }}>
+                  <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-md)', color: 'var(--muted)', marginTop: 'var(--space-5)' }}>
                     Enter a label above to continue.
                   </div>
                 )}
@@ -2199,8 +2265,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
             const cfgEff = effectiveConfig(globalConfig, device);
             const wwLabel = wwModelLabel(cfgEff.owwModel);
             return (
-              <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:16 }}>
-                <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+              <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:'var(--space-8)' }}>
+                <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'var(--space-8)' }}>
                   <Panel label="Device">
                     {row('IP', (() => {
                       const ip = device.ip && device.ip !== '127.0.0.1' ? device.ip : null;
@@ -2276,8 +2342,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     })())}
                     {isAdmin && (device.pairRequest
                         || (device.connected && !device.linkTls && !device.pairingCapable)) && (
-                      <div style={{ marginTop: 8, display: 'grid', gap: 6, justifyItems: 'start' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      <div style={{ marginTop: 'var(--space-4)', display: 'grid', gap: 'var(--space-3)', justifyItems: 'start' }}>
+                        <span style={{ fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>
                           {device.pairRequest
                             ? 'Wants to pair. Approve only if you just held its button.'
                             : 'Not paired. Its firmware cannot ask, so pair it from here.'}
@@ -2300,7 +2366,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         last because they are almost always boring, and loudly
                         when they are not. Each carries a headroom meter so the
                         row rhymes with the capacity bars above it. */}
-                    <div style={{ display:'flex', gap:14, marginTop:2 }}>
+                    <div style={{ display:'flex', gap:'var(--space-7)', marginTop:'var(--space-1)' }}>
                       {/* Band alongside RSSI, because one SSID spanning both
                           radios lets a device re-associate to the slower one
                           silently: measured on this fleet, 2.4GHz runs about
@@ -2345,12 +2411,12 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         pct={tempC == null ? null : Math.max(0, Math.min(100, (tempC - 20) / 70 * 100))}
                         note={throttled ? `throttled ${s.thermalCoreLimit}/${s.coresTotal}` : null}
                         glyph={tempHot != null && tempC != null && tempHot > tempC + 1
-                          ? <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)' }}>{tempHot.toFixed(1)} max</span>
+                          ? <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)' }}>{tempHot.toFixed(1)} max</span>
                           : null}
                       />
                     </div>
                     {lq && <LinkStrip minutes={lq.minutes}/>}
-                    {!s && <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', marginTop:8 }}>waiting for device stats…</div>}
+                    {!s && <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', marginTop:'var(--space-4)' }}>waiting for device stats…</div>}
                   </Panel>
                 </div>
                 {device.bleProxy && (() => {
@@ -2361,7 +2427,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     : bp.listening ? 'Waiting for HA' : 'Port down (device offline)';
                   return (
                     <Panel label="Bluetooth proxy">
-                      <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'0 24px' }}>
+                      <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'0 var(--space-12)' }}>
                         <div>
                           {row('Scanner', b ? (b.scanning ? 'Scanning' : 'Stopped') : '—', b?.scanning ? 'var(--ok)' : undefined)}
                           {/* The controller's count, from the same instant as
@@ -2409,6 +2475,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     stateLabel={state.label.toUpperCase()}
                     stateColor={state.lcd}
                     isAdmin={isAdmin}
+                    keep={cfgEff.wakeClipKeep}
                   />
                 </Panel>
               </div>
@@ -2420,27 +2487,27 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
             <div>
               {/* Network (WiFi) — always per-device, kept above and visually
                   separate from the fleet-inheritable config below. */}
-              <div style={{ paddingBottom: 24, marginBottom: 24, borderBottom: '1px solid var(--line, var(--track))' }}>
+              <div style={{ paddingBottom: 'var(--space-12)', marginBottom: 'var(--space-12)', borderBottom: '1px solid var(--line, var(--track))' }}>
                 <ConnectivityTab device={device} row={row}/>
               </div>
 
               {/* Scoping summary. Each section below carries its own
                   Fleet/Device switch — this is just the roll-up plus a way
                   back to fully inheriting. */}
-              {isAdmin && globalConfig && (
+              {isAdmin && configReady && (
                 <div style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-6)',
                   background: sections.length ? 'rgba(40,96,64,0.08)' : 'rgba(64,88,120,0.08)',
                   border: `1px solid ${sections.length ? 'rgba(40,96,64,0.2)' : 'rgba(64,88,120,0.2)'}`,
-                  borderRadius: 8, padding: '12px 16px', marginBottom: 24, flexWrap: 'wrap',
+                  borderRadius: 'var(--radius-lg)', padding: 'var(--space-6) var(--space-8)', marginBottom: 'var(--space-12)', flexWrap: 'wrap',
                 }}>
                   <div>
-                    <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--text2)' }}>
+                    <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: 'var(--text2)' }}>
                       {sections.length
                         ? `Local override (${sections.length} of ${Object.keys(CONFIG_SECTIONS).length})`
                         : 'Following fleet config'}
                     </div>
-                    <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', marginTop: 3 }}>
+                    <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-2)' }}>
                       {sections.length
                         ? `Overriding: ${sections.map(s => SECTION_LABELS[s] || s).join(', ')} — everything else tracks the fleet`
                         : 'Switch any section below to Device to customise just that part'}
@@ -2455,7 +2522,10 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               )}
 
               {/* Config form — each stage editable only when scoped to Device */}
-              <DeviceConfigForm
+              {!configReady && (
+                <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Loading settings…</div>
+              )}
+              {configReady && <DeviceConfigForm
                 config={config}
                 onChange={(k, v) => setConf(k, v)}
                 disabled={!isAdmin}
@@ -2468,6 +2538,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 volumeCueCapable={!device.connected || !!device.volumeCueCapable}
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
                 responseLevelCapable={!device.connected || !!device.responseLevelCapable}
+                stockSoundCapable={device.connected && !!device.stockSoundCapable}
                 wakeMicCapable={!device.connected || !!device.wakeMicCapable}
                 sendspinCapable={!device.connected || !!device.sendspinCapable}
                 sendspinPanel={device.connected && device.sendspinCapable
@@ -2476,6 +2547,10 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 bleConnectCapable={!device.connected || !!device.bleConnectCapable}
                 blePanel={device.connected && device.bleConnectCapable
                   ? <BleProxyKey deviceId={device.device_id} status={device.bleProxy} isAdmin={isAdmin}/>
+                  : null}
+                sshPanel={device.sshCapable
+                  ? <SshAccess deviceId={device.device_id} status={device.ssh}
+                      own={device.config || {}} isAdmin={isAdmin}/>
                   : null}
                 mixCapable={!device.connected || !!device.audioMixCapable}
                 holdCapable={!device.connected || !!device.buttonHoldCapable}
@@ -2487,10 +2562,10 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     : prev.filter(s => s !== id));
                   setDirty(true);
                 }}
-              />
+              />}
 
               {isAdmin && dirty && (
-                <div style={{ display: 'flex', gap: 10, marginTop: 24 }}>
+                <div style={{ display: 'flex', gap: 'var(--space-5)', marginTop: 'var(--space-12)' }}>
                   <Pill accent disabled={saving} onClick={pushConfig}>
                     {saving ? 'Pushing…' : 'Push config'}
                   </Pill>
@@ -2508,25 +2583,25 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
           {tab === 'console' && (
             device.connected
               ? <div style={{ height: '100%' }}><Shell deviceId={device.device_id} token={token} height="100%"/></div>
-              : <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--warn)' }}>Device offline — console unavailable</div>
+              : <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--warn)' }}>Device offline — console unavailable</div>
           )}
 
           {/* UPDATES */}
           {tab === 'updates' && (
-            <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:16 }}>
+            <div style={{ minHeight:'100%', display:'flex', flexDirection:'column', gap:'var(--space-8)' }}>
 
               {/* Firmware state */}
               <Panel label="Firmware">
-                <div style={{ display:'flex', alignItems:'flex-end', justifyContent:'space-between', gap:16, flexWrap:'wrap' }}>
-                  <div style={{ display:'flex', gap:16, alignItems:'flex-end', flexWrap:'wrap', minWidth:0 }}>
+                <div style={{ display:'flex', alignItems:'flex-end', justifyContent:'space-between', gap:'var(--space-8)', flexWrap:'wrap' }}>
+                  <div style={{ display:'flex', gap:'var(--space-8)', alignItems:'flex-end', flexWrap:'wrap', minWidth:0 }}>
                     <Lcd label="On device"  value={device.firmware_ver || '—'} maxChars={16} color={needsUpdate ? 'var(--lcd-amber)' : 'var(--lcd-green)'}/>
                     <Lcd label="Available"  value={release?.version || '—'} maxChars={16} color="var(--lcd-dim)"/>
                     {device.firmware_previous && (
                       <Lcd label="Rollback slot" value={device.firmware_previous} maxChars={16} color="var(--lcd-dim)"/>
                     )}
                   </div>
-                  <div style={{ display:'flex', alignItems:'center', gap:12 }}>
-                    <span style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color: needsUpdate ? 'var(--warn)' : 'var(--ok)' }}>
+                  <div style={{ display:'flex', alignItems:'center', gap:'var(--space-6)' }}>
+                    <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color: needsUpdate ? 'var(--warn)' : 'var(--ok)' }}>
                       {release?.version ? (needsUpdate ? `Update ${release.version} available` : 'Up to date') : 'No release info'}
                     </span>
                     {/* #159: with the background poll off, "No release info"
@@ -2541,7 +2616,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         for a deliberate choice trains people to ignore
                         warnings. */}
                     {!autoChecks && (
-                      <span style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--lcd-dim)' }}
+                      <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--lcd-dim)' }}
                             title="update_check_interval is 0 — the controller makes no background connection to GitHub. Check now still works.">
                         Auto-checks off
                       </span>
@@ -2557,7 +2632,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     meant scrolling past everything else — and putting release
                     notes above it made that worse. Reads top to bottom as
                     state, then act, then detail. */}
-                <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', marginTop:16 }}>
+                <div style={{ display:'flex', alignItems:'center', gap:'var(--space-5)', flexWrap:'wrap', marginTop:'var(--space-8)' }}>
                   <Pill accent={device.connected && !pushing && needsUpdate}
                         disabled={!device.connected || pushing || emosBusy || !needsUpdate}
                         onClick={doUpdate}>
@@ -2569,7 +2644,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                       Roll back to {device.firmware_previous}
                     </Pill>
                   )}
-                  <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', lineHeight:1.5, flex:'1 1 220px', minWidth:0 }}>
+                  <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', lineHeight:1.5, flex:'1 1 220px', minWidth:0 }}>
                     A/B slots — the previous binary stays available, and the device
                     rolls itself back if an update fails to start.
                   </span>
@@ -2585,11 +2660,11 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     trade. Simply-written notes read fine as text, and the
                     GitHub link covers the rest. */}
                 {needsUpdate && release?.notes && (
-                  <div style={{ marginTop:14, borderTop:'1px solid var(--hairline)', paddingTop:10 }}>
-                    <div onClick={() => setNotesOpen(o => !o)} style={{
-                      fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
-                      textTransform:'uppercase', letterSpacing:'0.15em', cursor:'pointer',
-                      userSelect:'none', display:'flex', alignItems:'center', gap:6,
+                  <div style={{ marginTop:'var(--space-7)', borderTop:'1px solid var(--hairline)', paddingTop:'var(--space-5)' }}>
+                    <div {...asButton(() => setNotesOpen(o => !o), { expanded: notesOpen })} style={{
+                      fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
+                      textTransform:'uppercase', letterSpacing:'var(--tracking-heading)', cursor:'pointer',
+                      userSelect:'none', display:'flex', alignItems:'center', gap:'var(--space-3)',
                     }}>
                       <span>{notesOpen ? '▾' : '▸'}</span>
                       What&apos;s in {release.version}
@@ -2602,14 +2677,14 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     {notesOpen && (
                       <>
                         <pre style={{
-                          fontFamily:"'DM Mono',monospace", fontSize:10, lineHeight:1.65,
+                          fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', lineHeight:1.65,
                           color:'var(--text2)', whiteSpace:'pre-wrap', wordBreak:'break-word',
-                          margin:'12px 0 0', maxHeight:320, overflowY:'auto',
+                          margin:'var(--space-6) 0 0', maxHeight:320, overflowY:'auto',
                         }}>{release.notes}</pre>
                         {release.release_url && (
                           <a href={release.release_url} target="_blank" rel="noreferrer"
-                             style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
-                                      display:'inline-block', marginTop:8 }}>
+                             style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
+                                      display:'inline-block', marginTop:'var(--space-4)' }}>
                             View release on GitHub →
                           </a>
                         )}
@@ -2628,12 +2703,12 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 const avail = !!device.emosUpdateAvailable;
                 return (
                 <Panel label="emOS">
-                  <div style={{ display:'flex', alignItems:'flex-end', justifyContent:'space-between', gap:16, flexWrap:'wrap' }}>
-                    <div style={{ display:'flex', gap:16, alignItems:'flex-end', flexWrap:'wrap', minWidth:0 }}>
+                  <div style={{ display:'flex', alignItems:'flex-end', justifyContent:'space-between', gap:'var(--space-8)', flexWrap:'wrap' }}>
+                    <div style={{ display:'flex', gap:'var(--space-8)', alignItems:'flex-end', flexWrap:'wrap', minWidth:0 }}>
                       <Lcd label="On device" value={_emosLabel(device.emosVersion) || '—'} maxChars={16} color={device.emosOffer === 'current' ? 'var(--lcd-green)' : 'var(--lcd-amber)'}/>
                       <Lcd label="Available" value={_emosLabel(device.emosLatest) || '—'} maxChars={16} color="var(--lcd-dim)"/>
                     </div>
-                    <span style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color: avail ? 'var(--warn)' : device.emosOffer === 'current' ? 'var(--ok)' : 'var(--muted)' }}>
+                    <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color: avail ? 'var(--warn)' : device.emosOffer === 'current' ? 'var(--ok)' : 'var(--muted)' }}>
                       {!device.emosVersion ? 'Version not read yet'
                         : !device.emosLatest ? 'No release info'
                         : avail ? `Update ${_emosLabel(device.emosLatest)} available`
@@ -2641,20 +2716,20 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         : device.emosOffer === 'current' ? 'Up to date' : 'Version not recognised'}
                     </span>
                   </div>
-                  <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap', marginTop:16 }}>
+                  <div style={{ display:'flex', alignItems:'center', gap:'var(--space-5)', flexWrap:'wrap', marginTop:'var(--space-8)' }}>
                     <Pill accent={device.connected && !busy && !pushing && avail}
                           disabled={!device.connected || busy || pushing || !avail}
                           onClick={() => doEmosUpdate(null)}>
                       {busy ? 'Updating…' : avail ? `Update to ${_emosLabel(device.emosLatest)}`
                         : device.emosOffer === 'current' ? 'Up to date' : 'No update'}
                     </Pill>
-                    <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', lineHeight:1.5, flex:'1 1 220px', minWidth:0 }}>
+                    <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', lineHeight:1.5, flex:'1 1 220px', minWidth:0 }}>
                       Restarts the Echo. It restores the previous image by itself
                       if the new one fails. Keep it powered while it updates.
                     </span>
                   </div>
                   {/* The developer path, as Local Build is for firmware. */}
-                  <div style={{ display:'flex', gap:10, alignItems:'center', flexWrap:'wrap', marginTop:14, borderTop:'1px solid var(--hairline)', paddingTop:10 }}>
+                  <div style={{ display:'flex', gap:'var(--space-5)', alignItems:'center', flexWrap:'wrap', marginTop:'var(--space-7)', borderTop:'1px solid var(--hairline)', paddingTop:'var(--space-5)' }}>
                     <input ref={emosFileRef} type="file" accept=".zip" style={{ display:'none' }}
                       onChange={e => setEmosFile(e.target.files[0] || null)}/>
                     <Pill small onClick={() => emosFileRef.current?.click()} disabled={busy}>
@@ -2662,7 +2737,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     </Pill>
                     {emosFile ? (
                       <>
-                        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--text2)', flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
+                        <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--text2)', flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
                           {emosFile.name} · {(emosFile.size/1024).toFixed(0)} KB
                         </span>
                         <Pill small danger onClick={() => setEmosFile(null)} disabled={busy}>✕</Pill>
@@ -2671,7 +2746,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         </Pill>
                       </>
                     ) : (
-                      <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)' }}>
+                      <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)' }}>
                         An emos-payload.zip built from emos/.
                       </span>
                     )}
@@ -2684,20 +2759,20 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   button, which now lives beside the version state above.
                   Local Build remains as the developer path — correctly
                   secondary, and no longer competing for the top half. */}
-              <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr', gap:16 }}>
+              <div className="em-grid2" style={{ display:'grid', gridTemplateColumns:'1fr', gap:'var(--space-8)' }}>
                 <Panel label="Local Build">
-                  <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', lineHeight:1.6, marginBottom:14 }}>
+                  <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6, marginBottom:'var(--space-7)' }}>
                     Deploy a binary compiled on your machine (device/build/server from compile.sh).
                   </div>
                   <input ref={fileInputRef} type="file" accept="*/*" style={{ display:'none' }}
                     onChange={e => setLocalFile(e.target.files[0] || null)}/>
-                  <div style={{ display:'flex', gap:10, alignItems:'center', flexWrap:'wrap' }}>
+                  <div style={{ display:'flex', gap:'var(--space-5)', alignItems:'center', flexWrap:'wrap' }}>
                     <Pill small onClick={() => fileInputRef.current?.click()} disabled={pushing}>
                       {localFile ? '⇄ Change' : 'Choose file'}
                     </Pill>
                     {localFile && (
                       <>
-                        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--text2)', flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
+                        <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--text2)', flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', minWidth:0 }}>
                           {localFile.name} · {(localFile.size/1024).toFixed(0)} KB
                         </span>
                         <Pill small danger onClick={() => setLocalFile(null)} disabled={pushing}>✕</Pill>
@@ -2717,7 +2792,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   next to deploy and rollback. */}
               {isAdmin && (
                 <Panel label="Maintenance">
-                  <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', lineHeight:1.6, marginBottom:14 }}>
+                  <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6, marginBottom:'var(--space-7)' }}>
                     Re-apply the debloat payloads: sync the boot script and hide any
                     Amazon package added to the list since this device was provisioned.
                     Runs automatically with every firmware update — this is for a device
@@ -2739,7 +2814,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     {debloating ? 'Applying…' : 'Re-apply debloat'}
                   </Pill>
                   {device.androidUserspace === false && (
-                    <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', marginTop:10 }}>
+                    <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginTop:'var(--space-5)' }}>
                       Not available — this device is not running Android, so there is nothing to debloat.
                     </div>
                   )}
@@ -2757,8 +2832,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   exists to make legible. */}
               {isAdmin && device.owwShadowCapable && (
                 <Panel label="On-device wake word">
-                  <div style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap', marginBottom:12 }}>
-                    <span style={{ fontFamily:"'DM Mono',monospace", fontSize:11,
+                  <div style={{ display:'flex', alignItems:'center', gap:'var(--space-6)', flexWrap:'wrap', marginBottom:'var(--space-6)' }}>
+                    <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)',
                       color: !assets ? 'var(--muted)'
                            : assets.status === 'installed' ? 'var(--ok)'
                            : assets.status === 'blocked' ? 'var(--error)'
@@ -2772,24 +2847,24 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         : 'Not installed'}
                     </span>
                     {assets?.free_mb != null && (
-                      <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)' }}>
+                      <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)' }}>
                         {assets.free_mb}MB free
                       </span>
                     )}
                   </div>
-                  <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', lineHeight:1.6, marginBottom:14 }}>
+                  <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6, marginBottom:'var(--space-7)' }}>
                     The ONNX runtime and wake models the device needs to score
                     locally (~15MB). They are not part of the firmware, so they
                     install separately and survive updates. Scoring only starts
                     after a device restart.
                   </div>
                   {assets?.blocked && (
-                    <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--error)', marginBottom:12 }}>
+                    <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--error)', marginBottom:'var(--space-6)' }}>
                       {assets.blocked}
                     </div>
                   )}
                   {(assets?.problems || []).map((p, i) => (
-                    <div key={i} style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--warn)', marginBottom:8 }}>
+                    <div key={i} style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--warn)', marginBottom:'var(--space-4)' }}>
                       {p}
                     </div>
                   ))}
@@ -2802,7 +2877,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                       : 'Install assets'}
                   </Pill>
                   {!installing && assets?.missing?.length > 0 && (
-                    <span style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', marginLeft:10 }}>
+                    <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', marginLeft:'var(--space-5)' }}>
                       {assets.missing.length} file(s) to send
                     </span>
                   )}
@@ -2815,13 +2890,13 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     const total = (assets?.missing || []).reduce((n, nm) => n + (sizes[nm] || 0), 0);
                     const pct   = total > 0 ? Math.min(100, Math.round(assetSent / total * 100)) : 0;
                     return (
-                      <div style={{ marginTop: 14 }}>
-                        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:6 }}>
-                          <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--text2)' }}>
+                      <div style={{ marginTop: 'var(--space-7)' }}>
+                        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:'var(--space-3)' }}>
+                          <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--text2)' }}>
                             {assetNow ? `Sending ${assetNow}…` : 'Working…'}
                           </span>
                           {total > 0 && (
-                            <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)' }}>
+                            <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)' }}>
                               {(assetSent/1024/1024).toFixed(1)} / {(total/1024/1024).toFixed(1)} MB
                             </span>
                           )}
@@ -2843,9 +2918,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                       Kept after the run so a failure can be read, not just
                       acknowledged and lost. */}
                   {assetLog.length > 0 && (
-                    <div style={{ marginTop:12, maxHeight:120, overflowY:'auto', background:'var(--lcd-bg)', border:'1px solid var(--lcd-line)', borderRadius:6, padding:'8px 10px', boxShadow:'inset 0 2px 4px rgba(0,0,0,0.5)' }}>
+                    <div style={{ marginTop:'var(--space-6)', maxHeight:120, overflowY:'auto', background:'var(--lcd-bg)', border:'1px solid var(--lcd-line)', borderRadius:'var(--radius-md)', padding:'var(--space-4) var(--space-5)', boxShadow:'inset 0 2px 4px rgba(0,0,0,0.5)' }}>
                       {assetLog.map((l, i) => (
-                        <div key={i} style={{ fontFamily:"'DM Mono',monospace", fontSize:10, lineHeight:1.6,
+                        <div key={i} style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', lineHeight:1.6,
                           color: l.level === 'error' ? 'var(--error)' : l.level === 'warn' ? 'var(--warn)' : 'var(--lcd-green)' }}>
                           {l.text}
                         </div>
@@ -2854,14 +2929,14 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   )}
 
                   {assetResult && (
-                    <div style={{ marginTop:12, display:'flex', gap:8, alignItems:'flex-start',
+                    <div style={{ marginTop:'var(--space-6)', display:'flex', gap:'var(--space-4)', alignItems:'flex-start',
                                   border:`1px solid ${assetResult.ok ? 'var(--ok)' : 'var(--error)'}`,
                                   background: assetResult.ok ? 'rgba(40,96,64,0.10)' : 'rgba(154,48,32,0.10)',
-                                  borderRadius:6, padding:'10px 12px' }}>
-                      <span style={{ fontFamily:"'DM Mono',monospace", fontSize:12, color: assetResult.ok ? 'var(--ok)' : 'var(--error)' }}>
+                                  borderRadius:'var(--radius-md)', padding:'var(--space-5) var(--space-6)' }}>
+                      <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-base)', color: assetResult.ok ? 'var(--ok)' : 'var(--error)' }}>
                         {assetResult.ok ? '●' : '✕'}
                       </span>
-                      <span style={{ fontFamily:"'DM Sans',sans-serif", fontSize:12, color:'var(--text2)', lineHeight:1.5 }}>
+                      <span style={{ fontFamily:"var(--font-sans)", fontSize:'var(--fs-base)', color:'var(--text2)', lineHeight:1.5 }}>
                         {assetResult.text}
                       </span>
                     </div>
@@ -2871,7 +2946,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
 
               {/* Activity console — always present so the layout never jumps
                   when a deploy starts */}
-              <div className="em-inset" style={{ '--em-inset-pad':'14px', fontFamily:"'DM Mono',monospace", fontSize:12, minHeight:96, flex:1 }}>
+              <div className="em-inset" style={{ '--em-inset-pad':'14px', fontFamily:"var(--font-mono)", fontSize:'var(--fs-base)', minHeight:96, flex:1 }}>
                 {pushLog.length === 0 && !pushing && (
                   <span style={{ color:'var(--lcd-dim)' }}>— no deploy activity this session —</span>
                 )}
@@ -2881,7 +2956,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                          : line.startsWith('⚠') ? 'var(--warn)'
                          : line.startsWith('Error') ? 'var(--error)'
                          : 'var(--lcd-faint)',
-                    marginBottom:4,
+                    marginBottom:'var(--space-2)',
                     textShadow: line.startsWith('✓') ? '0 0 8px rgba(140,200,100,0.4)' : 'none',
                   }}>{line}</div>
                 ))}
@@ -2893,20 +2968,20 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
           {/* LOGS */}
           {tab === 'logs' && (
             <div>
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 16 }}>Device logs</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-8)' }}>Device logs</div>
               {logsLoading ? (
-                <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--muted)' }}>Loading…</div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>Loading…</div>
               ) : logs.length === 0 ? (
-                <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--muted)' }}>No logs</div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>No logs</div>
               ) : logs.map((entry, i) => (
-                <div key={i} style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '8px 0', borderBottom: '1px solid var(--hairline)' }}>
+                <div key={i} style={{ display: 'flex', gap: 'var(--space-6)', alignItems: 'baseline', padding: 'var(--space-4) 0', borderBottom: '1px solid var(--hairline)' }}>
                   {/* Two-digit hour and a width in ch: the column is monospaced, and
                       "9:05:01 am" is a character shorter than "11:37:57 am", which
                       misaligned every row before ten o'clock. */}
-                  <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--faint)', minWidth: '11ch', whiteSpace: 'nowrap', flexShrink: 0 }}>{new Date(entry.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-                  <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: eventAccent(entry.level), textTransform: 'uppercase', letterSpacing: '0.1em', minWidth: 48, flexShrink: 0 }}>{entry.level}</span>
-                  <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: entry.source === 'device' ? 'var(--lcd-dim)' : 'var(--accent-deep)', textTransform: 'uppercase', letterSpacing: '0.08em', minWidth: 64, flexShrink: 0 }}>{entry.source}</span>
-                  <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--text2)' }}>{entry.message}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--faint)', minWidth: '11ch', whiteSpace: 'nowrap', flexShrink: 0 }}>{new Date(entry.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: eventAccent(entry.level), textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', minWidth: 48, flexShrink: 0 }}>{entry.level}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: entry.source === 'device' ? 'var(--lcd-dim)' : 'var(--accent-deep)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', minWidth: 64, flexShrink: 0 }}>{entry.source}</span>
+                  <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: 'var(--text2)' }}>{entry.message}</span>
                 </div>
               ))}
             </div>
@@ -2924,21 +2999,21 @@ function Card({ device, onClick }) {
   const isPending = !device.approved;
 
   return (
-    <div onClick={onClick} style={{ background: 'linear-gradient(160deg,var(--card),var(--bg))', border: '1px solid var(--border)', borderRadius: 14, cursor: 'pointer', boxShadow: '0 4px 16px var(--track),0 1px 0 var(--sheen) inset', transition: 'box-shadow 0.15s,transform 0.1s', userSelect: 'none' }}
+    <div {...asButton(onClick)} style={{ background: 'linear-gradient(160deg,var(--card),var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius-card)', cursor: 'pointer', boxShadow: '0 4px 16px var(--track),0 1px 0 var(--sheen) inset', transition: 'box-shadow 0.15s,transform 0.1s', userSelect: 'none' }}
       onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 8px 28px rgba(0,0,0,0.18),0 1px 0 var(--sheen) inset'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
       onMouseLeave={e => { e.currentTarget.style.boxShadow = '0 4px 16px var(--track),0 1px 0 var(--sheen) inset'; e.currentTarget.style.transform = 'translateY(0)'; }}>
-      <div style={{ background: 'linear-gradient(180deg,var(--sunken),var(--sunken))', borderBottom: '1px solid var(--border-hard)', borderRadius: '13px 13px 0 0', padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 1px 0 var(--sheen) inset' }}>
+      <div style={{ background: 'linear-gradient(180deg,var(--sunken),var(--sunken))', borderBottom: '1px solid var(--border-hard)', borderRadius: 'calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0', padding: 'var(--space-5) var(--space-8)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 1px 0 var(--sheen) inset' }}>
         {/* The NAME owns the header row; firmware · OS sits beneath it. Side by
             side, a long version squeezed the name down to two letters — and
             the name is what someone scans the grid for. */}
         <div style={{ minWidth: 0, flex: '1 1 auto' }}>
           <div title={device.label || device.device_id}
-            style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 14, color: 'var(--text)', fontWeight: 600, letterSpacing: '-0.01em', ..._ROW_TEXT, display: 'block' }}>
-            {device.label ? _middleEllipsis(device.label, 30) : <span style={{ color: 'var(--muted)', fontSize: 12 }}>{device.device_id.slice(0, 8)}…</span>}
+            style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-lg)', color: 'var(--text)', fontWeight: 600, letterSpacing: 'var(--tracking-tight)', ..._ROW_TEXT, display: 'block' }}>
+            {device.label ? _middleEllipsis(device.label, 30) : <span style={{ color: 'var(--muted)', fontSize: 'var(--fs-base)' }}>{device.device_id.slice(0, 8)}…</span>}
           </div>
           {(device.firmware_ver || device.baseOs) && (
             <div title={[device.firmware_ver, _baseOsLabel(device.baseOs), _kernelTitle(device)].filter(Boolean).join(' · ')}
-              style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', marginTop: 3, display: 'flex', minWidth: 0 }}>
+              style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', marginTop: 'var(--space-2)', display: 'flex', minWidth: 0 }}>
               {/* The tile is narrow: "emOS (64-bit)", and nothing extra for
                   FireOS. The OS never shrinks; the firmware version gives way
                   to it, since the tooltip and the header both carry it whole. */}
@@ -2954,24 +3029,24 @@ function Card({ device, onClick }) {
           // height the text's own; the trimmed paddingRight cancels the
           // trailing letter-space Chrome leaves after the final N, which is
           // what made the word look shunted left inside its own badge.
-          <div className="em-on-dark" style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginLeft: 8, background: 'linear-gradient(160deg,var(--lcd-face),var(--lcd-deep))', border: '1px solid var(--lcd-line)', borderRadius: 3, padding: '3px 6px', paddingRight: 'calc(6px - 0.1em)', fontFamily: "'DM Mono',monospace", fontSize: 9, lineHeight: 1, color: 'var(--accent-lit)', letterSpacing: '0.1em' }}>{isPending ? 'PENDING' : 'PAIRING'}</div>
+          <div className="em-on-dark" style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, marginLeft: 'var(--space-4)', background: 'linear-gradient(160deg,var(--lcd-face),var(--lcd-deep))', border: '1px solid var(--lcd-line)', borderRadius: 'var(--radius-sm)', padding: 'var(--space-2) var(--space-3)', paddingRight: 'calc(var(--space-3) - 0.1em)', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', lineHeight: 1, color: 'var(--accent-lit)', letterSpacing: 'var(--tracking-label)' }}>{isPending ? 'PENDING' : 'PAIRING'}</div>
         )}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'center', padding: '20px 0 12px' }}>
+      <div style={{ display: 'flex', justifyContent: 'center', padding: 'var(--space-10) 0 var(--space-6)' }}>
         <LedRing state={state} size={120}/>
       </div>
-      <div style={{ padding: '0 16px 16px' }}>
+      <div style={{ padding: '0 var(--space-8) var(--space-8)' }}>
         {/* At the 190px minimum card width a long state (OFFLINE, LISTENING)
             and a full IP do not fit on one line, and wrapping only when they
             collide left cards in one row with footers of different heights.
             So the IP always has its own line. */}
-        <div className="em-inset" style={{ '--em-inset-radius':'6px', '--em-inset-pad':'7px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
-          <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: state.lcd, letterSpacing: '0.12em', textShadow: `0 0 8px ${state.dot}88`, whiteSpace: 'nowrap' }}>{state.label.toUpperCase()}</span>
+        <div className="em-inset" style={{ '--em-inset-radius':'var(--radius-md)', '--em-inset-pad':'var(--space-4) var(--space-6)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-2)' }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: state.lcd, letterSpacing: 'var(--tracking-label)', textShadow: `0 0 8px color-mix(in srgb, ${state.dot} 53%, transparent)`, whiteSpace: 'nowrap' }}>{state.label.toUpperCase()}</span>
           {(() => {
             const ip = device.ip && device.ip !== '127.0.0.1' ? device.ip : null;
             return (
               <span title={!device.connected && ip ? 'Last known address' : undefined}
-                    style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--lcd-dim)', letterSpacing: '0.08em', whiteSpace: 'nowrap' }}>{ip || '—'}</span>
+                    style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--lcd-dim)', letterSpacing: 'var(--tracking-label)', whiteSpace: 'nowrap' }}>{ip || '—'}</span>
             );
           })()}
         </div>
@@ -2991,6 +3066,8 @@ function Card({ device, onClick }) {
 //   client.push(path, Uint8Array, onProgress?)
 //   client.pull(path)   -> Uint8Array
 //   client.close()
+const ADB_AUTH_TIMEOUT_MS = 20000;
+
 const _ADB = (() => {
   // Module cache — loaded once on first requestDevice() call.
   let _mods = null;
@@ -2998,15 +3075,24 @@ const _ADB = (() => {
   async function _load(logFn) {
     if (_mods) return _mods;
     logFn('Loading ADB library from esm.sh…');
-    const [webUsbMod, adbMod] = await Promise.all([
+    // Every module pins @yume-chan/adb to 2.1.0: credential-web declares
+    // ^2.1.0, and an unpinned bundle pulls 2.6.x beside ours (#1206, where a
+    // mixed copy broke the RSA key path).
+    const [webUsbMod, adbMod, credMod] = await Promise.all([
       import('https://esm.sh/@yume-chan/adb-daemon-webusb@2.1.0?bundle&deps=@yume-chan/adb@2.1.0'),
       import('https://esm.sh/@yume-chan/adb@2.1.0?bundle'),
+      import('https://esm.sh/@yume-chan/adb-credential-web@2.1.0?bundle&deps=@yume-chan/adb@2.1.0'),
     ]);
     _mods = {
       manager:       webUsbMod.AdbDaemonWebUsbDeviceManager,
       Transport:     adbMod.AdbDaemonTransport,
       Adb:           adbMod.Adb,
       defaultAuths:  adbMod.ADB_DEFAULT_AUTHENTICATORS,
+      // The browser's ADB key, kept in IndexedDB so it is the same key on
+      // every visit. adb 2.1.0 requires a store: without one, any adbd that
+      // asks for a key (FireOS with ro.adb.secure=1) crashed the step on
+      // credentialStore.iterateKeys(). TWRP never asks, which hid it.
+      credentialStore: new credMod.default('EchoMuse'),
     };
     logFn('ADB library loaded.');
     return _mods;
@@ -3088,8 +3174,19 @@ const _ADB = (() => {
       return out;
     }
 
+    // Bounded: the transport's close can wait forever. On a donut in TWRP
+    // 3.7.0_9-0 (41C8, 2026-11-15) step 1's duplicate-serial path awaited it
+    // before showing its choice, and the step hung with nothing in the log.
+    // Every caller is closing in order to throw or to move on, so giving up
+    // after a few seconds costs nothing: the next requestDevice() resets the
+    // WebUSB interface either way.
     async close() {
-      try { await this._transport.close(); } catch {}
+      let t;
+      await Promise.race([
+        this._transport.close().catch(() => {}),
+        new Promise(r => { t = setTimeout(r, 3000); }),
+      ]);
+      clearTimeout(t);
     }
 
     // ── Static factory ──────────────────────────────────────────────────────
@@ -3100,7 +3197,7 @@ const _ADB = (() => {
       const blocked = webUsbBlocked();
       if (blocked) throw new Error(`${blocked.why} ${blocked.fix}`);
 
-      const { manager, Transport, Adb, defaultAuths } = await _load(logFn);
+      const { manager, Transport, Adb, defaultAuths, credentialStore } = await _load(logFn);
 
       // Release any previous connection — calling connect() on an already-claimed
       // interface hangs indefinitely. This happens on retry after a reboot.
@@ -3119,11 +3216,25 @@ const _ADB = (() => {
       const connection = await usbDevice.connect();
 
       logFn('Authenticating ADB…');
-      const transport = await Transport.authenticate({
-        serial:         usbDevice.serial ?? 'echomuse',
-        connection,
-        authenticators: defaultAuths,
-      });
+      // An adbd that does not know this browser's key waits forever: the Echo
+      // has no screen to accept it. firebreak (since 2026-11-11) locks rooted
+      // FireOS to the key of the computer that unlocked it, so this is the
+      // normal case on Android. TWRP accepts any key, and the emOS flow needs
+      // nothing else.
+      let authTimer;
+      const transport = await Promise.race([
+        Transport.authenticate({
+          serial:         usbDevice.serial ?? 'echomuse',
+          connection,
+          credentialStore,
+          authenticators: defaultAuths,
+        }),
+        new Promise((_, reject) => {
+          authTimer = setTimeout(() => reject(new Error(
+            'The Echo did not accept this browser’s ADB key. Start it in TWRP (`firebreak twrp`) and connect again.'
+          )), ADB_AUTH_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(authTimer));
       logFn('ADB authenticated.');
 
       const adb = new Adb(transport);
@@ -3139,25 +3250,59 @@ const _ADB = (() => {
 
 // ── AddDeviceTile ──
 
+// asButton — props that make a clickable card or tile operable as a button:
+// focusable, announced as a button, activated by Enter or Space. For
+// elements holding block content, which HTML does not allow inside <button>.
+// `pressed` marks the chosen one of a set, `expanded` a disclosure's state.
+// Keys pressed on a nested control are left to that control.
+function asButton(onActivate, { pressed, expanded, disabled } = {}) {
+  return {
+    role: 'button',
+    tabIndex: disabled ? -1 : 0,
+    'aria-pressed': pressed,
+    'aria-expanded': expanded,
+    'aria-disabled': disabled || undefined,
+    onClick: onActivate,
+    onKeyDown: e => {
+      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      onActivate(e);
+    },
+  };
+}
+
+// TabBar — the raised folder tabs of the device view and Settings. Its look
+// is .em-tab in dashboard.html, so both strips change together.
+function TabBar({ tabs, current, onSelect, label = t => t }) {
+  return (
+    <div className="em-tabs">
+      {tabs.map(t => (
+        <button key={t} onClick={() => onSelect(t)}
+          className={t === current ? 'em-tab em-tab--active' : 'em-tab'}>{label(t)}</button>
+      ))}
+    </div>
+  );
+}
+
 function AddDeviceTile({ onClick }) {
   const [hover, setHover] = useState(false);
   return (
     <div
-      onClick={onClick}
+      {...asButton(onClick)} aria-label="Add device"
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
         border: `2px dashed ${hover ? 'var(--text2)' : 'var(--field-line)'}`,
         // 12 -> 14 to match Card's corner. minHeight is only the floor for an
         // empty fleet; with any device present the grid row sets the height.
-        borderRadius: 14, minHeight: 244, display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center', gap: 8, cursor: 'pointer',
+        borderRadius: 'var(--radius-card)', minHeight: 244, display: 'flex', flexDirection: 'column',
+        alignItems: 'center', justifyContent: 'center', gap: 'var(--space-4)', cursor: 'pointer',
         transition: 'border-color 0.15s',
         userSelect: 'none',
       }}
     >
-      <div style={{ fontSize: 28, color: hover ? 'var(--text2)' : 'var(--muted)', lineHeight: 1 }}>+</div>
-      <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: hover ? 'var(--text2)' : 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>Provision Device</div>
+      <div style={{ fontSize: 'var(--fs-3xl)', color: hover ? 'var(--text2)' : 'var(--muted)', lineHeight: 1 }}>+</div>
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: hover ? 'var(--text2)' : 'var(--muted)', letterSpacing: 'var(--tracking-label)', textTransform: 'uppercase' }}>Provision Device</div>
     </div>
   );
 }
@@ -3190,8 +3335,6 @@ const _ALEXA_PKGS = [
 // without a live handle.
 const CONNECT_STEPS = new Set([0, 1, 6]);
 
-// The emOS flow reconnects only once, at TWRP, and never returns to Android.
-const _EMOS_CONNECT_STEPS = new Set([0, 1]);
 
 // Steps that carry operator-fixable input: a file picker or a field. Keep
 // stable IDs here rather than flow-local positions so emOS and FireOS cannot
@@ -3220,23 +3363,6 @@ const _STEP_MODE = {
   10: 'android', 11: 'android', 12: 'android',
 };
 
-// emOS: ONE mode switch in the whole flow, at step 1, and everything after it
-// happens in TWRP. That is most of what makes this flow shorter than the
-// FireOS one — Magisk, the boot-image patch and the root checks all exist to
-// get root INSIDE Android, and root in TWRP is inherent.
-//
-// Steps 7 and 8 are marked 'serial' rather than a USB mode: by then the device
-// is running emOS, adbd is gone, and the console is a USB CDC-ACM port reached
-// through the Web Serial API. The mode check below does not apply to them, and
-// they are not ADB steps at all.
-const _EMOS_STEP_MODE = {
-  0: 'android',
-  1: 'twrp', 2: 'twrp', 3: 'twrp', 4: 'twrp', 5: 'twrp', 6: 'twrp',
-  7: 'serial', 8: 'serial',
-};
-
-// Steps driven over the serial console rather than ADB.
-const _EMOS_SERIAL_STEPS = new Set([7, 8]);
 
 // TWRP is checked first: its banner is "omni_biscuit", which also contains
 // "biscuit", so an Android-first test would call every TWRP device Android.
@@ -3271,7 +3397,7 @@ const _MODE_NAME = { twrp: 'TWRP recovery', android: 'Android' };
 const _MAX_LABEL = 32;
 
 const _ROW_TEXT = { minWidth: 0, flex: '1 1 auto', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' };
-const _ROW_SIDE = { flexShrink: 0, whiteSpace: 'nowrap', marginLeft: 10 };
+const _ROW_SIDE = { flexShrink: 0, whiteSpace: 'nowrap', marginLeft: 'var(--space-5)' };
 
 function _middleEllipsis(text, max, tail) {
   if (!text || text.length <= max) return text;
@@ -3439,6 +3565,23 @@ const _unlockVerdict = ({ release = '', lk = '', twrp = '' }) => {
   const major = parseInt(release, 10);
   if (major >= 6) evidence.push(`Android ${release}, which is FireOS 6`);
   return { v2: evidence.length > 0, evidence };
+};
+
+// Which Echo this is, from the identity /system reports (in TWRP, read off
+// /system by readFireosBuild, since TWRP answers getprop with its own). The
+// boards the firmware knows (device/pkg/board); '' is neither, and the wizard
+// refuses it. A model naming Amazon still passes as biscuit, but only when no
+// codename was read: every Echo's brand is Amazon, and a Dot 3 (AEODN /
+// donut_puffin) must never reach biscuit's boot patch.
+const _echoBoard = (model = '', name = '') => {
+  const m = model.trim(), n = name.trim().toLowerCase();
+  if (m.toUpperCase() === 'AEORD' || n === 'radar_puffin') return 'radar';
+  // Read off 41C8 (stock FireOS 6), 2026-11-01. TWRP's own strings are not
+  // trusted here: in recovery the identity is read off /system.
+  if (m.toUpperCase() === 'AEODN' || n === 'donut_puffin') return 'donut';
+  if (n.includes('biscuit')) return 'biscuit';
+  if (!n && m.toLowerCase().includes('amazon')) return 'biscuit';
+  return '';
 };
 
 // Did the optional factory reset actually happen? Read from the probe
@@ -3852,17 +3995,38 @@ function _wizardLogClass(msg, type) {
 // WiFi moves to the END and is done over the console against emOS's own
 // wpa_supplicant — the real radio, so a network this hardware cannot join is
 // refused at pick time rather than after a flash.
+//
+// No wake word step (removed 2026-11-15): the controller pushes the runtime
+// and models over WiFi as soon as the Echo first connects (em_reconcile ->
+// em_oww_sync), and until they land the Echo reports `degraded` with the
+// reason, so nothing claims to listen that cannot. Pushing ~15MB through TWRP
+// first only lengthened the one part of the run with no way back.
+//
+// `mode` is what the device must be in for the step: ONE switch in the whole
+// flow, at Connect to TWRP. The last two are 'serial': by then the device runs
+// emOS, adbd is gone, and the console is a USB CDC-ACM port reached through
+// Web Serial, so the ADB mode check does not apply to them.
+//
+// Code addresses these steps by id (_E below), never by position, so a step
+// can come or go without renumbering the runner and the panels.
 const _EMOS_STEPS = [
-  { id: 'connect_android', label: 'Connect Device',    desc: 'Connect the Echo Dot via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" (Android) or "Echo" (TWRP) in the USB picker.' },
-  { id: 'connect_twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
-  { id: 'escrow_boot',     label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
-  { id: 'install_em',      label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
-  { id: 'install_oww',     label: 'Wake Word Assets',  desc: 'Push the ONNX runtime and wake models (~15MB) used for on-device wake word detection.' },
-  { id: 'build_emos',      label: 'Build emOS',        desc: 'The controller repacks your own escrowed image with the emOS init, reusing your kernel and device trees.' },
-  { id: 'flash_emos',      label: 'Flash and Verify',  desc: 'Write the built image to the boot partition and read it back to confirm it landed.' },
-  { id: 'reboot_watch',    label: 'Reboot and Watch',  desc: 'Reboot into emOS and follow the first boot over the USB serial console while the ring fills.' },
-  { id: 'wifi_register',   label: 'Configure WiFi',    desc: 'Scan and join a network using the device’s own radio, then wait for it to register with the controller.' },
+  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo Dot via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" (Android) or "Echo" (TWRP) in the USB picker.' },
+  { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
+  { id: 'escrow_boot',     mode: 'twrp',    label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
+  { id: 'install_em',      mode: 'twrp',    label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
+  { id: 'build_emos',      mode: 'twrp',    label: 'Build emOS',        desc: 'The controller repacks your own escrowed image with the emOS init, reusing your kernel and device trees.' },
+  { id: 'flash_emos',      mode: 'twrp',    label: 'Flash and Verify',  desc: 'Write the built image to the boot partition and read it back to confirm it landed.' },
+  { id: 'reboot_watch',    mode: 'serial',  label: 'Reboot and Watch',  desc: 'Reboot into emOS and follow the first boot over the USB serial console while the ring fills.' },
+  { id: 'wifi_register',   mode: 'serial',  label: 'Configure WiFi',    desc: 'Scan and join a network using the device’s own radio, then wait for it to register with the controller.' },
 ];
+
+// Position of each emOS step by id.
+const _E = Object.fromEntries(_EMOS_STEPS.map((s, i) => [s.id, i]));
+const _EMOS_STEP_MODE = Object.fromEntries(_EMOS_STEPS.map((s, i) => [i, s.mode]));
+// Steps driven over the serial console rather than ADB.
+const _EMOS_SERIAL_STEPS = new Set(_EMOS_STEPS.flatMap((s, i) => s.mode === 'serial' ? [i] : []));
+// The emOS flow reconnects only once, at TWRP, and never returns to Android.
+const _EMOS_CONNECT_STEPS = new Set([_E.connect_android, _E.connect_twrp]);
 
 // ── WifiPanel ──
 
@@ -3891,15 +4055,15 @@ function WifiPanel({ ready, wifiSsid, setWifiSsid, wifiPsk, setWifiPsk, onScan, 
   }
 
   return (
-    <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ marginBottom: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
 
       {/* Scan row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-4)' }}>
         <Pill small onClick={doScan} disabled={scanning || !ready}>
           {scanning ? 'Scanning…' : 'Scan for networks'}
         </Pill>
         {networks.length > 0 && (
-          <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)' }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>
             {networks.length} network{networks.length !== 1 ? 's' : ''} found
           </span>
         )}
@@ -3908,7 +4072,7 @@ function WifiPanel({ ready, wifiSsid, setWifiSsid, wifiPsk, setWifiPsk, onScan, 
       {/* Network list */}
       {networks.length > 0 && (
         <div style={{
-          border: '1px solid var(--border-soft)', borderRadius: 6, overflow: 'hidden',
+          border: '1px solid var(--border-soft)', borderRadius: 'var(--radius-md)', overflow: 'hidden',
           maxHeight: 140, overflowY: 'auto',
         }}>
           {networks.map(n => {
@@ -3919,19 +4083,19 @@ function WifiPanel({ ready, wifiSsid, setWifiSsid, wifiPsk, setWifiPsk, onScan, 
             const blocked = n.blocker;
             return (
             <div key={n.ssid}
-              onClick={() => { if (!blocked) setWifiSsid(n.ssid); }}
+              {...asButton(() => { if (!blocked) setWifiSsid(n.ssid); }, { disabled: !!blocked })}
               title={blocked || ''}
               style={{
-                padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                padding: 'var(--space-3) var(--space-5)', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                 background: wifiSsid === n.ssid ? 'rgba(64,88,120,0.12)' : 'transparent',
                 borderBottom: '1px solid var(--sunken)',
                 cursor: blocked ? 'not-allowed' : 'pointer',
                 opacity: blocked ? 0.5 : 1,
               }}>
-              <span title={n.ssid} style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: wifiSsid === n.ssid ? 'var(--accent)' : 'var(--text)', ..._ROW_TEXT }}>
+              <span title={n.ssid} style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)', color: wifiSsid === n.ssid ? 'var(--accent)' : 'var(--text)', ..._ROW_TEXT }}>
                 {n.ssid}
               </span>
-              <span style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', ..._ROW_SIDE }}>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', ..._ROW_SIDE }}>
                 {[n.securityLabel, (n.bands || []).join('+'), `${n.signal} dBm`]
                   .filter(Boolean).join(' · ')}
               </span>
@@ -3942,33 +4106,34 @@ function WifiPanel({ ready, wifiSsid, setWifiSsid, wifiPsk, setWifiPsk, onScan, 
 
       {/* Manual SSID entry */}
       <div>
-        <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', letterSpacing: '0.08em', marginBottom: 4 }}>SSID</div>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--text2)', letterSpacing: 'var(--tracking-label)', marginBottom: 'var(--space-2)' }}>SSID</div>
         <input
           type="text" value={wifiSsid} onChange={e => setWifiSsid(e.target.value)}
-          placeholder="Select above or type network name"
-          style={{ width: '100%', boxSizing: 'border-box' }}
+          aria-label="SSID" placeholder="Select above or type network name"
+          className="em-inset em-input" style={{ width: '100%' }}
         />
       </div>
 
       {/* Password */}
       <div>
-        <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', letterSpacing: '0.08em', marginBottom: 4 }}>PASSWORD</div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--text2)', letterSpacing: 'var(--tracking-label)', marginBottom: 'var(--space-2)' }}>PASSWORD</div>
+        <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
           <input
             type={showPsk ? 'text' : 'password'} value={wifiPsk} onChange={e => setWifiPsk(e.target.value)}
-            placeholder="WPA passphrase" style={{ flex: 1, boxSizing: 'border-box' }}
+            aria-label="Password" placeholder="WPA passphrase"
+            className="em-inset em-input" style={{ flex: 1 }}
             onKeyDown={e => e.key === 'Enter' && wifiSsid && onConnect()}
           />
           <button onClick={() => setShowPsk(v => !v)} style={{
-            background: 'var(--hairline)', border: '1px solid var(--border-soft)', borderRadius: 6,
-            fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)',
-            padding: '0 8px', cursor: 'pointer', flexShrink: 0,
+            background: 'var(--hairline)', border: '1px solid var(--border-soft)', borderRadius: 'var(--radius-md)',
+            fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)',
+            padding: '0 var(--space-4)', cursor: 'pointer', flexShrink: 0,
           }}>{showPsk ? 'hide' : 'show'}</button>
         </div>
       </div>
 
       {/* Actions */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
         <Pill accent onClick={onConnect} disabled={!wifiSsid || !ready}>Connect</Pill>
         {onSkip  && <Pill small onClick={onSkip}>Skip (already connected)</Pill>}
         {onAbort && <Pill small danger onClick={onAbort}>Abort provisioning</Pill>}
@@ -4034,7 +4199,7 @@ function _md5Hex(bytes) {
 // busybox at all, while a device with a root component added may well have
 // both. So neither form can be assumed and both have to be tried.
 //
-// Measured 2026-09-13 on G090LF11752215LE, TWRP 3.7.0_9-0, stock FireOS 6:
+// Measured 2026-09-13 on G090LF99305515LE, TWRP 3.7.0_9-0, stock FireOS 6:
 // `busybox md5sum` exits 127 and produces an empty string, which surfaced as
 // "start_server.sh reads unreadable" on a device whose script was installed
 // perfectly. The transfer was fine; the CHECK could not run.
@@ -4068,7 +4233,7 @@ async function deviceTools(c) {
   // FireOS 6 recovery has it compiled OUT: the command exits with
   // "dd: conv option disabled" having written nothing at all, which on a
   // partition write reads as 180MB/s and a read-back that still holds the old
-  // image. Measured 2026-09-13 on G090LF11752215LE; the device was never
+  // image. Measured 2026-09-13 on G090LF99305515LE; the device was never
   // modified, because a dd that refuses its arguments does nothing.
   //
   // Asked with a one-byte write to a temp file rather than by parsing a
@@ -4247,8 +4412,12 @@ class _EmosConsole {
 
 // Which flow the wizard runs.
 //
-// emOS is the default and FireOS is offered beside it, on the wizard's first
-// step only (Wil's call, 2026-09-07). The earlier version hid FireOS behind
+// emOS only, from 2026-11-15: the picker is gone and `?flow=fireos` is the one
+// way into the FireOS flow, for support, until its code is removed. The
+// history below is why there was a picker at all.
+//
+// Until then emOS was the default and FireOS was offered beside it, on the
+// wizard's first step only (Wil's call, 2026-09-07). The earlier version hid FireOS behind
 // `?flow=fireos` on the grounds that offering a choice would ask the user to
 // decide something they had no basis for. The answer to that is to GIVE them
 // the basis rather than to withhold the choice, so both options carry the
@@ -4276,7 +4445,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // `flowLocked` below. The two flows have different step COUNTS, so switching
   // one mid-run would renumber the steps under a wizard that has already done
   // some of them, which is what the ref was protecting against.
-  const [flow, setFlow] = useState(_wizardFlow);
+  const [flow] = useState(_wizardFlow);
   // Factory reset at Connect to TWRP (runWipeData), emOS flow only. Off unless
   // ticked, never remembered between runs, and locked with the flow once
   // anything has run.
@@ -4330,6 +4499,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // device has connected, rather than inferring it from the device list
   // having grown.
   const [provSerial, setProvSerial] = useState('');
+  // Which Echo the detect step found (_echoBoard): the build needs it.
+  const [provBoard, setProvBoard] = useState('');
   const [initFile, setInitFile]     = useState(null);
   const [emosConsole, setEmosConsole] = useState(null);
   const [wifiSsid, setWifiSsid] = useState('');
@@ -4377,23 +4548,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   }
   function markStep(i, st) { setStepState(s => { const n = [...s]; n[i] = st; return n; }); }
 
-  // The flow can only be chosen while the wizard has done nothing: on step 0,
-  // not running, with no step yet in any state but pending, and no device
-  // attached. Anything else and the choice is locked — switching would
-  // renumber the steps under work already done.
+  // Pre-run options (the wipe toggle) can be set only while the wizard has
+  // done nothing: on step 0, not running, every step still pending, and no
+  // device attached.
   const flowLocked = running || step !== 0 || !!adb
                   || stepState.some(s => s !== 'pending');
-
-  function chooseFlow(next) {
-    if (next === flow || flowLocked) return;
-    // Step count differs between the flows, so the per-step state has to be
-    // rebuilt rather than carried across.
-    setFlow(next);
-    if (next !== 'emos') setWipeData(false);
-    setStepState((next === 'emos' ? _EMOS_STEPS : _WIZARD_STEPS).map(() => 'pending'));
-    setStep(0);
-    setLog([]);
-  }
 
   // Abandon whatever step is in flight.
   //
@@ -4753,7 +4912,23 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // escrow-build-flash sequence the emOS flow runs is not FireOS-5-specific at
     // any step: it reads the device's own boot image, rebuilds it with an init
     // matching that image's kernel, and writes it back.
-    const unlock = _unlockVerdict({ release: effRelease, lk, twrp });
+    const board = _echoBoard(model, name);
+    setProvBoard(board);
+    // Radar runs emOS only: FireOS 6 on it is Amazon's headless build, which
+    // EchoMuse does not drive. Its one unlock (amonet-radar) has none of
+    // amonet-biscuit's generations, so _unlockVerdict is biscuit's alone.
+    // The donut likewise: its FireOS 6 is the same headless build, and its
+    // unlock (kaeru) leaves no amonet LK to read.
+    const emosOnly = { radar: 'an Echo 2nd gen (radar)', donut: 'an Echo Dot 3rd gen (donut)' };
+    if (emosOnly[board] && !isEmos) {
+      expectDisconnect.current = true;
+      try { await c.close(); } catch {}
+      setAdb(null);
+      throw new Error(`This is ${emosOnly[board]}, which EchoMuse supports on emOS only. `
+        + 'Nothing has been written. Use the emOS flow.');
+    }
+    const unlock = emosOnly[board] ? { v2: false, evidence: [] }
+                                     : _unlockVerdict({ release: effRelease, lk, twrp });
     if (unlock.v2 && !isEmos) {
       expectDisconnect.current = true;
       try { await c.close(); } catch {}
@@ -4790,27 +4965,30 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         `Expected ${isEmos ? 'FireOS 5 or 6 (Android 5.x or 7.x)' : 'FireOS 5 (Android 5.x)'}`
         + `, got Android ${effRelease}. Wrong device?`);
     }
-    // The emOS flow REFUSES a board it does not recognise, where the FireOS
-    // flow warns. The difference is what each one goes on to do: the FireOS
-    // path patches and boots the device's own Android, so a near-miss board
-    // has a fair chance of working, while emOS replaces the userspace and
-    // mounts /system at runtime for bionic and tinyalsa. On an unrecognised
-    // board that is not a lower chance of working, it is an unknown one, and
-    // the failure lands after the boot partition has been written.
-    const boardOk = (model && model.toLowerCase().includes('amazon'))
-                 || (name && name.toLowerCase().includes('biscuit'));
-    if (!boardOk) {
-      if (isEmos) {
-        expectDisconnect.current = true;
-        try { await c.close(); } catch {}
-        setAdb(null);
-        throw new Error(
-          `This does not look like an Echo Dot 2nd gen (model "${model || 'unknown'}", `
-          + `codename "${name || 'unknown'}"). emOS is built for biscuit and reuses this `
-          + `board's own kernel and /system, so it cannot be installed on anything else. `
-          + `Use ?flow=fireos if you meant to provision under FireOS.`);
-      }
-      addLog('Warning: device may not be an Echo Dot 2nd gen — proceeding anyway.', 'warn');
+    // Both flows REFUSE a board they do not recognise. emOS replaces the
+    // userspace and mounts /system at runtime for bionic and tinyalsa; the
+    // FireOS flow patches the boot image with biscuit's assumptions. On an
+    // unrecognised board either one fails after the boot partition has been
+    // written. The FireOS flow used to warn and carry on, and its release
+    // check is skipped when TWRP cannot read /system, so a Dot 3 in recovery
+    // reached the patch.
+    if (board === 'donut') {
+      addLog('Echo Dot 3rd gen (donut): expecting FireOS 6 in both slots. The Escrow Boot Image '
+           + 'step checks that before anything is written, and is the way back — keep that file.', 'warn');
+    }
+    if (board === 'radar') {
+      addLog('Echo 2nd gen (radar): expecting FireOS 6 in both slots. The Escrow Boot Image '
+           + 'step checks that before anything is written, and is the way back — keep that file.', 'warn');
+    }
+    if (!board) {
+      expectDisconnect.current = true;
+      try { await c.close(); } catch {}
+      setAdb(null);
+      throw new Error(
+        `This does not look like an Echo Dot 2nd gen, an Echo 2nd gen or an Echo Dot `
+        + `3rd gen (model "${model || 'unknown'}", codename "${name || 'unknown'}"). `
+        + `Nothing has been written. The wizard sets up only those three, because it `
+        + `reuses the board's own kernel and boot image.`);
     }
     // The untested-build case stays a WARNING in both flows, deliberately, and
     // it is the one place the two agree to be lenient: emOS mounts this
@@ -5247,6 +5425,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
           'etc/firmware/WIFI_RAM_CODE_8163', 'etc/firmware/WMT_SOC.cfg'],
       6: ['bin/sh', 'bin/linker', 'bin/e2fsck', 'vendor/bin/wmt_loader', 'vendor/bin/wmt_launcher',
           'vendor/firmware/WIFI_RAM_CODE_8163', 'vendor/firmware/WMT_SOC.cfg'],
+      // The Dot 3's WiFi is an MT7668 on SDIO, which init brings up from these
+      // two modules (sdio_wifi_bringup) rather than biscuit's MT6620 tools. Its
+      // firmware is loaded by the kernel from /system/vendor/firmware, by name
+      // the driver chooses, so it is not listed. Bluetooth's btmtksdio.ko is
+      // not required: emOS without it still serves voice. No e2fsck: the
+      // donut's FireOS 6 has none (only vendor/bin/fsck_msdos_mtk, 41C8
+      // 2026-11-15), so emOS carries its own and the controller refuses a
+      // donut payload without it (em_emos_ota.NEEDS_OWN_E2FSCK, #1182).
+      donut: ['bin/sh', 'bin/linker',
+              'lib/modules/wlan_mt76x8_sdio_prealloc.ko', 'lib/modules/wlan_mt76x8_sdio.ko'],
     };
   }
 
@@ -5263,7 +5451,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // (2026-09-25), and the kernel publishes the GPT names whatever a recovery
   // does with its links.
   function _donorProbeScript(files) {
-    const all = [...new Set([...files[5], ...files[6]])].join(' ');
+    const all = [...new Set(Object.values(files).flat())].join(' ');
     return (
       'part() { for u in /sys/block/mmcblk0/mmcblk0p*/uevent; do '
       + 'if grep -qx "PARTNAME=$1" "$u" 2>/dev/null; then d=${u%/uevent}; echo "/dev/block/${d##*/}"; return; fi; done; '
@@ -5355,23 +5543,35 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   //     carries no emos.system= stamp, so emOS mounts SYSTEM_PART_DEFAULT
   //     (emos/init/init.c). C95 on 2026-09-25 had FireOS 6 in system_b beside
   //     a working FireOS 5 system_a; that is a warning, not a refusal.
-  function donorVerdict({ probe, layout, heads, files }) {
+  // Radar (board 'radar') has one unlock, amonet-radar, and only ever FireOS 6,
+  // so lk_a's head tells nothing there and is not asked for; everything after
+  // the unlock is the amonet 2 check unchanged.
+  function donorVerdict({ probe, layout, heads, files, board = 'biscuit' }) {
     const why = [], seen = [], notes = [];
     if (!probe || !probe.complete) {
       return { ok: false, gen: 0, confirmed: seen, notes, reason:
         'The check of this Echo\'s partitions did not finish, so nothing about it can be '
         + 'trusted yet. Nothing has been written. Check the cable and try this step again.' };
     }
+    // Radar and donut each have one unlock of their own (amonet-radar, kaeru),
+    // neither of which leaves amonet-biscuit's LK, so the LK is not read as
+    // evidence for them. Being in TWRP with an A/B layout is the unlock.
+    const radar = board === 'radar', donut = board === 'donut', own = radar || donut;
+    const ownName = radar ? 'Echo 2nd gen (radar)' : 'Echo Dot 3rd gen (donut)';
     const amonet = _amonetLk(probe.lk);
     const lkSays = amonet ? `lk_a holds amonet ${amonet}'s LK` : 'lk_a holds neither amonet\'s LK';
     const tw = probe.twrp;
     let gen = 0, unreadable = false;
-    if (!probe.lk) {
+    if (!own && !probe.lk) {
       unreadable = true;
       why.push('the wizard could not read the lk_a partition, so it cannot tell amonet 1 from amonet 2');
     } else if (!tw) {
       unreadable = true;
       why.push('the wizard could not read the TWRP version');
+    } else if (own) {
+      if (layout === 'v2') gen = 6;
+      else why.push('the boot partitions carry amonet-biscuit\'s renamed (_x) entries, '
+        + `which an ${ownName} should never have`);
     } else if (amonet === 2 && /^3\.7\.0(?![0-9])(?!_9-bboe)/.test(tw) && layout === 'v2') {
       gen = 6;
     } else if (amonet === 1 && /^3\.2\.3(?![0-9])|^3\.7\.0_9-bboe\d+$/.test(tw) && layout === 'v1') {
@@ -5382,10 +5582,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         + 'amonet 2 means TWRP 3.7.0 and FireOS 6)');
     }
     if (gen) {
-      seen.push(`amonet ${gen === 6 ? 2 : 1}: ${lkSays}, TWRP ${tw}`);
+      seen.push(own ? `${ownName} unlock, TWRP ${tw}`
+                      : `amonet ${gen === 6 ? 2 : 1}: ${lkSays}, TWRP ${tw}`);
+      // The donut runs its 32-bit FireOS 6 on a 64-bit kernel
+      // (em_emos_build.FIREOS6_BOARDS), so its kernel says nothing about the
+      // generation; on biscuit and radar it decides it.
       const want = gen === 6
-        ? { layout: 'nested', release: '7.', arch: 'arm', label: 'FireOS 6' }
+        ? { layout: 'nested', release: '7.', arch: donut ? 'arm64' : 'arm', label: 'FireOS 6' }
         : { layout: 'root', release: '5.', arch: 'arm64', label: 'FireOS 5' };
+      const need = files[donut ? 'donut' : gen];
       const other = gen === 6 ? 'FireOS 5' : 'FireOS 6';
       const needed = gen === 6 ? ['a', 'b'] : ['a'];
       for (const x of ['a', 'b']) {
@@ -5398,7 +5603,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         else if (s.layout !== want.layout || !s.release.startsWith(want.release)) {
           problem = `system_${x} holds ${what}, which is ${other}, not ${want.label}`;
         } else {
-          const missing = files[gen].filter(f => s.files[f] !== 'yes');
+          const missing = need.filter(f => s.files[f] !== 'yes');
           if (missing.length) problem = `system_${x} (${what}) is missing ${missing.join(', ')}`;
         }
         if (!problem && gen === 5 && x === 'a' && s.node !== '/dev/block/mmcblk0p13') {
@@ -5412,21 +5617,22 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
           why.push(problem);
         } else {
           seen.push(`system_${x}: ${what}${s.build ? ` (${s.build})` : ''}, `
-                  + `all ${files[gen].length} files emOS uses present`);
+                  + `all ${need.length} files emOS uses present`);
         }
       }
       if (!heads || !heads.length) why.push('there is no stock boot image to build from');
       for (const h of heads || []) {
         if (!h.arch) why.push(`the kernel in ${h.name} could not be identified as 32- or 64-bit`);
         else if (h.arch !== want.arch) {
-          why.push(`${h.name} holds a ${h.arch === 'arm' ? '32-bit (FireOS 6)' : '64-bit (FireOS 5)'} `
+          why.push(donut ? `${h.name} holds a 32-bit kernel, not the 64-bit kernel an ${ownName} runs`
+                         : `${h.name} holds a ${h.arch === 'arm' ? '32-bit (FireOS 6)' : '64-bit (FireOS 5)'} `
                  + `kernel, not ${want.label}'s`);
         } else seen.push(`${h.name}: ${want.label} kernel (${h.arch === 'arm' ? '32' : '64'}-bit)`);
       }
     }
     if (!why.length) return { ok: true, gen, confirmed: seen, notes };
     const fix = gen === 6
-      ? ' amonet 2 needs FireOS 6 in BOTH slots. If the FireOS 6 flash from the unlock '
+      ? ` ${own ? `An ${ownName}` : 'amonet 2'} needs FireOS 6 in BOTH slots. If the FireOS 6 flash from the unlock `
         + 'instructions did not complete for both, finish it, then run this step again.'
       : gen === 5
         ? ' amonet 1 needs FireOS 5 in system_a (mmcblk0p13) and a FireOS 5 kernel to build from.'
@@ -5494,6 +5700,24 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         }
         const show = ms => [...ms].sort()
           .map(([n, d]) => `${n} → ${d}`).join(', ');
+        // _x on the kernel and the bare name on a different partition, with no
+        // _amonet, is amonet v1's table under a v2 unlock whose restore never
+        // ran (#712, #1056). Still refused, but it is a known state with a
+        // known way out, so say so rather than ask for a report. Any other
+        // shape (#598's bare and _x on one partition) keeps asking.
+        const keys = [...aliasDevs.keys()];
+        const mixed = keys.every(n => n.endsWith('_x')
+          && bare.has(n.slice(0, -2)) && bare.get(n.slice(0, -2)) !== aliasDevs.get(n));
+        if (mixed) {
+          return { ok: false, target, names, reason:
+            `The by-name map carries ${show(aliasDevs)}`
+            + (bare.size ? ` and ${show(bare)}` : '')
+            + ', which is amonet v1\'s partition table under a v2 unlock. Installing v2 '
+            + 'should have restored the original table, and on this Echo it has not. '
+            + 'Nothing has been read or written. Reflashing FireOS will not change it. '
+            + 'See the FAQ: https://github.com/wilbowes/EchoMuse/blob/main/docs/faq.md'
+            + '#the-wizard-stops-at-escrow-boot-image-and-mentions-boot_a_x' };
+        }
         return { ok: false, target, names, reason:
           `/dev/block/other-boot does not exist, but the by-name map carries `
           + `${show(aliasDevs)} — which belongs to the older amonet layout, `
@@ -6283,11 +6507,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     const ssidConf = _confSsid(ssidB);
 
     // What the scan said about this network, if it was picked from the list.
-    // A typed SSID that no scan saw is treated as hidden, which needs
-    // scan_ssid=1 or wpa_supplicant never probes for it and sits in SCANNING
-    // indefinitely.
     const known  = (wifiNetworks || []).find(n => n.ssid === ssid);
-    const hidden = !known;
     const security = known ? known.security : (psk ? 'wpa2' : 'open');
 
     const blocker = securityBlocker(security);
@@ -6301,7 +6521,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
            + `${known.bands.length ? ', ' + known.bands.join(' + ') : ''}`
            + `, ${known.signal} dBm`);
     } else {
-      addLog(`"${ssid}" was not in the last scan — configuring it as a hidden network.`, 'warn');
+      addLog(`"${ssid}" was not in the last scan — treating it as hidden.`, 'warn');
     }
 
     // Android 5.1's WifiAutoJoinController blocks auto-join after enough
@@ -6362,10 +6582,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             ? ['\tkey_mgmt=NONE']
             : [/^[0-9a-fA-F]{64}$/.test(psk) ? `\tpsk=${psk.toLowerCase()}` : `\tpsk="${psk}"`,
                '\tkey_mgmt=WPA-PSK']),
-      // Without this, wpa_supplicant only ever joins networks that appear in
-      // a passive scan, so a hidden SSID never associates and reports nothing
-      // more useful than SCANNING.
-      ...(hidden ? ['\tscan_ssid=1'] : []),
+      // Always, not only for an SSID the scan missed: without it the
+      // supplicant joins only a network that beacons its name, so one hidden
+      // after setup is lost at the next boot.
+      '\tscan_ssid=1',
       '\tpriority=1',
       '}',
       '',
@@ -7154,7 +7374,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // whether the binary or its interpreter is the thing missing. That made a
     // failed first attempt hand the retry a broken shim, which then SKIPPED
     // this whole block and reported the environment ready (measured on
-    // G090LF11803611NF, 2026-09-06: step 3 green, every su in step 4 dead).
+    // G090LF99207711NF, 2026-09-06: step 3 green, every su in step 4 dead).
     let suUid = (await c.shell('su -c "id -u" 2>&1')).trim();
     if (suUid !== '0') {
       addLog('  no working su in recovery — installing a shim (everything here is already root)');
@@ -7379,7 +7599,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       await c.shell('rm -f /tmp/em_head.img');
       heads.push({ name: t.name, arch: await _kernelArchOf(head) });
     }
-    const gate = donorVerdict({ probe: donorProbe, layout: boot.layout, heads, files });
+    const gate = donorVerdict({ probe: donorProbe, layout: boot.layout, heads, files,
+                                board: provBoard });
     for (const line of gate.confirmed) addLog(`  ✓ ${line}`, 'ok');
     for (const line of gate.notes) addLog(`  ${line}`, 'warn');
     if (!gate.ok) throw new Error(gate.reason);
@@ -7452,7 +7673,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // reached the add-on at all (measured 2026-09-06).
   //
   // Four little-endian u32s at fixed offsets, verified against real headers off
-  // G090LF1180440C95 and G090LF11803611NF. This is NOT a second copy of
+  // G090LF9920110C95 and G090LF99207711NF. This is NOT a second copy of
   // split_reference(): that goes on to parse the MTK wrapper and split the DTBs,
   // and everything it reads lives inside the region computed here. It also
   // validates what it is given, so a wrong answer here fails loudly on the next
@@ -7481,6 +7702,40 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Sends `bytes` to /api/provision/upload_chunk in pieces under nginx's 1MB
+  // default body limit and returns the upload's id for the build POST (#800).
+  // A proxy in front of Home Assistant refused the image in one request
+  // (#769, #1001), with a 413 the controller never saw. `post(query, piece)`
+  // makes the request; a piece that fails on the network is retried, which
+  // the controller accepts because the bytes match what it already holds.
+  async function _sendInChunks(bytes, post) {
+    const CHUNK = 512 * 1024;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      b => b.toString(16).padStart(2, '0')).join('');
+    for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+      const piece = bytes.subarray(offset, offset + CHUNK);
+      const query = `?id=${id}&offset=${offset}&total=${bytes.length}`;
+      let resp;
+      for (let attempt = 1; ; attempt++) {
+        try { resp = await post(query, piece); break; } catch (e) {
+          if (attempt >= 3) throw e;
+        }
+      }
+      if (resp.status === 413) {
+        throw new Error('Something in front of Home Assistant refused a 512 KB '
+          + 'request (HTTP 413). That is a reverse proxy\'s upload limit '
+          + '(nginx: client_max_body_size); raise it to 2m or more and retry. '
+          + 'Nothing has been written to the Echo.');
+      }
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try { const j = await resp.json(); detail = j.message || j.error || detail; } catch {}
+        throw new Error(`The controller refused part of the image: ${detail}`);
+      }
+    }
+    return id;
   }
 
   function _bootImageLength(bytes) {
@@ -7566,8 +7821,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     addLog(`Sending the escrowed image (${(reference.length/1024/1024).toFixed(1)} MB) `
          + `to the controller…`);
 
+    const post = (query, piece) => fetchWithDeadline(
+      ingressPath('/api/provision/upload_chunk' + query), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`,
+                   'Content-Type': 'application/octet-stream' },
+        body: piece,
+      }, 60000);
     const fd = new FormData();
-    fd.append('reference', new Blob([reference]), 'reference.img');
+    fd.append('reference_upload', await _sendInChunks(reference, post));
     // The controller checks this before it reads a byte of the image. It is
     // the integrity check on the escrow — the packer's round trip used to
     // provide one as a side effect of reproducing the boot header's SHA1, and
@@ -7577,7 +7839,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // reference's own kernel when asked, and an explicit part wins when the
     // operator picked a file by hand.
     if (initBlob) {
-      fd.append('init', initBlob, 'init');
+      fd.append('init_upload', await _sendInChunks(
+        new Uint8Array(await initBlob.arrayBuffer()), post));
     } else {
       fd.append('use_latest_init', '1');
     }
@@ -7593,6 +7856,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     if (emosPlan && emosPlan.ok && emosPlan.systemPart) {
       fd.append('system_part', String(emosPlan.systemPart));
     }
+    // The board the detect step read off the device: radar's kernel has to be
+    // told not to skip the ramdisk (em_emos_build.keep_initramfs).
+    if (provBoard) fd.append('board', provBoard);
     const started = Date.now();
     const ticker = setInterval(() => {
       addLog(`  still waiting for the controller (${Math.round((Date.now() - started) / 1000)}s)…`);
@@ -7632,6 +7898,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     if (info) {
       addLog(`  kernel and device trees carried over from your image `
            + `(${(info.zimage_size/1024/1024).toFixed(1)} MB + ${info.dtb_size} bytes)`);
+      if (info.kernel_patched) {
+        addLog('  kernel told not to skip the ramdisk (keep_initramfs), as this board\'s bootloader asks it to');
+      }
       addLog(`  ramdisk ${(info.ramdisk_size/1024).toFixed(0)} KB`);
       addLog(`  cmdline ${info.cmdline}`);
     }
@@ -8196,7 +8465,6 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // shell: an SSID or password with a quote in it used to break the command.
     const ssidHex = _bytesHex(ssidB);
     const pskHex = wifiPsk ? await _wpaPsk(wifiPsk, ssidB) : '';
-    const hidden = !(wifiNetworks || []).some(n => n.ssidHex === ssidHex);
 
     addLog(`Joining ${wifiSsid}…`);
     // Every call carries -p. wpa_cli defaults to /var/run/wpa_supplicant and
@@ -8220,8 +8488,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     await setNet('ssid', ssidHex);
     if (pskHex) await setNet('psk', pskHex);
     else await setNet('key_mgmt', 'NONE');
-    // Not in the last scan: probe for it by name, or it is never found.
-    if (hidden) await setNet('scan_ssid', '1');
+    // Probe by name always, or a network hidden after setup is never found.
+    await setNet('scan_ssid', '1');
     const en = await con.run(`wpa_cli -p /data/misc/wifi/sockets -i wlan0 enable_network ${id}`);
     if (!/OK/.test(en)) throw new Error(`wpa_cli refused to enable the network: ${en.trim()}`);
 
@@ -8427,8 +8695,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
       addLog(`  ✓ ${a.name}`);
     }
-    addLog('Wake word assets installed. On-device scoring is off by default — '
-         + 'enable it per device under Config → Wake word.', 'ok');
+    addLog('Wake word assets installed. Where the wake word runs is set per '
+         + 'device under Config → Wake word.', 'ok');
 
     // The finishing reboot lives in the LAST step, deliberately — it closes
     // the ADB connection, so any step after it can never run. Keeping it on
@@ -8459,6 +8727,18 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // otherwise spend ~100s probing a device that is not there.
     const epoch = stepEpoch.current;
     const abandoned = () => epoch !== stepEpoch.current;
+
+    // Every button runs the step it is drawn on. One that names another step,
+    // or none, is a wizard bug: #1183 dropped a step and left the emOS
+    // buttons on their old numbers, so "Flash emOS" ran Reboot and Watch with
+    // nothing flashed, and Configure WiFi's Connect named a step that no longer
+    // existed and hung on "Working on this step" (41C8, 2026-11-15). Refused
+    // here, before anything runs or the step is marked.
+    if (!STEPS[stepIdx] || stepIdx !== step) {
+      addLog(`Error: wizard bug — asked to run step ${stepIdx + 1} from step `
+           + `${step + 1}. Nothing has been run. Please report this.`, 'error');
+      return;
+    }
 
     setRunning(true);
     setStepError('');
@@ -8507,26 +8787,24 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 + 'your amonet version — R0rt1z2\'s XDA thread has it.'
               : 'Reboot the device to Android and Reconnect.'));
       }
-      if (isEmos) switch (stepIdx) {
-        case 0: c = await runConnectAndroid(); break;
-        case 1: c = await runConnectTwrp();
-                if (wipeData) await runWipeData(c); break;
-        case 2: await runEscrowBoot(c); break;
+      if (isEmos) switch (STEPS[stepIdx].id) {
+        case 'connect_android': c = await runConnectAndroid(); break;
+        case 'connect_twrp':    c = await runConnectTwrp();
+                                if (wipeData) await runWipeData(c); break;
+        case 'escrow_boot':     await runEscrowBoot(c); break;
         // Every TWRP step prepares its own environment rather than inheriting
         // step 2's. The su shim and the /sdcard symlink both live in the
         // recovery ramdisk, so a Reconnect between steps — which the operator
         // is invited to do on any failure — silently takes them away, and the
         // steps below are the shared FireOS ones that assume both. It is
         // idempotent and costs three shell round trips.
-        case 3: await prepareTwrpForInstall(c);
-                await ensureWifiNvram(c);
-                await runInstallEchoMuse(c, binaryFile, useLatest); break;
-        case 4: await prepareTwrpForInstall(c);
-                await runInstallOwwAssets(c); break;
-        case 5: await runBuildEmos(useLatest); break;
-        case 6: await runFlashEmos(c); break;
-        case 7: await runRebootAndWatch(c); break;
-        case 8: await runEmosWifi(useLatest); break;
+        case 'install_em':      await prepareTwrpForInstall(c);
+                                await ensureWifiNvram(c);
+                                await runInstallEchoMuse(c, binaryFile, useLatest); break;
+        case 'build_emos':      await runBuildEmos(useLatest); break;
+        case 'flash_emos':      await runFlashEmos(c); break;
+        case 'reboot_watch':    await runRebootAndWatch(c); break;
+        case 'wifi_register':   await runEmosWifi(useLatest); break;
       }
       else switch (stepIdx) {
         case  0: c = await runConnectAndroid(); break;
@@ -8562,7 +8840,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         setAdb(null);
         return;
       }
-      addLog(`Error: ${e.message}`, 'error');
+      // A device already on record is a choice for the operator, not a
+      // failure (Wil, 2026-11-15): amber, no "Error:". The step still stops
+      // so the choice below is made before anything runs.
+      if (e.matchedDeviceId) addLog(e.message, 'warn');
+      else addLog(`Error: ${e.message}`, 'error');
       setStepError(e.message || String(e));
       markStep(stepIdx, 'error');
       if (e.matchedDeviceId) setDuplicateDeviceId(e.matchedDeviceId);
@@ -8593,16 +8875,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // a button people can leave unpressed defeats the point of it being
     // mandatory.
     //
-    // emOS: escrow (2), assets (4) and build (5) auto-run. The build writes
+    // emOS: escrow and build auto-run. The build writes
     // nothing to the device — it is the controller repacking the escrowed
     // image — and it takes the init from the latest emOS release, so there is
     // nothing to ask for. If no release is published it fails with something
     // to act on and the picker below is still there.
     //
-    // The flash (6) and the two serial steps stay manual, deliberately: each
+    // The flash and the two serial steps stay manual, deliberately: each
     // is a partition write or a reboot, and neither should begin while nobody
     // is looking.
-    const autoSteps = isEmos ? new Set([2, 4, 5]) : new Set([2, 4, 7, 8, 9, 12]);
+    const autoSteps = isEmos ? new Set([_E.escrow_boot, _E.build_emos]) : new Set([2, 4, 7, 8, 9, 12]);
     // Connect to TWRP runs itself when the device is ALREADY in TWRP.
     //
     // Step 1 keeps its handle when it finds the device in recovery, so step 2
@@ -8610,14 +8892,14 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // for a click to be told "still connected" is a button whose only possible
     // outcome is yes. It stays manual in every other case, because then it
     // genuinely means "I have got the device into TWRP, go and look".
-    const alreadyThere = isEmos && step === 1 && adb
+    const alreadyThere = isEmos && step === _E.connect_twrp && adb
                       && _bannerMode(adb.banner) === 'twrp';
     if ((!autoSteps.has(step) && !alreadyThere)
         || running || restored || stepState[step] !== 'pending') return;
     // The emOS build's default source is the release, so the auto path has to
     // say so — `useLatest` is undefined otherwise and it would ask for a file
     // nobody has chosen.
-    if (adb) { runStep(step, isEmos && step === 5); return; }
+    if (adb) { runStep(step, isEmos && step === _E.build_emos); return; }
     // An auto step with no connection used to be a no-op, so the wizard sat on
     // it looking busy forever — which is exactly how the wake word asset step
     // failed on 2026-07-31, reached only after the previous step had rebooted
@@ -8781,45 +9063,18 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
               </div>
             )}
 
-            {/* Which OS to install. Step 0 only, and gone once anything has
-                run — see flowLocked. Both options state the thing that
-                actually decides it, because a choice offered without one is
-                the objection this control was held back for. Above "Up next",
-                which previews the flow being chosen. */}
-            {step === 0 && !flowLocked && (
+            {/* emOS is the only install offered (Wil, 2026-11-15; decided
+                2026-11-10). The FireOS flow is still reachable by
+                `?flow=fireos` for support until its code is removed, and that
+                URL is the only way in, so no picker is drawn. The wipe toggle
+                stays: step 0 only, and gone once anything has run. */}
+            {step === 0 && !flowLocked && isEmos && (
               <div style={{ marginBottom: 12 }}>
-                <div className="em-label" style={{ marginBottom: 6 }}>What to install</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {[
-                    { id: 'emos', name: 'emOS',
-                      sub: 'No Amazon software. The 3.5mm jack works.',
-                      warn: 'Newer, and going back to FireOS wipes the device.' },
-                    { id: 'fireos', name: 'FireOS + root',
-                      sub: 'Keeps Android. Every device in the field runs this.',
-                      warn: 'The 3.5mm jack is unreliable on this path.' },
-                  ].map(o => (
-                    <div key={o.id} onClick={() => chooseFlow(o.id)}
-                      style={{
-                        flex: 1, cursor: 'pointer', padding: '9px 11px', borderRadius: 8,
-                        border: `1px solid ${flow === o.id ? 'var(--accent)' : 'var(--border-soft)'}`,
-                        background: flow === o.id ? 'var(--hairline)' : 'transparent',
-                      }}>
-                      <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600,
-                                    color: flow === o.id ? 'var(--text)' : 'var(--text2)' }}>
-                        {o.name}{o.id === 'emos' && <span style={{ fontWeight: 400, color: 'var(--muted)' }}> · default</span>}
-                      </div>
-                      <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', marginTop: 3, lineHeight: 1.5 }}>{o.sub}</div>
-                      <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--warn)', marginTop: 2, lineHeight: 1.5 }}>{o.warn}</div>
-                    </div>
-                  ))}
-                </div>
-                {isEmos && <div style={{ marginTop: 10 }}>
-                  <Toggle label="Wipe data and cache first"
-                    sub={wipeData
-                      ? 'Erases /data and /cache in TWRP: WiFi, settings and anything installed. Cannot be undone.'
-                      : 'Off: the device keeps its data.'}
-                    value={wipeData} onChange={setWipeData}/>
-                </div>}
+                <Toggle label="Wipe data and cache first"
+                  sub={wipeData
+                    ? 'Erases /data and /cache in TWRP: WiFi, settings and anything installed. Cannot be undone.'
+                    : 'Off: the device keeps its data.'}
+                  value={wipeData} onChange={setWipeData}/>
               </div>
             )}
 
@@ -8911,10 +9166,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 
             {/* emOS step 3: the EchoMuse binary, same choice the FireOS flow
                 offers at its step 11. */}
-            {isEmos && step === 3 && stepState[3] !== 'done' && !running && (
+            {isEmos && step === _E.install_em && stepState[step] !== 'done' && !running && (
               <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Pill accent onClick={() => runStep(3, true)}>Install latest from GitHub</Pill>
+                  <Pill accent onClick={() => runStep(_E.install_em, true)}>Install latest from GitHub</Pill>
                   <Pill small onClick={doCheckRelease} disabled={checkingRelease}>
                     {checkingRelease ? 'Checking…' : 'Check for newer release'}
                   </Pill>
@@ -8930,39 +9185,39 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                   onChange={e => setBinaryFile(e.target.files[0])}
                   style={{ fontFamily: "'DM Mono',monospace", fontSize: 11 }}
                 />
-                {!!binaryFile && <Pill onClick={() => runStep(3, false)}>Install Custom Build</Pill>}
+                {!!binaryFile && <Pill onClick={() => runStep(_E.install_em, false)}>Install Custom Build</Pill>}
               </div>
             )}
 
             {/* emOS step 5: the init the image is built around. The release
                 is the ordinary path; the picker is for building against a
                 version that is not published yet. */}
-            {isEmos && step === 5 && stepState[5] !== 'done' && !running && (
+            {isEmos && step === _E.build_emos && stepState[step] !== 'done' && !running && (
               <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <Pill accent onClick={() => runStep(5, true)}>Build with the latest emOS release</Pill>
+                <Pill accent onClick={() => runStep(_E.build_emos, true)}>Build with the latest emOS release</Pill>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.04em' }}>— or —</div>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', letterSpacing: '0.08em' }}>
-                  {stepState[5] === 'error' ? 'SELECT A DIFFERENT INIT' : 'YOUR OWN INIT BINARY (AARCH64, STATIC)'}
+                  {stepState[step] === 'error' ? 'SELECT A DIFFERENT INIT' : 'YOUR OWN INIT BINARY (AARCH64, STATIC)'}
                 </div>
                 <input
                   type="file"
                   onChange={e => setInitFile(e.target.files[0])}
                   style={{ fontFamily: "'DM Mono',monospace", fontSize: 11 }}
                 />
-                {!!initFile && <Pill onClick={() => runStep(5, false)}>Build with this init</Pill>}
+                {!!initFile && <Pill onClick={() => runStep(_E.build_emos, false)}>Build with this init</Pill>}
               </div>
             )}
 
             {/* emOS step 6: the partition write. Deliberately a button — this
                 is the only irreversible-looking step in the flow, and it
                 should not begin while nobody is watching. */}
-            {isEmos && step === 6 && stepState[6] !== 'done' && !running && (
+            {isEmos && step === _E.flash_emos && stepState[step] !== 'done' && !running && (
               <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)' }}>
                   Writes the built image to {emosTarget || 'the boot partition'}.
                   Your escrowed image restores it in about ten seconds and leaves /data alone.
                 </div>
-                <Pill accent onClick={() => runStep(6)}>Flash emOS</Pill>
+                <Pill accent onClick={() => runStep(_E.flash_emos)}>Flash emOS</Pill>
               </div>
             )}
 
@@ -8976,7 +9231,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {/* FireOS: steps 2-4, the TWRP steps after its escrow (#468). Magisk
                 at step 3 rewrites the boot partition too, so the restore undoes
                 both. Not offered once Android is up — no TWRP, no restore. */}
-            {(isEmos ? (step === 6 || step === 7) : (step >= 2 && step <= 4))
+            {(isEmos ? (step === _E.flash_emos || step === _E.reboot_watch) : (step >= 2 && step <= 4))
               && stepState[step] === 'error' && !running
               // Only when there is something to put back: this session
               // escrowed an image, or it was resumed after a reload and the
@@ -9015,7 +9270,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 orbiting segment is the case that needs a human, because it
                 means PID 1 never ran and nothing on the device will recover
                 itself. */}
-            {isEmos && step === 7 && stepState[7] !== 'done' && !running && (
+            {isEmos && step === _E.reboot_watch && stepState[step] !== 'done' && !running && (
               <div className="em-panel" style={{ marginBottom: 12, borderColor: 'var(--warn)' }}>
                 <div className="em-label" style={{ marginBottom: 6 }}>What you do</div>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)', lineHeight: 1.7, marginBottom: 10 }}>
@@ -9027,7 +9282,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                   {/* After the reboot there is no ADB handle and
                       runRebootAndWatch skips it, so a second click only opens
                       the port picker, which times out if emOS is slow. */}
-                  <Pill accent onClick={() => runStep(7)}>{adb ? 'Reboot and Connect Console' : 'Connect Console'}</Pill>
+                  <Pill accent onClick={() => runStep(_E.reboot_watch)}>{adb ? 'Reboot and Connect Console' : 'Connect Console'}</Pill>
                 </div>
                 <div className="em-label" style={{ marginBottom: 6 }}>The ring</div>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)', lineHeight: 1.7 }}>
@@ -9055,7 +9310,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 </p>
               </div>
             )}
-            {isEmos && step === 8 && stepState[8] !== 'done' && !running && (
+            {isEmos && step === _E.wifi_register && stepState[step] !== 'done' && !running && (
               <WifiPanel
                 ready={emosConsole}
                 wifiSsid={wifiSsid} setWifiSsid={setWifiSsid}
@@ -9064,8 +9319,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                   .then(nets => setWifiNetworks(nets))
                   .catch(e => addLog(`Scan failed: ${e.message}`, 'error'))}
                 networks={wifiNetworks}
-                onConnect={() => { if (wifiSsid) runStep(8); }}
-                onSkip={() => runStep(8, true)}
+                onConnect={() => { if (wifiSsid) runStep(_E.wifi_register); }}
+                onSkip={() => runStep(_E.wifi_register, true)}
               />
             )}
             {/* Step 10: WiFi configuration (FireOS flow — emOS configures WiFi over the console at step 8) */}
@@ -9407,8 +9662,8 @@ function ScopeChip({ children, tone }) {
   }[tone || 'scope'];
   return (
     <span style={{
-      fontFamily: "'DM Mono',monospace", fontSize: 8, textTransform: 'uppercase',
-      letterSpacing: '0.1em', padding: '3px 8px', borderRadius: 4,
+      fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xs)', textTransform: 'uppercase',
+      letterSpacing: 'var(--tracking-label)', padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-sm)',
       background: colors.bg, border: `1px solid ${colors.border}`, color: colors.text,
       whiteSpace: 'nowrap',
     }}>{children}</span>
@@ -9420,10 +9675,12 @@ function ScopeChip({ children, tone }) {
 function EqSliders({ bands, onChange, disabled }) {
   const FREQ_LABELS = ['125', '250', '500', '1k', '2k', '3.5k', '5.5k', '8k'];
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 2, ...(disabled ? { opacity: 0.45, pointerEvents: 'none' } : {}) }}>
+    // Eight equal columns and no gap, so each fader sits under its band's
+    // centre on EqCurve, which uses the same columns.
+    <div style={{ display: 'flex', ...(disabled ? { opacity: 0.45, pointerEvents: 'none' } : {}) }}>
       {bands.map((g, i) => (
         <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, minWidth: 0 }}>
-          <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 8, color: g !== 0 ? 'var(--accent)' : 'var(--muted)', marginBottom: 2, fontWeight: g !== 0 ? 600 : 400 }}>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xs)', color: g !== 0 ? 'var(--accent)' : 'var(--muted)', marginBottom: 'var(--space-1)', fontWeight: g !== 0 ? 600 : 400 }}>
             {(g > 0 ? '+' : '') + g}
           </div>
           {/* Native vertical slider via writing-mode — a rotate() transform
@@ -9434,7 +9691,7 @@ function EqSliders({ bands, onChange, disabled }) {
             aria-label={`EQ ${FREQ_LABELS[i]} Hz`}
             onChange={e => { const nb = [...bands]; nb[i] = Number(e.target.value); onChange(nb); }}
             style={{ writingMode: 'vertical-lr', direction: 'rtl', WebkitAppearance: 'slider-vertical', width: 20, height: 76, cursor: 'pointer' }}/>
-          <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 8, color: 'var(--muted)', marginTop: 2 }}>{FREQ_LABELS[i]}</div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xs)', color: 'var(--muted)', marginTop: 'var(--space-1)' }}>{FREQ_LABELS[i]}</div>
         </div>
       ))}
     </div>
@@ -9444,7 +9701,7 @@ function EqSliders({ bands, onChange, disabled }) {
 // Stage / StageAdvanced — module-scope so React preserves component
 // identity across DeviceConfigForm renders (inner definitions would remount
 // the subtree every render, breaking slider drags mid-gesture).
-const STAGE_MONO = "'DM Mono',monospace";
+const STAGE_MONO = "var(--font-mono)";
 
 // Mirror of em_config_sections.SECTIONS — which config keys each stage owns,
 // so a stage can be scoped to the fleet or to this device independently.
@@ -9456,7 +9713,7 @@ const STAGE_MONO = "'DM Mono',monospace";
 // be silently wrong.
 const CONFIG_SECTIONS = {
   "playback": ["eqBands", "eqLoudness", "duckDb", "responseLevel", "limiterEnabled", "limiterThreshold", "limiterRelease", "bassGuardEnabled", "bassGuardDb", "streamReply", "volumeButtonSound"],
-  "wakeword": ["owwModel", "owwThreshold", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "wakeClipCapture", "wakeClipMinScore"],
+  "wakeword": ["owwModel", "owwThreshold", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
   "microphones": ["adcMicpga", "adcDigitalGain", "micGainDb", "beamformingEnabled", "beamAngle", "wakeMic", "aecEnabled", "aecDelayMs", "aecTailMs", "aecRefSource", "nsAsr", "saveUtterances"],
   "ring": ["ledScene", "ledListenColor", "ledThinkColor", "remoteVolumeArc", "meterAttack", "meterDecay", "meterFloor", "meterGamma", "meterRef", "meterCurve"],
   "advanced": ["agcEnabled", "vadThreshold", "vadSpeechMs", "vadSilenceMs", "buttonSingleTapEvent", "buttonMultiTapMs", "consolePassword", "consoleTimeoutMin", "controllerEndpoints"],
@@ -9477,6 +9734,9 @@ Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => {
 // Mirror of em_config_sections.STATE_KEYS — always the device's own,
 // never fleet-inherited, whatever the section scoping says.
 const STATE_KEYS = ['startupVolume'];
+// Mirror of em_config_sections.DEVICE_KEY_DEFAULTS — one Echo's own, never
+// the fleet's: off unless set on that Echo.
+const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '' };
 
 // Effective config = fleet, with the device's own values layered over it for
 // the sections it overrides. This must FILTER rather than blind-merge
@@ -9492,6 +9752,7 @@ function effectiveConfig(globalConfig, device) {
     const sec = KEY_SECTION[k];
     if ((sec && secs.includes(sec)) || STATE_KEYS.includes(k)) out[k] = own[k];
   });
+  Object.entries(DEVICE_KEY_DEFAULTS).forEach(([k, d]) => { out[k] = own[k] ?? d; });
   return out;
 }
 
@@ -9513,8 +9774,8 @@ function ScopeToggle({ local, onChange, disabled }) {
       disabled={disabled}
       onClick={() => !disabled && onChange(next)}
       style={{
-        fontFamily: STAGE_MONO, fontSize: 9, letterSpacing: '0.1em',
-        textTransform: 'uppercase', padding: '4px 10px', border: 'none',
+        fontFamily: STAGE_MONO, fontSize: 'var(--fs-xs)', letterSpacing: 'var(--tracking-label)',
+        textTransform: 'uppercase', padding: 'var(--space-2) var(--space-5)', border: 'none',
         cursor: disabled ? 'default' : 'pointer',
         background: active ? (next ? SCOPE_DEVICE : SCOPE_FLEET) : 'transparent',
         color: active ? 'var(--raised)' : 'var(--muted)',
@@ -9523,13 +9784,13 @@ function ScopeToggle({ local, onChange, disabled }) {
       }}>{label}</button>
   );
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, opacity: disabled ? 0.5 : 1 }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-4)', opacity: disabled ? 0.5 : 1 }}>
       <span style={{
-        fontFamily: STAGE_MONO, fontSize: 8, letterSpacing: '0.12em',
+        fontFamily: STAGE_MONO, fontSize: 'var(--fs-2xs)', letterSpacing: 'var(--tracking-label)',
         textTransform: 'uppercase', color: 'var(--muted)',
       }}>Scope</span>
       <span style={{
-        display: 'inline-flex', borderRadius: 6, overflow: 'hidden',
+        display: 'inline-flex', borderRadius: 'var(--radius-md)', overflow: 'hidden',
         border: `1px solid ${local ? SCOPE_DEVICE : SCOPE_FLEET}`,
         background: 'var(--hairline)',
       }}>
@@ -9543,14 +9804,14 @@ function ScopeToggle({ local, onChange, disabled }) {
 function Stage({ n, title, chips, desc, children, scope, dim, after }) {
   return (
     <Panel>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-          <span style={{ fontFamily: STAGE_MONO, fontSize: 10, color: 'var(--muted)' }}>{n}</span>
-          <span style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{title}</span>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-6)', marginBottom: 'var(--space-3)', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-5)' }}>
+          <span style={{ fontFamily: STAGE_MONO, fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>{n}</span>
+          <span style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--text)' }}>{title}</span>
         </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>{chips}{scope}</div>
+        <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>{chips}{scope}</div>
       </div>
-      <div style={{ fontFamily: STAGE_MONO, fontSize: 10, color: 'var(--muted)', lineHeight: 1.6, marginBottom: 14 }}>{desc}</div>
+      <div style={{ fontFamily: STAGE_MONO, fontSize: 'var(--fs-sm)', color: 'var(--muted)', lineHeight: 1.6, marginBottom: 'var(--space-7)' }}>{desc}</div>
       {/* dim: a section following the fleet is shown read-only rather than
           hidden, so you can still see what it is inheriting. */}
       <div style={dim}>{children}</div>
@@ -9563,17 +9824,17 @@ function Stage({ n, title, chips, desc, children, scope, dim, after }) {
 
 function StageAdvanced({ open, onToggle, disabledStyle, children }) {
   return (
-    <div style={{ marginTop: 14, borderTop: '1px solid var(--hairline)', paddingTop: 10 }}>
+    <div style={{ marginTop: 'var(--space-7)', borderTop: '1px solid var(--hairline)', paddingTop: 'var(--space-5)' }}>
       {/* A button, so the keyboard and assistive tech can open it too. */}
       <button type="button" onClick={onToggle} aria-expanded={!!open} style={{
-        fontFamily: STAGE_MONO, fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase',
-        letterSpacing: '0.15em', cursor: 'pointer', userSelect: 'none',
-        display: 'flex', alignItems: 'center', gap: 6,
+        fontFamily: STAGE_MONO, fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase',
+        letterSpacing: 'var(--tracking-heading)', cursor: 'pointer', userSelect: 'none',
+        display: 'flex', alignItems: 'center', gap: 'var(--space-3)',
         background: 'none', border: 'none', padding: 0,
       }}>
         <span aria-hidden="true">{open ? '▾' : '▸'}</span> Advanced
       </button>
-      {open && <div style={{ marginTop: 14, ...disabledStyle }}>{children}</div>}
+      {open && <div style={{ marginTop: 'var(--space-7)', ...disabledStyle }}>{children}</div>}
     </div>
   );
 }
@@ -9623,9 +9884,11 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             volumeCueCapable = true,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
+                            stockSoundCapable = false,
                             wakeMicCapable = true,
                             sendspinCapable = true, sendspinPanel = null,
-                            bleConnectCapable = true, blePanel = null }) {
+                            bleConnectCapable = true, blePanel = null,
+                            sshPanel = null }) {
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -9772,36 +10035,22 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
     { value: 'pride',      label: 'Pride',      swatches: ['#bf0000', '#bf7700', '#a9bf00', '#00bf2c', '#0055bf', '#8b00bf'] },
     { value: 'custom',     label: 'Custom',     swatches: null },
   ];
-  // Measured, not chosen (2026-08-29). The driver was swept in three
-  // placements against the hardware echo reference, and the result agrees with
-  // stock's own FIR to 0.1dB at 315Hz and 0.0dB at 630Hz — two methods sharing
-  // no assumptions (#247). Relative to 1kHz the driver is ~18dB down at 250Hz
-  // and peaks ~+8.9dB at 3150Hz.
+  // Relative to the device's own voicing (#229). Firmware with the stock-sound
+  // profile corrects the driver itself, so Flat is the voicing picked by ear
+  // (the C/E midpoint, 2026-10-18) and these faders only lean it one way. The
+  // old Speech/Music presets were partial driver corrections and would stack
+  // on it; v32 resets them to Flat.
   //
-  // The old presets predate that measurement and one of them was backwards:
-  // 'Clarity' put +7dB on band 5 (3500Hz), which is exactly where the driver
-  // already peaks, landing around +16dB at 3150 — sibilance, not clarity.
-  // 'Warmth' had the right shape and a fraction of the size.
-  //
+  // Warm and Clear are the two voicings either side of Flat, C and E, fitted
+  // to these bands relative to it (within 1dB RMS, 3dB worst, 120Hz-8kHz).
   // Bands are [125 shelf, 250, 500, 1000, 2000, 3500, 5500, 8000 shelf].
-  // 125 stays 0 in every preset: it is a SHELF, so lifting it pushes
-  // everything below into the bass guard, which then removes it — the boost
-  // belongs at 250 where the band is a peaking filter. 5500 and 8000 stay 0
-  // on evidence rather than omission: those bands moved up to 13.8dB between
-  // placements, which is more than the whole ±12dB range, so anything set
-  // there tunes one room.
+  // 125 stays 0: it is a shelf, so a lift there goes straight into the bass
+  // guard, which removes it.
   const EQ_PRESETS = [
     // The bypass, and the reference for any A/B. Keep it exactly zero.
-    ['Flat',   [0, 0, 0, 0,  0,  0, 0, 0]],
-    // Gentler low-mid lift than Music: speech carries little energy below
-    // 300Hz, and the boost spends headroom the limiter then reclaims from the
-    // midrange. Keeps most of the driver's natural presence — 2-4kHz carries
-    // consonants — while taking the harsh edge off the 3150 peak.
-    ['Speech', [0, 4, 2, 0, -2, -5, 0, 0]],
-    // The full measured correction, bounded by what this driver will stand.
-    // Stock puts +19.9dB at 250Hz; +8 is the honest fraction our ±12 range and
-    // the limiter leave room for, and it is a value to walk up by ear.
-    ['Music',  [0, 8, 3, 0, -3, -6, 0, 0]],
+    ['Flat',  [0,  0,  0, 0,  0,  0, 0,  0]],
+    ['Warm',  [0,  4,  0, 0, -3, -1, 2, -6]],
+    ['Clear', [0, -2, -3, 1,  4, -1, 0,  4]],
   ];
   const activeEqPreset = (EQ_PRESETS.find(([, vals]) => JSON.stringify(vals) === JSON.stringify(bands)) || [null])[0];
 
@@ -9810,12 +10059,12 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   const [advPlay, setAdvPlay] = useState(false);
 
   const inputStyle = disabled ? { opacity: 0.45, pointerEvents: 'none' } : {};
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
 
   // Small header for subsections inside the combined Advanced stage.
   const subHeader = (text, first) => (
-    <div style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase',
-      letterSpacing: '0.15em', marginTop: first ? 0 : 18, marginBottom: 10 }}>{text}</div>
+    <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase',
+      letterSpacing: 'var(--tracking-heading)', marginTop: first ? 0 : 18, marginBottom: 'var(--space-5)' }}>{text}</div>
   );
 
   // Ordered by how often each section gets touched: playback and wake word
@@ -9824,36 +10073,33 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   // ordered by signal flow with ▼ connectors — dropped when the order
   // switched to relevance.)
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
 
       {/* 01 PLAYBACK */}
       <Stage n="01" title="Playback"
         chips={<><ScopeChip tone="controller">Controller</ScopeChip><ScopeChip tone="device">Speaker</ScopeChip></>}
         desc="Response audio: Home Assistant TTS → parametric EQ → resample → device speaker. Presets set the faders; drag any fader for a custom curve."
         scope={scopeEl('playback')} dim={secStyle('playback')}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 28, alignItems: 'start' }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 'var(--space-14)', alignItems: 'start' }}>
           <div>
             <EqCurve bands={bands}/>
             <EqSliders bands={bands} onChange={nb => set('eqBands', nb)} disabled={disabled}/>
-            <div style={{ display: 'flex', gap: 6, marginTop: 12, alignItems: 'center', ...inputStyle }}>
+            <div style={{ display: 'flex', gap: 'var(--space-3)', marginTop: 'var(--space-6)', alignItems: 'center', ...inputStyle }}>
               {EQ_PRESETS.map(([label, vals]) => (
                 <Pill key={label} small accent={activeEqPreset === label} onClick={() => set('eqBands', vals)}>{label}</Pill>
               ))}
               {!activeEqPreset && (
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>· Custom</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)' }}>· Custom</span>
               )}
             </div>
           </div>
           <div>
             <div style={inputStyle}>
-              <Toggle label="Speech boost" sub="presence boost for voice" value={config.eqLoudness ?? false} onChange={v => set('eqLoudness', v)}/>
-            </div>
-            <div style={{ marginTop: 8, ...inputStyle }}>
               <Toggle label="Speak while the reply is written"
                 sub="faster with a quick model; a slow one may pause"
                 value={config.streamReply ?? false} onChange={v => set('streamReply', v)}/>
             </div>
-            <div style={{ marginTop: 8, ...inputStyle }}>
+            <div style={{ marginTop: 'var(--space-4)', ...inputStyle }}>
               <Select label="Response level"
                 sub={responseLevelCapable
                   ? "voice responses relative to device volume; boost tapers near maximum"
@@ -9901,12 +10147,12 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 run — so moving this slider did nothing until the device
                 restarted, and any real volume change overwrote it. Current
                 volume is now shown read-only on the Status tab. */}
-            <div style={{ marginTop: 8, fontFamily: mono, fontSize: 10, color: 'var(--muted)', lineHeight: 1.6 }}>
+            <div style={{ marginTop: 'var(--space-4)', fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', lineHeight: 1.6 }}>
               Volume is remembered per device and restored after a reboot.
               Change it from Home Assistant or the device buttons; the current
               level is shown on the Status tab.
             </div>
-            <div style={{ marginTop: 8, ...inputStyle }}>
+            <div style={{ marginTop: 'var(--space-4)', ...inputStyle }}>
               <Toggle label="Volume button sound"
                 sub={volumeCueCapable
                   ? 'plays a short, low beep with a quick decay when idle; repeats at maximum'
@@ -9917,19 +10163,26 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             </div>
           </div>
         </div>
+        {/* Hidden on an Echo that voices its own speaker (stock_sound,
+            #229): its firmware keeps the guard on whatever this says, and
+            this is the only control in the section. Shown in the fleet view
+            and for an offline Echo, where it still governs older firmware
+            and the headphone jack. */}
+        {!stockSoundCapable && (
         <StageAdvanced open={advPlay} onToggle={() => setAdvPlay(o => !o)} disabledStyle={inputStyle}>
           <div style={inputStyle}>
             <Toggle label="Speaker protection"
               sub="keeps bass the driver can't deliver from muddying the midrange — leave on"
               value={config.bassGuardEnabled ?? true} onChange={v => set('bassGuardEnabled', v)}/>
           </div>
-          <div style={{ marginTop: 8, fontFamily: mono, fontSize: 10, color: 'var(--muted)', lineHeight: 1.6 }}>
+          <div style={{ marginTop: 'var(--space-4)', fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', lineHeight: 1.6 }}>
             The speaker cannot reproduce the lowest frequencies, and feeding
             them to it costs cone movement that muddies everything above.
             Removing them is what keeps the midrange clean. The change is
             subtle by design and there is no reason to turn it off.
           </div>
         </StageAdvanced>
+        )}
       </Stage>
 
       {/* 02 WAKE WORD */}
@@ -9937,51 +10190,51 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
         desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Status tab)."
         scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, alignItems: 'start' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {WW_MODELS.map(m => (
-              <div key={m.value} onClick={() => set('owwModel', m.value)} style={{
+              <div key={m.value} {...asButton(() => set('owwModel', m.value), { pressed: config.owwModel === m.value })} style={{
                 background: config.owwModel === m.value
                   ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
                   : 'linear-gradient(160deg,var(--raised),var(--surface))',
                 border: `1px solid ${config.owwModel === m.value ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 8, padding: '8px 10px',
+                borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) var(--space-5)',
                 cursor: disabled ? 'default' : 'pointer',
                 transition: 'border-color 0.15s, background 0.15s',
               }}>
-                <div title={m.label} style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{m.label}</div>
-                <div title={m.value} style={{ fontFamily: mono, fontSize: 9, color: 'var(--text2)', marginTop: 2, ..._ROW_TEXT, display: 'block' }}>{m.value}</div>
+                <div title={m.label} style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{m.label}</div>
+                <div title={m.value} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', marginTop: 'var(--space-1)', ..._ROW_TEXT, display: 'block' }}>{m.value}</div>
               </div>
             ))}
             {[...customModels, ...(orphanModel ? [orphanModel] : [])].map(m => (
-              <div key={m.path} onClick={() => set('owwModel', m.path)} style={{
+              <div key={m.path} {...asButton(() => set('owwModel', m.path), { pressed: config.owwModel === m.path })} style={{
                 background: config.owwModel === m.path
                   ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
                   : 'linear-gradient(160deg,var(--raised),var(--surface))',
                 border: `1px solid ${config.owwModel === m.path ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 8, padding: '8px 22px 8px 10px', position: 'relative', minWidth: 0,
+                borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) 22px var(--space-4) var(--space-5)', position: 'relative', minWidth: 0,
                 cursor: disabled ? 'default' : 'pointer',
                 transition: 'border-color 0.15s, background 0.15s',
               }}>
-                <div title={wwModelLabel(m.path)} style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{wwModelLabel(m.path)}</div>
-                <div title={m.file} style={{ fontFamily: mono, fontSize: 9, color: m.missing ? 'var(--error)' : 'var(--muted)', marginTop: 2, ..._ROW_TEXT, display: 'block' }}>
+                <div title={wwModelLabel(m.path)} style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{wwModelLabel(m.path)}</div>
+                <div title={m.file} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: m.missing ? 'var(--error)' : 'var(--muted)', marginTop: 'var(--space-1)', ..._ROW_TEXT, display: 'block' }}>
                   {m.missing ? 'missing file' : `custom · ${m.file}`}
                 </div>
                 {!disabled && !m.missing && config.owwModel !== m.path && (
-                  <div onClick={e => { e.stopPropagation(); deleteWakeModel(m); }}
-                    title="Delete model"
-                    style={{ position: 'absolute', top: 4, right: 7, fontFamily: mono, fontSize: 11,
+                  <div {...asButton(e => { e.stopPropagation(); deleteWakeModel(m); })}
+                    title="Delete model" aria-label="Delete model"
+                    style={{ position: 'absolute', top: 4, right: 7, fontFamily: mono, fontSize: 'var(--fs-md)',
                       color: 'var(--muted)', cursor: 'pointer' }}>×</div>
                 )}
               </div>
             ))}
-            <div onClick={() => { if (!disabled) wwFileRef.current?.click(); }} style={{
+            <div {...asButton(() => { if (!disabled) wwFileRef.current?.click(); }, { disabled })} style={{
               background: 'linear-gradient(160deg,var(--raised),var(--surface))',
-              border: '1px dashed var(--border-hard)', borderRadius: 8, padding: '8px 10px',
+              border: '1px dashed var(--border-hard)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) var(--space-5)',
               cursor: disabled ? 'default' : 'pointer', opacity: 0.85,
             }}>
-              <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600, color: 'var(--text2)' }}>+ Custom model</div>
-              <div style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)', marginTop: 2 }}>upload .onnx (oww_forge)</div>
+              <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text2)' }}>+ Custom model</div>
+              <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)', marginTop: 'var(--space-1)' }}>upload .onnx (oww_forge)</div>
               <input ref={wwFileRef} type="file" accept=".onnx" style={{ display: 'none' }}
                 onChange={e => { uploadWakeModel(e.target.files[0]); e.target.value = ''; }}/>
             </div>
@@ -9994,11 +10247,11 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 formatValue={() => wakeT.toFixed(3)}
                 onChange={v => set('owwThreshold', reflectT(v))}/>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: -12 }}>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>Precise</span>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>Eager</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Precise</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
             </div>
-            <div style={{ marginTop: 16, ...inputStyle }}>
+            <div style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
               <Toggle label="Speex denoise" sub="cleans audio before scoring — try in noisy rooms" value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>
               <Toggle label="Barge-in" sub="wake word interrupts playback — enable AEC first" value={config.bargeInEnabled ?? false} onChange={v => set('bargeInEnabled', v)}/>
               <Slider label="Barge threshold" sub="wake confidence needed during playback — raise it if a response cuts itself short"
@@ -10006,8 +10259,8 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 formatValue={() => bargeT.toFixed(2)}
                 onChange={v => set('bargeInThreshold', reflectBarge(v))}/>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: -12 }}>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>Precise</span>
-                <span style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>Eager</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Precise</span>
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
               <Slider label="Arbitration window" sub="ms within which Echoes that hear you count as one request, and one answers; 0 disables" value={config.wakeArbitrationMs ?? 700} min={0} max={2000} step={50} unit="ms" onChange={v => set('wakeArbitrationMs', v)}/>
               <Toggle label="Save wake-word samples"
@@ -10019,6 +10272,10 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
               <Slider label="Minimum sample score" sub="lower catches more near-misses, but more ordinary speech too"
                 disabled={onDeviceMode(config) !== 'off'}
                 value={config.wakeClipMinScore ?? 0.20} min={0.05} max={0.95} step={0.01} formatValue={v => v.toFixed(2)} onChange={v => set('wakeClipMinScore', v)}/>
+              <Slider label="Clips kept per device" sub="how many captured clips are kept for review — oldest are pruned as new ones arrive"
+                disabled={onDeviceMode(config) !== 'off'}
+                value={config.wakeClipKeep ?? 50} min={10} max={500} step={10} unit="clips"
+                formatValue={v => Math.round(v)} onChange={v => set('wakeClipKeep', Math.round(v))}/>
               {/* Accessibility first: the ring is the only other sign the Echo
                   is listening. Disabled with the reason on firmware that cannot
                   play it, never a switch that saves and stays silent. */}
@@ -10066,13 +10323,13 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 ]}
                 onChange={v => set('owwOnDevice', v)}/>
               {listen && (
-                <div className="em-label" style={{ marginTop: 6,
+                <div className="em-label" style={{ marginTop: 'var(--space-3)',
                   color: listen.state === 'degraded' ? 'var(--warn)' : 'var(--muted)' }}>
                   {listenStatusText(listen)}
                 </div>
               )}
               {onDeviceMode(config) !== 'off' && shadowCapable && (
-                <div className="em-label" style={{ marginTop: 6, color: 'var(--muted)' }}>
+                <div className="em-label" style={{ marginTop: 'var(--space-3)', color: 'var(--muted)' }}>
                   Needs the wake word runtime installed on this Echo (Updates tab) — costs ~0.4 of a core while it runs.
                 </div>              )}
             </div>
@@ -10085,25 +10342,25 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         chips={<ScopeChip tone="device">Device</ScopeChip>}
         desc="Capture from the 7-mic array. Presets steer which perimeter mic is used during voice turns — wake-word listening always uses the centre mic. Gain here is the only gain in the wake path: it sets the level everything downstream hears."
         scope={scopeEl('microphones')} dim={secStyle('microphones')}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 20, alignItems: 'center' }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 'var(--space-10)', alignItems: 'center' }}>
           <DeviceDiagram
             activeMics={PRESETS[currentPreset].activeMics}
             patternType={PRESETS[currentPreset].patternType}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, ...inputStyle }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {Object.entries(PRESETS).map(([key, p]) => (
-              <div key={key} onClick={() => selectPreset(key)} style={{
+              <div key={key} {...asButton(() => selectPreset(key), { pressed: currentPreset === key })} style={{
                 background: currentPreset === key
                   ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
                   : 'linear-gradient(160deg,var(--raised),var(--surface))',
                 border: `1px solid ${currentPreset === key ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 10, padding: '9px 6px 8px',
+                borderRadius: 'var(--radius-xl)', padding: 'var(--space-4) var(--space-3)',
                 cursor: disabled ? 'default' : 'pointer',
-                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
+                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-3)',
                 transition: 'border-color 0.15s, background 0.15s',
               }}>
                 <DeviceDiagramMini activeMics={p.activeMics} patternType={p.patternType}/>
-                <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--text2)' }}>
+                <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--text2)' }}>
                   {key.charAt(0).toUpperCase() + key.slice(1)}
                 </div>
               </div>
@@ -10111,7 +10368,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           </div>
         </div>
         <StageAdvanced open={advMics} onToggle={() => setAdvMics(o => !o)} disabledStyle={inputStyle}>
-          <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 24px' }}>
+          <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2) var(--space-12)' }}>
             <Slider label="MICPGA" sub="analog gain, before the ADC" value={config.adcMicpga ?? 40} min={0} max={59} onChange={v => set('adcMicpga', v)}/>
             <Slider label="Digital gain" sub="ADC digital gain — affects wake + turns" value={config.adcDigitalGain ?? 88} min={0} max={100} onChange={v => set('adcDigitalGain', v)}/>
             <Slider label="Mic gain" sub="fixed gain on the 24-bit capture, pre-16-bit stream" value={config.micGainDb ?? 24} min={0} max={42} unit="dB" onChange={v => set('micGainDb', v)}/>
@@ -10178,20 +10435,20 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
         desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; red always means the mics are off."
         scope={scopeEl('ring')} dim={secStyle('ring')}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 24, alignItems: 'start' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {RING_SCENES.map(sc => (
-              <div key={sc.value} onClick={() => set('ledScene', sc.value)} style={{
+              <div key={sc.value} {...asButton(() => set('ledScene', sc.value), { pressed: (config.ledScene ?? 'standard') === sc.value })} style={{
                 background: (config.ledScene ?? 'standard') === sc.value
                   ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
                   : 'linear-gradient(160deg,var(--raised),var(--surface))',
                 border: `1px solid ${(config.ledScene ?? 'standard') === sc.value ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 8, padding: '8px 10px',
+                borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) var(--space-5)',
                 cursor: disabled ? 'default' : 'pointer',
                 transition: 'border-color 0.15s, background 0.15s',
               }}>
-                <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>{sc.label}</div>
-                <div style={{ display: 'flex', gap: 3, marginTop: 4 }}>
+                <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)' }}>{sc.label}</div>
+                <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
                   {(sc.value === 'custom'
                     ? [config.ledListenColor ?? '#00b400', config.ledThinkColor ?? '#00c800']
                     : sc.swatches
@@ -10204,29 +10461,29 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           </div>
           {(config.ledScene ?? 'standard') === 'custom' && (
             <div style={inputStyle}>
-              <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--text2)', marginBottom: 8 }}>Custom colours</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--text2)', marginBottom: 'var(--space-4)' }}>Custom colours</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', marginBottom: 'var(--space-5)' }}>
                 <input type="color" value={config.ledListenColor ?? '#00b400'} disabled={disabled}
                   onChange={e => set('ledListenColor', e.target.value)}
-                  style={{ width: 36, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none', cursor: 'pointer' }}/>
+                  style={{ width: 36, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'none', cursor: 'pointer' }}/>
                 <div>
-                  <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600 }}>Listening</div>
-                  <div style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>solid ring while recording</div>
+                  <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600 }}>Listening</div>
+                  <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>solid ring while recording</div>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)' }}>
                 <input type="color" value={config.ledThinkColor ?? '#00c800'} disabled={disabled}
                   onChange={e => set('ledThinkColor', e.target.value)}
-                  style={{ width: 36, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none', cursor: 'pointer' }}/>
+                  style={{ width: 36, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'none', cursor: 'pointer' }}/>
                 <div>
-                  <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 12, fontWeight: 600 }}>Thinking</div>
-                  <div style={{ fontFamily: mono, fontSize: 9, color: 'var(--muted)' }}>spinner while processing</div>
+                  <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600 }}>Thinking</div>
+                  <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>spinner while processing</div>
                 </div>
               </div>
             </div>
           )}
         </div>
-        <div style={{ marginTop: 14, ...inputStyle }}>
+        <div style={{ marginTop: 'var(--space-7)', ...inputStyle }}>
           <Toggle label="Remote volume arc"
             sub={remoteVolumeArcCapable ? 'shows the cyan level arc for non-zero Home Assistant and other remote volume changes' : 'needs newer firmware on this Echo'}
             disabled={!remoteVolumeArcCapable}
@@ -10234,13 +10491,13 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             onChange={v => set('remoteVolumeArc', v)}/>
         </div>
         <StageAdvanced open={advRing} onToggle={() => setAdvRing(o => !o)} disabledStyle={inputStyle}>
-          <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--text2)', lineHeight: 1.6, marginBottom: 12 }}>
+          <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--text2)', lineHeight: 1.6, marginBottom: 'var(--space-6)' }}>
             While a response plays, the ring throbs with the live speaker level. These shape how
             hard it throbs — the device renders it locally, so changes apply on the next response
             with no restart. Defaults are tuned for speech; raise Decay and Gamma for a punchier
             ring, lower them for a calmer one.
           </div>
-          <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 24px' }}>
+          <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2) var(--space-12)' }}>
             <Slider label="Decay" sub="how fast it falls — higher tracks individual syllables"
               value={config.meterDecay ?? 0.30} min={0.02} max={1} step={0.02}
               onChange={v => set('meterDecay', v)}/>
@@ -10269,7 +10526,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         desc="Everything here affects only bounded button-press turns — except the action button setting, which decides whether a tap starts one at all, and the USB console and controller address, which are not about turns. Wake-word turns stream continuously — Home Assistant's VAD endpoints them, and the controller closes accidental wakes after 5s of silence relative to the room's measured noise floor — so none of these settings touch the wake path."
         scope={scopeEl('advanced')} dim={secStyle('advanced')}>
         {subHeader('Action button', true)}
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px', ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
           {/* Offered only when the device says it can measure a hold. The
               value still reads through holdCapable so an incapable device
               shows the switch off rather than showing a stored true it
@@ -10305,6 +10562,13 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             disabled={!emosFleet}
             onChange={v => set('consoleTimeoutMin', v)}/>
         </div>
+        {subHeader('SSH')}
+        <div style={{ ...inputStyle }}>
+          {/* Per Echo, never fleet: the fleet view says where it lives. */}
+          {sshPanel || <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>
+            {scoped ? 'Needs emOS on this Echo, with an image that includes SSH.' : 'Turned on per Echo, in that Echo\'s config.'}
+          </div>}
+        </div>
         {subHeader('Controller address')}
         <div style={{ ...inputStyle }}>
           <ControllerEndpointsField readOnly={scoped || disabled}
@@ -10312,11 +10576,11 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             onChange={v => onChange('controllerEndpoints', v)}/>
         </div>
         {subHeader('Turn processing')}
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px', ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
           <Toggle label="Auto gain (AGC)" sub="levels button-turn speech; never the wake stream" value={config.agcEnabled ?? true} onChange={v => set('agcEnabled', v)}/>
         </div>
         {subHeader('Speech gate')}
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px 20px', ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-2) var(--space-10)', ...inputStyle }}>
           <Slider label="Threshold" sub="RMS above this = speech (pre-gain units)" value={config.vadThreshold ?? 0.001} min={0.0001} max={0.02} step={0.0001} onChange={v => set('vadThreshold', v)}/>
           <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 160} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
           <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 800} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
@@ -10329,7 +10593,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         desc="Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant. Enabling permanently switches the Dot's Bluetooth chip away from Android's stack (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)."
         scope={scopeEl('bluetooth')} dim={secStyle('bluetooth')}
         after={(config.bleProxyConnections ?? false) ? blePanel : null}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px', ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
           <Toggle label="Bluetooth proxy" sub="passive BLE scan → HA (Bermuda, BLE sensors)" value={config.bleProxyEnabled ?? false} onChange={v => set('bleProxyEnabled', v)}/>
           <Toggle label="Allow connections"
             sub={bleConnectCapable ? 'proxy goes offline in HA until you enter its key' : 'needs newer firmware on this Echo'}
@@ -10345,7 +10609,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         desc="Makes the Echo a Sendspin player, so Music Assistant can group it with other speakers and play to all of them in sync. Music Assistant connects to the Echo directly. Music from Home Assistant still takes priority and leaves the group. Early Access."
         scope={scopeEl('sendspin')} dim={secStyle('sendspin')}
         after={(config.sendspinEnabled ?? false) ? sendspinPanel : null}>
-        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 24px', ...inputStyle }}>
+        <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
           <Toggle label="Sendspin player"
             sub={sendspinCapable ? 'Music Assistant finds it on the network' : 'needs newer firmware on this Echo'}
             disabled={!sendspinCapable}
@@ -10366,7 +10630,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 // Home Assistant asks for once connections are on (the proxy's port requires
 // it from then). Fetched on request and never kept, like the Sendspin token.
 function BleProxyKey({ deviceId, status, isAdmin }) {
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
   const [key, setKey] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -10397,19 +10661,74 @@ function BleProxyKey({ deviceId, status, isAdmin }) {
   }
 
   return (
-    <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
       <div>{line}</div>
       {on && isAdmin && !key && (
         <div><Pill small disabled={busy} onClick={show}>{busy ? 'Fetching…' : 'Show encryption key'}</Pill></div>
       )}
       {key && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
           <span style={{ wordBreak: 'break-all', userSelect: 'all' }}>{key}</span>
           <Pill small onClick={copy}>{copied ? 'Copied' : 'Copy'}</Pill>
           <Pill small onClick={() => { setKey(null); setCopied(false); }}>Hide</Pill>
         </div>
       )}
-      {key && <div style={{ color: 'var(--muted)', fontSize: 10 }}>Home Assistant asks for this on the BT Proxy device. Anyone with it can use this Echo's connections.</div>}
+      {key && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Home Assistant asks for this on the BT Proxy device. Anyone with it can use this Echo's connections.</div>}
+      {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
+    </div>
+  );
+}
+
+// SshAccess: emOS's SSH server for ONE Echo. Saved on its own, not with
+// "Push config": the keys are this Echo's, never the fleet's
+// (em_config_sections.DEVICE_KEYS). The status line is what the Echo
+// REPORTS (listening on 22, host key fingerprint), never the setting.
+function SshAccess({ deviceId, status, own, isAdmin }) {
+  const mono = "var(--font-mono)";
+  const [on, setOn] = useState(!!own.sshEnabled);
+  const [keys, setKeys] = useState(own.sshAuthorizedKeys || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const dirty = on !== !!own.sshEnabled || keys !== (own.sshAuthorizedKeys || '');
+
+  const save = async () => {
+    setBusy(true); setError(''); setSaved(false);
+    try {
+      const r = await API.post(`/api/devices/${deviceId}/ssh`, { enabled: on, authorized_keys: keys });
+      setKeys(r.authorized_keys);  // normalised, as stored
+      setSaved(true);
+    } catch (e) {
+      setError(e.error || e.message || 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let line = 'Waiting for the Echo';
+  if (status) line = status.listening ? 'Listening on port 22' : 'Not listening';
+  return (
+    <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', minWidth: 0 }}>
+      <Toggle label="SSH" disabled={!isAdmin}
+        sub="root login with the keys below; runs even when EchoMuse does not"
+        value={on} onChange={setOn}/>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', minWidth: 0 }}>
+        <span style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Public keys (ssh-ed25519, one per line)</span>
+        <textarea value={keys} disabled={!isAdmin} rows={3} spellCheck={false}
+          onChange={e => setKeys(e.target.value)}
+          placeholder="ssh-ed25519 AAAA… you@laptop"
+          style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', width: '100%', boxSizing: 'border-box', resize: 'vertical' }}/>
+      </label>
+      <div>{line}</div>
+      {status && status.hostKey && (
+        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)', wordBreak: 'break-all' }}>
+          Host key {status.hostKey}
+        </div>
+      )}
+      {isAdmin && dirty && (
+        <div><Pill small disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save SSH'}</Pill></div>
+      )}
+      {saved && !dirty && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Saved</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
   );
@@ -10420,7 +10739,7 @@ function BleProxyKey({ deviceId, status, isAdmin }) {
 // token is fetched from the Echo on request and never kept: it carries the
 // Echo's pairing key.
 function SendspinPairing({ deviceId, status, isAdmin }) {
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
   const [token, setToken] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -10457,19 +10776,19 @@ function SendspinPairing({ deviceId, status, isAdmin }) {
     ? `paired with ${status.pairedWith} server${status.pairedWith === 1 ? '' : 's'}` : 'not paired';
 
   return (
-    <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
       <div>{line} <span style={{ color: 'var(--muted)' }}>· {paired}</span></div>
       {isAdmin && !token && (
         <div><Pill small disabled={busy} onClick={show}>{busy ? 'Asking the Echo…' : 'Show pairing token'}</Pill></div>
       )}
       {token && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
           <span style={{ wordBreak: 'break-all', userSelect: 'all' }}>{token}</span>
           <Pill small onClick={copy}>{copied ? 'Copied' : 'Copy'}</Pill>
           <Pill small onClick={() => { setToken(null); setCopied(false); }}>Hide</Pill>
         </div>
       )}
-      {token && <div style={{ color: 'var(--muted)', fontSize: 10 }}>In Music Assistant, pair this player with the token. Anyone with it can pair with this Echo.</div>}
+      {token && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>In Music Assistant, pair this player with the token. Anyone with it can pair with this Echo.</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
   );
@@ -10484,7 +10803,7 @@ function SendspinPairing({ deviceId, status, isAdmin }) {
 // drop for reboot and reconnect on the new version.
 
 function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, onClose }) {
-  const mono = "'DM Mono',monospace";
+  const mono = "var(--font-mono)";
   const [running, setRunning] = useState(false);
   const [error, setError]     = useState('');
   // Guard against setState after the modal is closed mid-request — the deploy
@@ -10515,11 +10834,13 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
     // A recorded failure is terminal — without this the row (and the header
     // progress pill) sat at "updating…" forever after an aborted update.
     if (d.update_error)                  return { text: `✗ ${d.update_error}`, color: 'var(--error)' };
-    // Queued outranks "rebooting…": a device waiting its turn has had nothing
+    // Queued outranks "restarting…": a device waiting its turn has had nothing
     // sent to it, and a disconnected one in the queue is offline for its own
     // reasons, not because we restarted it.
     if (d.update_queued)                 return { text: 'queued',       color: 'var(--muted)' };
-    if (!d.connected)                    return { text: 'rebooting…',   color: 'var(--warn)' };
+    // An update restarts the firmware on its new slot; the Echo itself does
+    // not reboot.
+    if (!d.connected)                    return { text: 'restarting…',  color: 'var(--warn)' };
     return { text: 'updating…', color: 'var(--accent)' };
   }
 
@@ -10549,24 +10870,24 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(30,28,24,0.45)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: 'linear-gradient(170deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 14, padding: '28px 32px', width: 440, maxWidth: '92vw', boxShadow: '0 24px 80px rgba(0,0,0,0.3)' }}>
-        <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 16, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: 'linear-gradient(170deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 'var(--radius-card)', padding: 'var(--space-14) var(--space-16)', width: 440, maxWidth: '92vw', boxShadow: '0 24px 80px rgba(0,0,0,0.3)' }}>
+        <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-xl)', fontWeight: 600, color: 'var(--text)', marginBottom: 'var(--space-2)' }}>
           Deploy to fleet
         </div>
-        <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--muted)', marginBottom: 18 }}>
+        <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginBottom: 'var(--space-9)' }}>
           Target: {release?.version || '—'} · devices update over WiFi and auto-roll-back on failure
         </div>
 
         {!view ? (
           <>
-            <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--text2)', marginBottom: 16, lineHeight: 1.8 }}>
+            <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--text2)', marginBottom: 'var(--space-8)', lineHeight: 1.8 }}>
               {eligible.length === 0
                 ? 'Every connected device is already on this version.'
                 : <>Will update <b>{eligible.length}</b> device{eligible.length === 1 ? '' : 's'}:{' '}
                     {eligible.map(d => `${label(d)} (${d.firmware_ver || '?'})`).join(', ')}</>}
             </div>
-            {error && <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--error)', marginBottom: 12 }}>{error}</div>}
-            <div style={{ display: 'flex', gap: 10 }}>
+            {error && <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--error)', marginBottom: 'var(--space-6)' }}>{error}</div>}
+            <div style={{ display: 'flex', gap: 'var(--space-5)' }}>
               <Pill accent disabled={running || eligible.length === 0} onClick={deploy}>
                 {running ? 'Starting…' : `Deploy ${release?.version || ''}`}
               </Pill>
@@ -10578,29 +10899,29 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
             {(view.started || []).map(id => {
               const s = statusFor(id);
               return (
-                <div key={id} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: 11, padding: '5px 0', borderBottom: '1px solid var(--hairline)' }}>
+                <div key={id} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: 'var(--fs-md)', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--hairline)' }}>
                   <span title={label(byId[id])} style={{ color: 'var(--text2)', ..._ROW_TEXT }}>{_middleEllipsis(label(byId[id]), 28)}</span>
                   <span title={byId[id]?.firmware_ver || undefined} style={{ color: s.color, ..._ROW_SIDE }}>{s.text} {byId[id]?.firmware_ver ? `· ${_middleEllipsis(byId[id].firmware_ver, 16, 7)}` : ''}</span>
                 </div>
               );
             })}
             {(view.skipped || []).map(s => (
-              <div key={s.device_id} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: 11, padding: '5px 0', borderBottom: '1px solid var(--hairline)' }}>
+              <div key={s.device_id} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: 'var(--fs-md)', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--hairline)' }}>
                 <span title={label(byId[s.device_id])} style={{ color: 'var(--muted)', ..._ROW_TEXT }}>{_middleEllipsis(label(byId[s.device_id]), 28)}</span>
                 <span style={{ color: 'var(--muted)', ..._ROW_SIDE }}>skipped — {SKIP_REASONS[s.reason] || s.reason}</span>
               </div>
             ))}
             {(view.started || []).length === 0 && (view.skipped || []).length === 0 && (
-              <div style={{ fontFamily: mono, fontSize: 11, color: 'var(--muted)' }}>Nothing to do.</div>
+              <div style={{ fontFamily: mono, fontSize: 'var(--fs-md)', color: 'var(--muted)' }}>Nothing to do.</div>
             )}
-            <div style={{ fontFamily: mono, fontSize: 10, color: 'var(--muted)', marginTop: 14 }}>
+            <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-7)' }}>
               {allDone
                 ? (failedCount > 0
                     ? `Finished — ${failedCount} device${failedCount === 1 ? '' : 's'} failed (see device logs).`
                     : 'All devices updated.')
                 : 'Updates run in the background — you can close this and reopen it from the header to check progress.'}
             </div>
-            <div style={{ marginTop: 14, display: 'flex', gap: 10 }}>
+            <div style={{ marginTop: 'var(--space-7)', display: 'flex', gap: 'var(--space-5)' }}>
               {allDone
                 ? <Pill accent onClick={() => { onDismiss(); onClose(); }}>Done</Pill>
                 : <Pill onClick={onClose}>Close (keeps running)</Pill>}
@@ -10785,41 +11106,35 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
       onClick={e => e.target === e.currentTarget && onClose()}>
       {/* Same fixed frame as the device Detail modal — consistent window
           size across the whole dashboard. */}
-      <div className="em-modal" style={{ width:'min(900px,95vw)', height:'min(700px,90vh)', background:'linear-gradient(170deg,var(--raised),var(--surface))', border:'1px solid var(--border)', borderRadius:16, boxShadow:'0 24px 80px rgba(0,0,0,0.3),0 2px 0 var(--sheen) inset', display:'flex', flexDirection:'column', overflow:'hidden', animation:'fadeIn 0.15s ease' }}>
+      <div className="em-modal" style={{ width:'min(900px,95vw)', height:'min(700px,90vh)', background:'linear-gradient(170deg,var(--raised),var(--surface))', border:'1px solid var(--border)', borderRadius:'var(--radius-dialog)', boxShadow:'0 24px 80px rgba(0,0,0,0.3),0 2px 0 var(--sheen) inset', display:'flex', flexDirection:'column', overflow:'hidden', animation:'fadeIn 0.15s ease' }}>
 
         {/* Header */}
-        <div className="em-modal-head" style={{ background:'linear-gradient(180deg,var(--card),var(--bg))', borderBottom:'1px solid var(--border-hard)', padding:'20px 24px 0', boxShadow:'0 1px 0 var(--sheen) inset' }}>
-          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:16 }}>
-            <div style={{ fontFamily:"'DM Sans',sans-serif", fontSize:22, color:'var(--text)', fontWeight:600, letterSpacing:'-0.02em' }}>Settings</div>
+        <div className="em-modal-head" style={{ background:'linear-gradient(180deg,var(--card),var(--bg))', borderBottom:'1px solid var(--border-hard)', padding:'var(--space-10) var(--space-12) 0', boxShadow:'0 1px 0 var(--sheen) inset' }}>
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:'var(--space-8)' }}>
+            <div style={{ fontFamily:"var(--font-sans)", fontSize:'var(--fs-2xl)', color:'var(--text)', fontWeight:600, letterSpacing:'var(--tracking-tight)' }}>Settings</div>
             <CircleButton onClick={onClose} title="Close">×</CircleButton>
           </div>
-          {/* Same raised folder-tab treatment as the device Detail modal —
-              one tab style across the dashboard. */}
-          <div className="em-tabs" style={{ display:'flex', gap:2 }}>
-            {TABS.map(t => (
-              <button key={t} onClick={() => setTab(t)} style={{ background: tab === t ? 'linear-gradient(180deg,var(--raised),var(--surface))' : 'transparent', border: tab === t ? '1px solid var(--border-hard)' : '1px solid transparent', borderBottom: tab === t ? '1px solid var(--surface)' : '1px solid transparent', borderRadius: '6px 6px 0 0', fontFamily: "'DM Mono',monospace", fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.1em', padding: '7px 14px', cursor: 'pointer', color: tab === t ? 'var(--text)' : 'var(--muted)', marginBottom: -1, transition: 'color 0.15s' }}>{TAB_LABELS[t]}</button>
-            ))}
-          </div>
+          <TabBar tabs={TABS} current={tab} onSelect={setTab} label={t => TAB_LABELS[t]} />
         </div>
 
         {/* Body */}
-        <div className="em-modal-body" style={{ overflowY:'auto', padding:'24px 28px 32px', flex:1 }}>
+        <div className="em-modal-body" style={{ overflowY:'auto', padding:'var(--space-12) var(--space-14) var(--space-16)', flex:1 }}>
 
           {tab === 'fleet' && (
             <>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', marginBottom:20, lineHeight:1.6 }}>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
                 Default config applied to all devices unless overridden per-device.
               </div>
               <DeviceConfigForm config={config} onChange={setConf} disabled={false}
                 emosFleet={emosFleet}/>
               {dirty && (
-                <div style={{ display:'flex', gap:10, marginTop:24 }}>
+                <div style={{ display:'flex', gap:'var(--space-5)', marginTop:'var(--space-12)' }}>
                   <Pill accent disabled={saving} onClick={saveGlobalConfig}>{saving ? 'Saving…' : 'Save & push to fleet'}</Pill>
                   <Pill onClick={() => { setConfig({...globalConfig}); setDirty(false); setSaveMsg(null); }}>Revert</Pill>
                 </div>
               )}
               {saveMsg && (
-                <div style={{ marginTop: 14, fontFamily: "'DM Mono',monospace", fontSize: 11,
+                <div style={{ marginTop: 'var(--space-7)', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)',
                   color: saveMsg.ok ? 'var(--ok)' : 'var(--error)' }}>
                   {saveMsg.ok ? '✓ ' : ''}{saveMsg.text}
                 </div>
@@ -10829,7 +11144,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
 
           {tab === 'system' && (
             <div style={{ maxWidth: 560 }}>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', marginBottom:20, lineHeight:1.6 }}>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
                 Settings for this controller. Nothing here is pushed to a device.
               </div>
 
@@ -10841,8 +11156,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                 const hours    = checksOn ? Math.max(1, Math.round(secs / 3600)) : 0;
                 return (
                   <>
-                    <div className="em-panel" style={{ padding:'16px 18px', marginBottom:18 }}>
-                      <div className="em-label" style={{ marginBottom:14 }}>Updates</div>
+                    <div className="em-panel em-panel--stacked">
+                      <div className="em-label" style={{ marginBottom:'var(--space-7)' }}>Updates</div>
                       <Toggle
                         label="Check GitHub for updates"
                         value={checksOn}
@@ -10855,7 +11170,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                           onChange={h => { lastInterval.current = h * 3600;
                                            setSysVal('update_check_interval', h * 3600); }}/>
                       ) : (
-                        <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', lineHeight:1.6 }}>
+                        <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6 }}>
                           The controller makes no background connection to GitHub, and no
                           release information is shown. &quot;Check now&quot; on a device&apos;s
                           Updates tab still works.
@@ -10863,8 +11178,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                       )}
                     </div>
 
-                    <div className="em-panel" style={{ padding:'16px 18px', marginBottom:18 }}>
-                      <div className="em-label" style={{ marginBottom:14 }}>Devices</div>
+                    <div className="em-panel em-panel--stacked">
+                      <div className="em-label" style={{ marginBottom:'var(--space-7)' }}>Devices</div>
                       <Select
                         label="New device approval"
                         value={sysVal('device_approval', 'strict')}
@@ -10876,8 +11191,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                         onChange={v => setSysVal('device_approval', v)}/>
                     </div>
 
-                    <div className="em-panel" style={{ padding:'16px 18px', marginBottom:18 }}>
-                      <div className="em-label" style={{ marginBottom:14 }}>Sessions</div>
+                    <div className="em-panel em-panel--stacked">
+                      <div className="em-label" style={{ marginBottom:'var(--space-7)' }}>Sessions</div>
                       <NumberField
                         label="Sign-in expiry" unit="days" min={1} max={365}
                         value={Number(sysVal('session_expiry_days', '30')) || 30}
@@ -10885,12 +11200,12 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                         onChange={v => setSysVal('session_expiry_days', v)}/>
                     </div>
 
-                    <div className="em-panel" style={{ padding:'16px 18px', marginBottom:18 }}>
-                      <div className="em-label" style={{ marginBottom:14 }}>Release source</div>
-                      <div style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--text2)', marginBottom:6 }}>
+                    <div className="em-panel em-panel--stacked">
+                      <div className="em-label" style={{ marginBottom:'var(--space-7)' }}>Release source</div>
+                      <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--text2)', marginBottom:'var(--space-3)' }}>
                         GitHub repository
                       </div>
-                      <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', lineHeight:1.6, marginBottom:8 }}>
+                      <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6, marginBottom:'var(--space-4)' }}>
                         Where firmware and emOS releases are fetched from. Change this only if
                         you run a fork.
                       </div>
@@ -10899,13 +11214,13 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                         value={sysVal('github_repo', 'wilbowes/EchoMuse')}
                         onChange={e => setSysVal('github_repo', e.target.value)}
                         className="em-inset"
-                        style={{ fontFamily:"'DM Mono',monospace", fontSize:11, width:'100%',
+                        style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', width:'100%',
                                  boxSizing:'border-box', color:'var(--text)',
                                  border:'1px solid var(--field-line)' }}/>
                     </div>
 
                     {Object.keys(sysEdit).length > 0 && (
-                      <div style={{ display:'flex', gap:10 }}>
+                      <div style={{ display:'flex', gap:'var(--space-5)' }}>
                         <Pill accent disabled={sysSaving} onClick={saveSystem}>
                           {sysSaving ? 'Saving…' : 'Save'}
                         </Pill>
@@ -10917,7 +11232,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
               })()}
 
               {sysMsg && (
-                <div style={{ marginTop: 14, fontFamily: "'DM Mono',monospace", fontSize: 11,
+                <div style={{ marginTop: 'var(--space-7)', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)',
                   color: sysMsg.ok ? 'var(--ok)' : 'var(--error)' }}>
                   {sysMsg.ok ? '✓ ' : ''}{sysMsg.text}
                 </div>
@@ -10927,29 +11242,33 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
 
           {tab === 'users' && (
             <div style={{ maxWidth: 640 }}>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', marginBottom:20, lineHeight:1.6 }}>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
                 Admins approve devices, change config and can open a root shell to any device.
                 Read-only accounts see status only. An account with an HA badge gets its sign-in
                 from Home Assistant; its ROLE is still set here and never overwritten by a login.
+                An account marked SSO signs in through your identity provider and its role follows
+                its group membership there, so it is changed in the provider, not here.
                 The last admin cannot be demoted.
               </div>
               {(users || []).map(u => (
-                <div key={u.id} style={{ display:'flex', alignItems:'center', gap:12,
-                     padding:'10px 0', borderBottom:'1px solid var(--border)' }}>
+                <div key={u.id} style={{ display:'flex', alignItems:'center', gap:'var(--space-6)',
+                     padding:'var(--space-5) 0', borderBottom:'1px solid var(--border)' }}>
                   <div style={{ flex:1 }}>
-                    <div style={{ fontFamily:"'DM Sans',sans-serif", fontSize:14 }}>{u.username}</div>
-                    <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)' }}>
-                      {u.role}{u.ha_linked ? ' · HA-linked' : ''}
+                    <div style={{ fontFamily:"var(--font-sans)", fontSize:'var(--fs-lg)' }}>{u.username}</div>
+                    <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)' }}>
+                      {u.role}{u.ha_linked ? ' · HA-linked' : ''}{u.oidc_linked ? ' · SSO · role from group' : ''}
                     </div>
                   </div>
-                  {u.role === 'admin'
-                    ? <Pill onClick={() => setUserRole(u.id, 'readonly')}>Demote to read-only</Pill>
-                    : <Pill accent onClick={() => setUserRole(u.id, 'admin')}>Promote to admin</Pill>}
+                  {u.oidc_linked
+                    ? null
+                    : u.role === 'admin'
+                      ? <Pill onClick={() => setUserRole(u.id, 'readonly')}>Demote to read-only</Pill>
+                      : <Pill accent onClick={() => setUserRole(u.id, 'admin')}>Promote to admin</Pill>}
                 </div>
               ))}
               {!users && !usersMsg && <div className="help">Loading…</div>}
               {usersMsg && (
-                <div style={{ marginTop: 14, fontFamily: "'DM Mono',monospace", fontSize: 11,
+                <div style={{ marginTop: 'var(--space-7)', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-md)',
                   color: usersMsg.ok ? 'var(--ok)' : 'var(--error)' }}>
                   {usersMsg.ok ? '✓ ' : ''}{usersMsg.text}
                 </div>
@@ -10959,21 +11278,21 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
 
           {tab === 'account' && (
             <div style={{ maxWidth: 360 }}>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'0.15em', marginBottom:20 }}>Change Password · {username}</div>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)', textTransform:'uppercase', letterSpacing:'var(--tracking-heading)', marginBottom:'var(--space-10)' }}>Change Password · {username}</div>
               {[
                 ['Current password', curPw, setCurPw, 'current-password'],
                 ['New password',     newPw, setNewPw, 'new-password'],
                 ['Confirm new',      confirmPw, setConfirmPw, 'new-password'],
               ].map(([label, val, setter, purpose]) => (
-                <div key={label} style={{ marginBottom:16 }}>
-                  <div style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--text2)', marginBottom:6 }}>{label}</div>
+                <div key={label} style={{ marginBottom:'var(--space-8)' }}>
+                  <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--text2)', marginBottom:'var(--space-3)' }}>{label}</div>
                   <input type="password" value={val} onChange={e => setter(e.target.value)}
                     aria-label={label} autoComplete={purpose}
-                    style={{ width:'100%', boxSizing:'border-box' }}/>
+                    className="em-inset em-input" style={{ width:'100%' }}/>
                 </div>
               ))}
               {pwMsg && (
-                <div style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color: pwMsg.ok ? 'var(--ok)' : 'var(--error)', marginBottom:12 }}>
+                <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color: pwMsg.ok ? 'var(--ok)' : 'var(--error)', marginBottom:'var(--space-6)' }}>
                   {pwMsg.text}
                 </div>
               )}
@@ -10985,25 +11304,25 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
 
           {tab === 'support' && (
             <div style={{ maxWidth: 520 }}>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)', marginBottom:20, lineHeight:1.6 }}>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
                 A single file describing the fleet's state, to attach to a GitHub issue.
               </div>
 
-              <div className="em-panel" style={{ padding:'16px 18px', marginBottom:18 }}>
-                <div className="em-label" style={{ marginBottom:10 }}>What it contains</div>
-                <div style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--text2)', lineHeight:1.7 }}>
+              <div className="em-panel em-panel--stacked">
+                <div className="em-label" style={{ marginBottom:'var(--space-5)' }}>What it contains</div>
+                <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--text2)', lineHeight:1.7 }}>
                   Controller and firmware versions, device capabilities, config,
                   and the last 24 hours of turns, metrics and logs.
                 </div>
-                <div className="em-label" style={{ margin:'16px 0 10px' }}>What it never contains</div>
-                <div style={{ fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--text2)', lineHeight:1.7 }}>
+                <div className="em-label" style={{ margin:'var(--space-8) 0 var(--space-5)' }}>What it never contains</div>
+                <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--text2)', lineHeight:1.7 }}>
                   Transcripts or recordings, device names, Wi-Fi networks,
                   addresses, tokens or passwords. Fields are allowlisted, so
                   anything new is left out until it is added deliberately.
                 </div>
               </div>
 
-              <div style={{ display:'flex', gap:10, alignItems:'center' }}>
+              <div style={{ display:'flex', gap:'var(--space-5)', alignItems:'center' }}>
                 <Pill accent disabled={bundling} onClick={collectBundle}>
                   {bundling ? 'Collecting…' : bundle ? 'Collect again' : 'Collect bundle'}
                 </Pill>
@@ -11016,12 +11335,12 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
               </div>
 
               {bundleErr && (
-                <div style={{ marginTop:14, fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--error)' }}>
+                <div style={{ marginTop:'var(--space-7)', fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--error)' }}>
                   {bundleErr}
                 </div>
               )}
               {bundle && (
-                <div style={{ marginTop:14, fontFamily:"'DM Mono',monospace", fontSize:11, color:'var(--muted)', lineHeight:1.6 }}>
+                <div style={{ marginTop:'var(--space-7)', fontFamily:"var(--font-mono)", fontSize:'var(--fs-md)', color:'var(--muted)', lineHeight:1.6 }}>
                   Worth opening before you post it — it is plain JSON.
                 </div>
               )}
@@ -11251,13 +11570,13 @@ function App() {
   const selectedDevice = selected ? devices.find(d => d.device_id === selected) : null;
 
   return (
-    <div className="em-page" style={{ minHeight: '100vh', padding: '32px 36px 60px' }}>
+    <main className="em-page" style={{ minHeight: '100vh', padding: 'var(--space-16) var(--space-18) var(--space-30)' }}>
 
       {/* Header */}
-      <div className="em-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 36 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14 }}>
-          <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 28, color: 'var(--text)', fontWeight: 600, letterSpacing: '-0.02em' }}>EchoMuse</div>
-          <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>Device Management</div>
+      <div className="em-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 'var(--space-18)' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-7)' }}>
+          <h1 style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-3xl)', color: 'var(--text)', fontWeight: 600, letterSpacing: 'var(--tracking-tight)' }}>EchoMuse</h1>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)', letterSpacing: 'var(--tracking-label)', textTransform: 'uppercase' }}>Device Management</div>
           {status?.controller_version && (
             /* Deliberately IN PLACE of the version rather than a banner beside
                it: this is the element that was lying, so it is the element
@@ -11265,18 +11584,18 @@ function App() {
             staleBundle ? (
               <button onClick={() => location.reload()}
                 title={`This page is running an older build than the controller (${status.controller_version}). Reload to update.`}
-                style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--warn)',
-                         background: 'none', border: '1px solid var(--warn)', borderRadius: 4,
-                         padding: '1px 6px', cursor: 'pointer' }}>
+                style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--warn)',
+                         background: 'none', border: '1px solid var(--warn)', borderRadius: 'var(--radius-sm)',
+                         padding: 'var(--space-1) var(--space-3)', cursor: 'pointer' }}>
                 {status.controller_version} · reload
               </button>
             ) : (
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)' }}>{status.controller_version}</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>{status.controller_version}</div>
             )
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--muted)' }}>{role}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-6)' }}>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>{role}</div>
           <ThemeToggle/>
           <IconButton onClick={() => setShowSettings(true)} label="Settings">⚙</IconButton>
           {/* No sign-out on a Home Assistant session: HA owns it, so signing
@@ -11306,50 +11625,50 @@ function App() {
       {ctrlRelease?.available && ctrlRelease?.version && (
         <div className="em-ctrl-update" style={{
           background: 'var(--notice-bg)',
-          border: '1px solid var(--notice-line)', borderRadius: 8,
-          padding: '14px 18px', marginBottom: 24,
+          border: '1px solid var(--notice-line)', borderRadius: 'var(--radius-lg)',
+          padding: 'var(--space-7) var(--space-9)', marginBottom: 'var(--space-12)',
         }}>
-          <div style={{ display:'flex', alignItems:'center', gap:12, flexWrap:'wrap' }}>
-            <span style={{ fontFamily:"'DM Mono',monospace", fontSize:8, color:'var(--warn)',
-                           textTransform:'uppercase', letterSpacing:'0.15em' }}>
+          <div style={{ display:'flex', alignItems:'center', gap:'var(--space-6)', flexWrap:'wrap' }}>
+            <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-2xs)', color:'var(--warn)',
+                           textTransform:'uppercase', letterSpacing:'var(--tracking-heading)' }}>
               Controller update
             </span>
-            <span style={{ fontFamily:"'DM Mono',monospace", fontSize:14, color:'var(--warn)' }}>
+            <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-lg)', color:'var(--warn)' }}>
               {ctrlRelease.version}
             </span>
-            <span style={{ fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--muted)' }}>
+            <span style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)' }}>
               running {ctrlRelease.current || status?.controller_version || '—'}
             </span>
             {ctrlRelease.notes && (
-              <span onClick={() => setCtrlNotesOpen(o => !o)} style={{
-                fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
+              <span {...asButton(() => setCtrlNotesOpen(o => !o), { expanded: ctrlNotesOpen })} style={{
+                fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
                 cursor:'pointer', userSelect:'none', marginLeft:'auto',
-                textTransform:'uppercase', letterSpacing:'0.15em',
+                textTransform:'uppercase', letterSpacing:'var(--tracking-heading)',
               }}>
                 {ctrlNotesOpen ? '▾' : '▸'} What&apos;s in it
               </span>
             )}
           </div>
           {ctrlNotesOpen && (
-            <div style={{ marginTop:12, borderTop:'1px solid rgba(255,255,255,0.06)', paddingTop:12 }}>
+            <div style={{ marginTop:'var(--space-6)', borderTop:'1px solid rgba(255,255,255,0.06)', paddingTop:'var(--space-6)' }}>
               <pre style={{
-                fontFamily:"'DM Mono',monospace", fontSize:10, lineHeight:1.65,
+                fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', lineHeight:1.65,
                 color:'var(--text2)', whiteSpace:'pre-wrap', wordBreak:'break-word',
                 margin:0, maxHeight:320, overflowY:'auto',
               }}>{ctrlRelease.notes}</pre>
-              <div style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
-                            marginTop:14, lineHeight:1.6 }}>
+              <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
+                            marginTop:'var(--space-7)', lineHeight:1.6 }}>
                 Update it yourself, from wherever your compose file lives:
               </div>
               <pre style={{
-                fontFamily:"'DM Mono',monospace", fontSize:10, color:'var(--lcd-green)',
+                fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--lcd-green)',
                 background:'rgba(0,0,0,0.35)', border:'1px solid rgba(0,0,0,0.5)',
-                borderRadius:6, padding:'10px 12px', margin:'8px 0 0', overflowX:'auto',
+                borderRadius:'var(--radius-md)', padding:'var(--space-5) var(--space-6)', margin:'var(--space-4) 0 0', overflowX:'auto',
               }}>docker compose pull &amp;&amp; docker compose up -d</pre>
               {ctrlRelease.release_url && (
                 <a href={ctrlRelease.release_url} target="_blank" rel="noreferrer"
-                   style={{ fontFamily:"'DM Mono',monospace", fontSize:9, color:'var(--muted)',
-                            display:'inline-block', marginTop:10 }}>
+                   style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
+                            display:'inline-block', marginTop:'var(--space-5)' }}>
                   View tag on GitHub →
                 </a>
               )}
@@ -11361,13 +11680,13 @@ function App() {
       {/* Privacy, in one line (docs/listening.md) — from what each Echo
           reports, never from configuration alone. */}
       {listenFleetText(devices) && (
-        <div className="em-label" style={{ marginBottom: 10, color: 'var(--muted)' }}>
+        <div className="em-label" style={{ marginBottom: 'var(--space-5)', color: 'var(--muted)' }}>
           {listenFleetText(devices)}
         </div>
       )}
 
       {/* Summary */}
-      <div className="em-summary" style={{ display: 'flex', gap: 10, marginBottom: 36 }}>
+      <div className="em-summary" style={{ display: 'flex', gap: 'var(--space-5)', marginBottom: 'var(--space-18)' }}>
         {[
           ['Online', `${online}/${approved.length}`, online === approved.length ? 'var(--ok)' : 'var(--warn)'],
           ['Active', active, active > 0 ? 'var(--accent)' : 'var(--muted)'],
@@ -11375,15 +11694,15 @@ function App() {
           ['Pending', pending.length, pending.length > 0 ? 'var(--accent-hi)' : 'var(--muted)'],
         ].map(([label, val, c]) => (
           <div key={label} className="em-inset" style={{ flex: 1 }}>
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 8, color: 'var(--lcd-dim)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 6 }}>{label}</div>
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 24, color: c, lineHeight: 1, textShadow: `0 0 12px ${c}66` }}>{val}</div>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xs)', color: 'var(--lcd-dim)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-3)' }}>{label}</div>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xl)', color: c, lineHeight: 1, textShadow: `0 0 12px color-mix(in srgb, ${c} 40%, transparent)` }}>{val}</div>
           </div>
         ))}
         {release && (
           <div className="em-summary-release em-inset" style={{ flex: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 8, color: 'var(--lcd-dim)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 6 }}>Latest Release</div>
-              <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 18, color: 'var(--lcd-green)', lineHeight: 1 }}>{release.version}</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-2xs)', color: 'var(--lcd-dim)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-3)' }}>Latest Release</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xl)', color: 'var(--lcd-green)', lineHeight: 1 }}>{release.version}</div>
             </div>
             {/* Actions as ONE flex child, not three.
                 space-between distributes across every child it has, so with
@@ -11391,7 +11710,7 @@ function App() {
                 as siblings it spread them evenly over a double-width panel —
                 the buttons ended up marooned in the middle. Grouping them
                 leaves two children: version left, actions right. */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexShrink: 0 }}>
             {isAdmin && (
               <IconButton accent busy={checkingRelease}
                 label={checkingRelease ? 'Checking for updates…' : 'Check for updates'}
@@ -11454,10 +11773,10 @@ function App() {
       {/* Pending devices */}
       {pending.length > 0 && (
         <>
-          <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 14 }}>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-7)' }}>
             Pending Approval · {pending.length}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(190px,1fr))', gap: 12, marginBottom: 36 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(190px,1fr))', gap: 'var(--space-6)', marginBottom: 'var(--space-18)' }}>
             {pending.map(d => <Card key={d.device_id} device={d} onClick={() => setSelected(d.device_id)}/>)}
           </div>
         </>
@@ -11467,7 +11786,7 @@ function App() {
       {(approved.length > 0 || isAdmin) && (
         <>
           {approved.length > 0 && (
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.15em', marginBottom: 14 }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-7)' }}>
               Devices · {approved.length}
             </div>
           )}
@@ -11476,7 +11795,7 @@ function App() {
               collapsing to its own content when it wraps onto a row alone.
               A matching height rather than a matching magic number — the card
               can gain a row without this drifting. */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(190px,1fr))', gridAutoRows: '1fr', gap: 12, marginBottom: 48 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(190px,1fr))', gridAutoRows: '1fr', gap: 'var(--space-6)', marginBottom: 'var(--space-24)' }}>
             {approved.map(d => <Card key={d.device_id} device={d} onClick={() => setSelected(d.device_id)}/>)}
             {isAdmin && <AddDeviceTile onClick={() => setShowWizard(true)}/>}
           </div>
@@ -11484,13 +11803,13 @@ function App() {
       )}
 
       {devices.length === 0 && !loadError && !isAdmin && (
-        <div style={{ textAlign: 'center', padding: '60px 0', fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--muted)' }}>
+        <div style={{ textAlign: 'center', padding: 'var(--space-30) 0', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>
           No devices yet — power on an EchoMuse device to see it appear here
         </div>
       )}
 
       {loadError && (
-        <div style={{ textAlign: 'center', padding: '60px 0', fontFamily: "'DM Mono',monospace", fontSize: 12, color: 'var(--error)' }}>{loadError}</div>
+        <div style={{ textAlign: 'center', padding: 'var(--space-30) 0', fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--error)' }}>{loadError}</div>
       )}
 
       {/* Provisioning wizard */}
@@ -11543,7 +11862,7 @@ function App() {
           }
         />
       )}
-    </div>
+    </main>
   );
 }
 

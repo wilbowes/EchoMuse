@@ -143,8 +143,16 @@ type Scorer struct {
 	ready     bool
 	lastCross time.Time
 	// prevAbove is whether the previous scored frame cleared the bar in force,
-	// for the two-frame rule at the barge-in bar.
+	// for the two-frame rule at the barge-in bar, and prevAt its capture time.
 	prevAbove bool
+	prevAt    time.Time
+	// minFrames is how many consecutive frames must clear the NORMAL bar before
+	// it crosses. 1 (the default, and what 0 means) is the single-frame rule a
+	// wake has always used. runAts holds the capture times of the frames in the
+	// current run at the normal bar, newest last, so a crossing can be dated
+	// from the first frame of the run that earned it.
+	minFrames int
+	runAts    []time.Time
 	// The barge window: frames scored at the barge-in bar since the last
 	// TakeBargeWindow, and the highest score among them. The answer to "did
 	// barge-in nearly fire, or was it nowhere close" — the controller's
@@ -260,6 +268,24 @@ func (s *Scorer) SetThreshold(t float32) {
 	s.mu.Unlock()
 }
 
+// MaxMinFrames caps SetMinFrames. Deliberate wakes held 4-6 frames on #294's
+// Echo, and hey_computer held 0-2 (#1094), so a larger value turns the wake
+// word off for some models without saying so.
+const MaxMinFrames = 4
+
+// SetMinFrames sets how many consecutive 80ms frames must clear the normal
+// wake bar before it crosses. 1, or anything below it, keeps the single-frame
+// rule; above MaxMinFrames is held to it. It never applies at the barge-in
+// bar, which always needs two frames.
+//
+// A real wake word holds its score for several frames, while a click or a
+// consonant in passing TV speech can spike for one (#294, #838).
+func (s *Scorer) SetMinFrames(n int) {
+	s.mu.Lock()
+	s.minFrames = min(n, MaxMinFrames)
+	s.mu.Unlock()
+}
+
 // SetBargeThreshold sets the threshold used while the speaker is streaming, and
 // the predicate for "is it streaming". Pass 0 (or a nil predicate) to score
 // against the normal threshold at all times.
@@ -319,8 +345,29 @@ func (s *Scorer) PushBytesAt(b []byte, at time.Time) {
 
 // queued is one frame and its capture time.
 type queued struct {
-	pcm []int16
-	at  time.Time
+	pcm   []int16
+	at    time.Time
+	prime bool // reset, then take pcm as history only: no scores
+}
+
+// Prime resets the scorer and gives it pcm (S16LE, any multiple of 80ms) as
+// the history the next frame is scored against, so it can score from that
+// frame instead of warming up for ~1.5s. One queue slot, whatever its length.
+func (s *Scorer) Prime(b []byte) {
+	if s.closed.Load() {
+		return
+	}
+	pcm := make([]int16, len(b)/2)
+	for i := range pcm {
+		pcm[i] = int16(uint16(b[2*i]) | uint16(b[2*i+1])<<8)
+	}
+	select {
+	case s.ch <- queued{pcm: pcm, prime: true}:
+	default:
+		s.mu.Lock()
+		s.stats.Drops++
+		s.mu.Unlock()
+	}
 }
 
 // enqueue is the only path into the scorer, and the only place a drop can
@@ -435,13 +482,31 @@ func (s *Scorer) run() {
 		s.stats.Threshold = threshold
 		s.mu.Unlock()
 
+		if q.prime {
+			reset = true
+		}
 		if reset {
 			s.det.Reset()
 			s.mu.Lock()
 			s.ready = false
 			s.prevAbove = false
+			s.runAts = s.runAts[:0]
 			s.hist, s.trace = nil, nil
 			s.mu.Unlock()
+		}
+
+		if q.prime {
+			for len(pcm) >= 1280 {
+				if _, err := s.det.Push(pcm[:1280]); err != nil {
+					s.recordErr(err)
+					break
+				}
+				pcm = pcm[1280:]
+			}
+			s.mu.Lock()
+			s.ready = s.det.Ready()
+			s.mu.Unlock()
+			continue
 		}
 
 		t0 := time.Now()
@@ -479,7 +544,8 @@ func (s *Scorer) run() {
 		// At the barge-in bar a single frame is not enough: that bar sits ~10x
 		// below the wake threshold and scores the assistant's own voice, and
 		// one frame there cut long answers off mid-sentence. Two consecutive
-		// frames, the same rule as the controller's em_barge.decide.
+		// frames, or one at the normal wake bar: the controller's
+		// em_barge.decide.
 		if lowBar {
 			s.bargeFrames++
 			s.bargeBar = threshold
@@ -488,8 +554,42 @@ func (s *Scorer) run() {
 			}
 		}
 		above := score >= threshold
-		crossed := above && (!lowBar || s.prevAbove) && now.Sub(s.lastCross) >= s.refract
-		s.prevAbove = above
+		// At the normal bar a crossing needs minFrames consecutive frames (1 by
+		// default). run is the frames in the current run at that bar, trimmed to
+		// the last `need`; a frame below the bar, or any frame at the barge bar,
+		// ends it.
+		need := 1
+		if !lowBar && s.minFrames > 1 {
+			need = s.minFrames
+		}
+		if above && !lowBar {
+			s.runAts = append(s.runAts, q.at)
+			if len(s.runAts) > need {
+				copy(s.runAts, s.runAts[len(s.runAts)-need:])
+				s.runAts = s.runAts[:need]
+			}
+		} else {
+			s.runAts = s.runAts[:0]
+		}
+		// One frame at the normal wake bar also crosses at the barge bar: under
+		// the echo a real wake word often holds that bar for a single frame
+		// (C95 at 3m, 2026-11-18), which the reply alone never reached.
+		// Not with minFrames > 1, where a wake needs that many frames anyway.
+		high := lowBar && s.minFrames <= 1 && score >= s.threshold
+		crossed := (high || above && (!lowBar || s.prevAbove) && (lowBar || len(s.runAts) >= need)) &&
+			now.Sub(s.lastCross) >= s.refract
+		// A crossing at the barge bar is dated from the first of its two
+		// frames (docs/listening.md). Dated from the second, the session
+		// started a frame late and lost "st" of "stop" (VVV, 2026-10-23). A
+		// multi-frame wake is dated from the first frame of the run for the
+		// same reason.
+		at := q.at
+		if crossed && lowBar && s.prevAbove {
+			at = s.prevAt
+		} else if crossed && need > 1 {
+			at = s.runAts[0]
+		}
+		s.prevAbove, s.prevAt = above, q.at
 		if crossed {
 			s.stats.Crossings++
 			s.lastCross = now
@@ -498,7 +598,7 @@ func (s *Scorer) run() {
 		s.mu.Unlock()
 
 		if crossed && s.onCross != nil {
-			s.onCross(score, threshold, q.at)
+			s.onCross(score, threshold, at)
 		}
 	}
 }

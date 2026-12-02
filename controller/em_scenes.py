@@ -26,7 +26,6 @@ NUM_LEDS = 12
 # brightness itself when it renders a pulse.
 LINK_ORANGE = (255, 40, 0)
 
-
 def _solid(r: int, g: int, b: int) -> list:
     return [(r, g, b)] * NUM_LEDS
 
@@ -97,7 +96,7 @@ METER_TTL_PAD = 20
 # Dead-man TTL for the thinking spinner. It must outlast everything the
 # spinner spans — HA's think time AND the TTS fetch — because the ring is
 # showing "working on it" for the whole of both. That makes it coupled to
-# _fetch_tts_audio's timeout (60s, x2 attempts): a shorter TTL would clear
+# em_tts_audio.fetch's timeout (60s, x2 attempts): a shorter TTL would clear
 # the ring part-way through exactly the long responses that need it most,
 # which is the same class of bug as the playback estimate this release
 # replaces. Keep these two in step if either moves.
@@ -284,6 +283,14 @@ def resolve(config: dict) -> dict:
         "no_ha_anim":     {
             "pattern": "pulse", "colors": [list(LINK_ORANGE)],
             "periodMs": 500, "ttlSec": 1,
+        },
+        # A brief solid hold — "done, nothing to say." Ends a turn HA answered
+        # with an empty reply ("never mind"), which went from thinking to dark
+        # and read as cut off. Scene colour, like the other turn-end cues
+        # (Wil, 2026-10-24); a fixed green clashed with every other scene.
+        "done_anim":      {
+            "pattern": "solid", "colors": outcome_colors,
+            "ttlSec": 1,
         },
     }
 

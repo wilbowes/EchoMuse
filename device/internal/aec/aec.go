@@ -22,14 +22,20 @@ package aec
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/include -I${SRCDIR}/src -DFLOATING_POINT -DUSE_KISS_FFT -DEXPORT= -O2
+#cgo arm CFLAGS: -mfpu=neon
 #cgo LDFLAGS: -lm
 
 #include <stdlib.h>
+#include <math.h>
 #include "speex/speex_echo.h"
-#include "src/fftwrap.c"
+#include "src/os_support.h"
+#include "src/pffft/pffft.c"
+#include "src/fftwrap_pffft.c"
 #include "src/kiss_fft.c"
 #include "src/kiss_fftr.c"
 #include "src/mdf.c"
+
+float em_fft_parity(int n);
 */
 import "C"
 
@@ -47,8 +53,14 @@ import (
 
 const (
 	sampleRate = 16000
-	// FrameSize matches the mic pipeline period (512 samples = 32ms).
-	FrameSize = 512
+	// FrameSize is the default speex frame (a board may state a smaller one,
+	// board.MicArray.AECFrame): 1280 samples = 80ms, two per 160ms mic
+	// batch and one per 80ms wake chunk, so it adds no latency. With the
+	// 80ms hardware tail the filter is one block (M = 1), which is speex's
+	// cheapest shape: on the 11-06 captures 512/64 gave 15.5dB steady and
+	// 1280/80 16.7dB at 22% less CPU per canceller (2026-11-17, offline
+	// harness; the first cold second is 1dB slower, ahead from the fourth).
+	FrameSize = 1280
 
 	// Reference ring capacity: max bulk delay (1s) plus 2s of slack.
 	// 48k samples of int16 = 96KB.
@@ -59,26 +71,27 @@ const (
 	minTailMs  = 50
 	maxTailMs  = 500
 
+	// govSlack is the software tap's backlog allowance past its delay,
+	// 128ms in samples (see the governor in processLocked).
+	govSlack = 2048
+
 	// hwTailMs is the filter length on the hardware reference, where the
 	// tail covers only the acoustic path: the reference arrives in the same
 	// frame as the mics, so there is no delay error left to absorb. Measured
 	// on a bench Dot (2026-09-22): converged, a 16ms tail cancelled as
 	// deeply as 300ms (20.3dB vs 20.4dB), while 300ms took ~10s of playback
-	// to converge against ~4s for 64ms. 64 leaves 4x headroom for a livelier
-	// room. aecTailMs still sets the software tap's length, which must also
-	// cover the delay error between the speaker write and the mic batches.
-	hwTailMs = 64
+	// to converge against ~4s for 64ms. 98.6% of a Dot 2's echo energy
+	// arrives within 16ms (2026-11-16); 80 is one FrameSize, so the filter
+	// is a single block. aecTailMs still sets the software tap's length,
+	// which must also cover the delay error between the speaker write and
+	// the mic batches.
+	hwTailMs = 80
 
-	// NumMics is how many microphones the hardware-reference path cancels:
-	// every channel a turn can be given (see micStates).
-	NumMics = 7
-
-	// quietHold is how many silent reference frames pass before the unused
-	// microphones rest. The filter sees two frames of far-end history at
-	// the 64ms tail, so by then every state's history is the silence the
-	// skipped frames would have added, and it resumes where it would have
-	// been. 8 frames is 256ms.
-	quietHold = 8
+	// quietHoldMs is how long the reference must be silent before the
+	// unused microphones rest. The filter holds 80ms of far-end history, so
+	// by then every state's history is the silence the skipped frames would
+	// have added, and it resumes where it would have been.
+	quietHoldMs = 320
 )
 
 // Canceller is a single AEC instance shared by the speaker goroutine
@@ -90,6 +103,10 @@ type Canceller struct {
 	enabled bool
 	delayMs int
 	tailMs  int // configured (aecTailMs): the software tap's filter length
+
+	// frame is the speex frame in samples (FrameSize unless the board states
+	// one), fixed at New.
+	frame int
 
 	st       *C.SpeexEchoState
 	stTailMs int // the length st was built with: hwTailMs or tailMs
@@ -103,7 +120,7 @@ type Canceller struct {
 	// another. All seven adapt on every period, so whichever one a turn
 	// picks has already learnt its own path. Costs 6.04ms per 32ms period on
 	// the device, 19% of a core (JOURNAL 2026-10-03).
-	micStates       [NumMics]*C.SpeexEchoState
+	micStates       []*C.SpeexEchoState // one per microphone, by channel
 	lastMicsSaveTry time.Time
 	// farQuiet counts consecutive bit-exact silent reference frames, and
 	// micFrames the per-microphone cancellations run. Past quietHold the
@@ -196,7 +213,27 @@ type Canceller struct {
 	// once-a-second attenuation line.
 	hwFrames  uint64
 	hwMissing uint64
+
+	// dealias rebuilds ch8 from the output without its aliases (dealias.go).
+	dealias *dealias
+	// refClean says the caller's reference is already low-passed (the
+	// donut's aligned loopback), so dealias has nothing to repair and its
+	// searches, which can never match, are skipped.
+	refClean atomic.Bool
 }
+
+// SetRefClean marks the caller-supplied reference as already free of
+// aliases. Only the Dot 2's ch8 (every third output sample, unfiltered)
+// needs dealias; a board whose reference was decimated through a low-pass
+// sets this.
+func (c *Canceller) SetRefClean(on bool) { c.refClean.Store(on) }
+
+// SetRefSide says which of the output's two channels the hardware reference
+// loops back, 0 left or 1 right (board.MicArray.EchoRefSide), so the
+// de-aliasing matches it against that side. The same on mono output; with a
+// plug in, Sendspin plays L != R (#273), and biscuit's ch8 is the right.
+// Call it before the speaker starts writing; any value but 1 is the left.
+func (c *Canceller) SetRefSide(side int) { c.dealias.setSide(side) }
 
 // SetHardwareRef selects the far-end source. True takes it from ch8 of the
 // mic capture; false uses the software tap at the speaker ALSA write.
@@ -280,8 +317,26 @@ func (c *Canceller) RefSource() string {
 }
 
 // New returns a disabled Canceller. Call SetParams (config push) to arm it.
-func New() *Canceller {
-	return &Canceller{}
+//
+// nMics is how many microphones the hardware-reference path cancels: every
+// channel a turn can be given (see micStates), the board's MicArray.NumMics.
+func New(nMics int) *Canceller { return NewFrame(nMics, 0) }
+
+// NewFrame is New with the board's speex frame (board.MicArray.AECFrame).
+// Anything but an allowed size falls back to FrameSize: the mic batches
+// and wake chunks are built in multiples of it.
+func NewFrame(nMics, frame int) *Canceller {
+	return &Canceller{dealias: newDealias(), micStates: make([]*C.SpeexEchoState, nMics), frame: ValidFrame(frame)}
+}
+
+// ValidFrame is frame if it is an allowed speex frame (160, 320, 640 or
+// 1280 samples), else FrameSize.
+func ValidFrame(frame int) int {
+	switch frame {
+	case 160, 320, 640, FrameSize:
+		return frame
+	}
+	return FrameSize
 }
 
 // SetParams applies config. On the software tap, any change to delay or tail
@@ -340,20 +395,20 @@ func (c *Canceller) buildLocked() {
 	c.freeLocked()
 	c.stTailMs = c.effectiveTailLocked()
 	tailSamples := C.int(c.stTailMs * sampleRate / 1000)
-	c.st = C.speex_echo_state_init(C.int(FrameSize), tailSamples)
+	c.st = C.speex_echo_state_init(C.int(c.frame), tailSamples)
 	rate := C.spx_int32_t(sampleRate)
 	C.speex_echo_ctl(c.st, C.SPEEX_ECHO_SET_SAMPLING_RATE, unsafe.Pointer(&rate))
 
-	c.micBuf = (*C.spx_int16_t)(C.malloc(FrameSize * 2))
-	c.refBuf = (*C.spx_int16_t)(C.malloc(FrameSize * 2))
-	c.outBuf = (*C.spx_int16_t)(C.malloc(FrameSize * 2))
+	c.micBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
+	c.refBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
+	c.outBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
 	if c.hwRef {
 		for i := range c.micStates {
-			c.micStates[i] = C.speex_echo_state_init(C.int(FrameSize), tailSamples)
+			c.micStates[i] = C.speex_echo_state_init(C.int(c.frame), tailSamples)
 			C.speex_echo_ctl(c.micStates[i], C.SPEEX_ECHO_SET_SAMPLING_RATE, unsafe.Pointer(&rate))
 		}
 	}
-	log.Printf("[aec] enabled: frame=%d tail=%dms delay=%dms", FrameSize, c.stTailMs, c.delayMs)
+	log.Printf("[aec] enabled: frame=%d tail=%dms delay=%dms", c.frame, c.stTailMs, c.delayMs)
 }
 
 // seedRingLocked seeds the ring with the bulk delay as silence: the mic
@@ -401,6 +456,8 @@ func (c *Canceller) pushLocked(s int16) {
 // crude, but the echo content is voice-band and the canceller adapts to
 // the filter's response like any other part of the echo path).
 func (c *Canceller) WriteFar(period []byte) {
+	// Every period, on either path: the hardware reference is placed in it.
+	c.dealias.feed(period)
 	// Before the lock: see hwRefLive. A period that races a switch to the
 	// software tap is dropped, which the switch's ring reset would have done
 	// anyway.
@@ -454,10 +511,10 @@ func (c *Canceller) WriteFar(period []byte) {
 }
 
 // Process runs echo cancellation on one mic buffer: 16kHz mono S16LE, any
-// multiple of FrameSize samples. The mic ALSA reader does NOT deliver single
+// multiple of the frame (c.frame). The mic ALSA reader does NOT deliver single
 // 512-sample periods — GoTinyAlsa's GetAudioStream reads pcm_get_buffer_size
 // per chunk (PeriodSize × PeriodCount = 2560 frames = 160ms), so the buffer
-// arriving here is 5 speex frames long. The pre-2026-07-08 version of this
+// arriving here is 2 default speex frames long. The pre-2026-07-08 version of this
 // guard required exactly one frame and silently passed everything through —
 // AEC had therefore never processed a single sample on hardware (ring pegged
 // at ringCap, 0dB cancellation at every delay setting, zero underruns to give
@@ -482,6 +539,9 @@ func (c *Canceller) Process(mono []byte) []byte {
 // passes through uncancelled rather than being cancelled against silence —
 // which would be indistinguishable from a working AEC with nothing playing.
 func (c *Canceller) ProcessWithRef(mono, ref []byte) []byte {
+	if ref != nil && !c.refClean.Load() {
+		ref = c.dealias.clean(ref)
+	}
 	return c.process(mono, ref)
 }
 
@@ -509,41 +569,41 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 		}
 		return mono
 	}
-	if len(mono) == 0 || len(mono)%(FrameSize*2) != 0 {
+	if len(mono) == 0 || len(mono)%(c.frame*2) != 0 {
 		if !c.sizeWarned {
 			c.sizeWarned = true
 			log.Printf(
 				"[aec] mic buffer %db is not a multiple of the %db speex frame — AEC BYPASSED",
-				len(mono), FrameSize*2,
+				len(mono), c.frame*2,
 			)
 		}
 		return mono
 	}
 
 	out := make([]byte, len(mono))
-	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), FrameSize)
-	ref := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), FrameSize)
-	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), FrameSize)
+	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), c.frame)
+	ref := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), c.frame)
+	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), c.frame)
 
-	for off := 0; off < len(mono); off += FrameSize * 2 {
-		sub := mono[off : off+FrameSize*2]
-		for i := 0; i < FrameSize; i++ {
+	for off := 0; off < len(mono); off += c.frame * 2 {
+		sub := mono[off : off+c.frame*2]
+		for i := 0; i < c.frame; i++ {
 			mic[i] = int16(binary.LittleEndian.Uint16(sub[i*2:]))
 		}
 		short := 0
 		if useHW {
 			// Same frame, same clock — a straight copy, no ring, no delay
 			// bookkeeping. This is the whole point of #385.
-			hsub := hwref[off : off+FrameSize*2]
+			hsub := hwref[off : off+c.frame*2]
 			// The reference is the bytes written to ALSA, and the volume is
 			// applied to those bytes before the write (speaker/swvolume.go),
 			// so it is already what the speaker emits — no scalar.
-			for i := 0; i < FrameSize; i++ {
+			for i := 0; i < c.frame; i++ {
 				ref[i] = int16(binary.LittleEndian.Uint16(hsub[i*2:]))
 			}
 			c.hwFrames++
 		} else {
-			for i := 0; i < FrameSize; i++ {
+			for i := 0; i < c.frame; i++ {
 				if c.count > 0 {
 					ref[i] = c.ring[c.tail]
 					c.tail = (c.tail + 1) % ringCap
@@ -562,7 +622,7 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 		}
 
 		C.speex_echo_cancellation(c.st, c.micBuf, c.refBuf, c.outBuf)
-		for i := 0; i < FrameSize; i++ {
+		for i := 0; i < c.frame; i++ {
 			binary.LittleEndian.PutUint16(out[off+i*2:], uint16(res[i]))
 		}
 
@@ -581,7 +641,7 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 	// Runs AFTER the consume loop (the low-water point): the mic delivers
 	// bursty 160ms batches, so occupancy measured before consuming swings
 	// by a whole batch and would need slack so wide it re-opens the stale
-	// window. Slack of 4 speex frames (128ms) clears producer/consumer
+	// window. Slack of 128ms (govSlack) clears producer/consumer
 	// phase jitter (~±1 speaker period ≈ 43ms). The filter state is KEPT
 	// across the trim: trimming restores the nominal delaySamples alignment
 	// — the same alignment the filter converged against — and the physical
@@ -597,7 +657,7 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 		return out
 	}
 	delaySamples := c.delayMs * sampleRate / 1000
-	if c.count > delaySamples+4*FrameSize {
+	if c.count > delaySamples+govSlack {
 		drop := c.count - delaySamples
 		c.tail = (c.tail + drop) % ringCap
 		c.count = delaySamples
@@ -621,10 +681,13 @@ func (c *Canceller) noteAttLocked(micRMS, outRMS, refRMS float64, useHW bool, mi
 	c.statInSum += micRMS
 	c.statOutSum += outRMS
 	c.statRefSum += refRMS
-	if c.statFrames < 32 { // 32 × 32ms ≈ 1s
+	// One line per 32 default frames of playback (2.56s), whatever the
+	// board's frame, so a smaller frame does not multiply the log.
+	if c.statFrames*c.frame < 32*FrameSize {
 		return
 	}
-	inAvg, outAvg, refAvg := c.statInSum/32, c.statOutSum/32, c.statRefSum/32
+	n := float64(c.statFrames)
+	inAvg, outAvg, refAvg := c.statInSum/n, c.statOutSum/n, c.statRefSum/n
 	att := 0.0
 	if outAvg > 0 {
 		att = 20 * math.Log10(inAvg/outAvg)
@@ -648,8 +711,8 @@ func (c *Canceller) noteAttLocked(micRMS, outRMS, refRMS float64, useHW bool, mi
 }
 
 // ProcessMicsWithRef cancels EVERY microphone against the hardware reference
-// and returns the cancelled audio of the one in use (#814). mics holds
-// NumMics buffers of the same period, indexed by channel; active is the
+// and returns the cancelled audio of the one in use (#814). mics holds one
+// buffer per microphone of the same period, indexed by channel; active is the
 // channel the pipeline is reading. See micStates for why one filter is not
 // enough.
 //
@@ -659,28 +722,62 @@ func (c *Canceller) noteAttLocked(micRMS, outRMS, refRMS float64, useHW bool, mi
 // Anything it cannot handle goes the same way and is logged there, never
 // silently bypassed.
 func (c *Canceller) ProcessMicsWithRef(mics [][]byte, active int, ref []byte) []byte {
+	out, _ := c.processMics(mics, active, ref, nil)
+	return out
+}
+
+// ProcessMicsWithRefTaps is ProcessMicsWithRef that also returns the cancelled
+// audio of the microphones in taps, in that order, for scoring them beside
+// the one in use. An entry is nil when that microphone's cancelled audio is
+// not a whole period (a tap outside the array, or the far end went quiet and
+// the idle microphones rested part of the way through).
+func (c *Canceller) ProcessMicsWithRefTaps(mics [][]byte, active int, ref []byte, taps []int) ([]byte, [][]byte) {
+	want := make([][]byte, len(mics))
+	for _, m := range taps {
+		if m >= 0 && m < len(mics) && len(mics[m]) > 0 {
+			want[m] = make([]byte, len(mics[m]))
+		}
+	}
+	out, got := c.processMics(mics, active, ref, want)
+	tapped := make([][]byte, len(taps))
+	for i, m := range taps {
+		if m >= 0 && m < len(got) {
+			tapped[i] = got[m]
+		}
+	}
+	return out, tapped
+}
+
+// processMics cancels every microphone and returns the active one's output.
+// want[m], when non-nil, receives microphone m's cancelled audio; it comes
+// back nil unless every frame of the period filled it.
+func (c *Canceller) processMics(mics [][]byte, active int, ref []byte, want [][]byte) ([]byte, [][]byte) {
 	if active < 0 || active >= len(mics) {
-		return nil
+		return nil, nil
+	}
+	if ref != nil && !c.refClean.Load() {
+		ref = c.dealias.clean(ref)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	mono := mics[active]
-	ok := c.enabled && c.hwRef && c.micStates[0] != nil && len(mics) == NumMics &&
-		len(mono) > 0 && len(mono)%(FrameSize*2) == 0 && len(ref) == len(mono)
+	ok := c.enabled && c.hwRef && c.micStates[0] != nil && len(mics) == len(c.micStates) &&
+		len(mono) > 0 && len(mono)%(c.frame*2) == 0 && len(ref) == len(mono)
 	for _, m := range mics {
 		ok = ok && len(m) == len(mono)
 	}
 	if !ok {
-		return c.processLocked(mono, ref)
+		return c.processLocked(mono, ref), nil
 	}
 
+	filled := make([]int, len(want))
 	out := make([]byte, len(mono))
-	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), FrameSize)
-	far := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), FrameSize)
-	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), FrameSize)
-	for off := 0; off < len(mono); off += FrameSize * 2 {
+	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), c.frame)
+	far := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), c.frame)
+	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), c.frame)
+	for off := 0; off < len(mono); off += c.frame * 2 {
 		quiet := true
-		for i := 0; i < FrameSize; i++ {
+		for i := 0; i < c.frame; i++ {
 			far[i] = int16(binary.LittleEndian.Uint16(ref[off+i*2:]))
 			quiet = quiet && far[i] == 0
 		}
@@ -692,24 +789,36 @@ func (c *Canceller) ProcessMicsWithRef(mics [][]byte, active int, ref []byte) []
 		c.hwFrames++
 		// The active microphone last, so mic and res still hold its frame
 		// for the telemetry below.
-		for k := 1; k <= NumMics; k++ {
-			m := (active + k) % NumMics
-			if m != active && c.farQuiet > quietHold {
+		for k := 1; k <= len(mics); k++ {
+			m := (active + k) % len(mics)
+			if m != active && c.farQuiet > quietHoldMs*sampleRate/1000/c.frame {
 				continue
 			}
 			c.micFrames++
-			sub := mics[m][off : off+FrameSize*2]
-			for i := 0; i < FrameSize; i++ {
+			sub := mics[m][off : off+c.frame*2]
+			for i := 0; i < c.frame; i++ {
 				mic[i] = int16(binary.LittleEndian.Uint16(sub[i*2:]))
 			}
 			C.speex_echo_cancellation(c.micStates[m], c.micBuf, c.refBuf, c.outBuf)
+			if m < len(want) && want[m] != nil {
+				for i := 0; i < c.frame; i++ {
+					binary.LittleEndian.PutUint16(want[m][off+i*2:], uint16(res[i]))
+				}
+				filled[m]++
+			}
 		}
-		for i := 0; i < FrameSize; i++ {
+		for i := 0; i < c.frame; i++ {
 			binary.LittleEndian.PutUint16(out[off+i*2:], uint16(res[i]))
 		}
 		c.noteAttLocked(frameRMS(mic), frameRMS(res), frameRMS(far), true, active)
 	}
-	return out
+	frames := len(mono) / (c.frame * 2)
+	for m := range want {
+		if want[m] != nil && filled[m] != frames {
+			want[m] = nil
+		}
+	}
+	return out, want
 }
 
 func frameRMS(s []int16) float64 {
@@ -749,7 +858,7 @@ func (c *Canceller) exportStateLocked(st *C.SpeexEchoState) ([]byte, error) {
 	out := make([]byte, stateHeader+n)
 	copy(out, stateMagic)
 	h := out[len(stateMagic):]
-	binary.LittleEndian.PutUint16(h[0:], uint16(FrameSize))
+	binary.LittleEndian.PutUint16(h[0:], uint16(c.frame))
 	binary.LittleEndian.PutUint16(h[2:], uint16(c.stTailMs))
 	binary.LittleEndian.PutUint32(h[4:], uint32(sampleRate))
 	binary.LittleEndian.PutUint32(h[8:], uint32(n))
@@ -787,9 +896,9 @@ func (c *Canceller) checkStateLocked(st *C.SpeexEchoState, b []byte) error {
 	h := b[len(stateMagic):]
 	frame, tail := int(binary.LittleEndian.Uint16(h[0:])), int(binary.LittleEndian.Uint16(h[2:]))
 	rate, n := int(binary.LittleEndian.Uint32(h[4:])), int(binary.LittleEndian.Uint32(h[8:]))
-	if frame != FrameSize || tail != c.stTailMs || rate != sampleRate {
+	if frame != c.frame || tail != c.stTailMs || rate != sampleRate {
 		return fmt.Errorf("aec: saved for frame %d tail %dms rate %d, running %d/%dms/%d",
-			frame, tail, rate, FrameSize, c.stTailMs, sampleRate)
+			frame, tail, rate, c.frame, c.stTailMs, sampleRate)
 	}
 	if n != int(C.em_echo_state_size(st)) || len(b) != stateHeader+n {
 		return errors.New("aec: saved echo path is the wrong size")
@@ -812,3 +921,8 @@ func (c *Canceller) loadIntoLocked(st *C.SpeexEchoState, b []byte) error {
 	}
 	return nil
 }
+
+// fftParity is the largest difference between the FFT speex runs on
+// (src/fftwrap_pffft.c) and the kiss_fft it replaced, relative to full
+// scale, over one forward and one inverse transform of n samples.
+func fftParity(n int) float64 { return float64(C.em_fft_parity(C.int(n))) }

@@ -109,6 +109,13 @@ own wake word is either broken or waiting on an install, and it still answers
 the button. Quietly streaming instead would make the dashboard's privacy
 statement false without anyone choosing it.
 
+**Nor does `unknown`.** Until a private-capable Echo set to On this Echo
+reports `local` or `degraded`, the controller starts nothing for it: no
+`mic_start`, no scorer (`em_listen.awaiting_report`). The Echo boots in the
+streaming state and holds it until its first config arrives, so a `mic_start`
+sent in that window would stream; one Echo that never reports stays
+unanswered, which is button-only, never a stream.
+
 `legacy` does stream, and is shown doing so. That is today's firmware
 behaviour; the fix is a firmware update, and the dashboard says so.
 
@@ -168,12 +175,28 @@ the first half-second of the *next* user's command.
 
 The Echo keeps a ring of recent processed audio (`ringMs`, 2s) with the
 capture time of every 80 ms frame. A wake reports the capture time of the
-frame that crossed; the session starts with every ringed frame captured
-**after** it, then continues live. The controller sends all of it to speech
+frame that crossed; the session starts **260 ms before** it
+(`listen.WakeLead`), then continues live. The scorer crosses a few frames into
+a command run on from the wake word, and starting at the crossing cut its
+first word: "time is it?" for "what time is it", on 5 of 9 VVV captures
+(2026-10-23). Offsets of 240–280 ms gave all nine whole with no "Jarvis"; the
+sweep's margin is ±20 ms on one speaker. The lead is counted in frames back
+from the crossing frame, because the mic hands frames over in 160 ms pairs
+whose stamps jitter by tens of milliseconds. A barge-in's crossing is dated
+from the first of its two frames; dated from the second, its session started a
+frame late and "stop" reached speech to text as "Nope". In those captures what this adds is
+the end of the wake word. The controller sends all of it to speech
 to text: `VOICE_PREROLL_DISCARD` (240 ms) applies only to a stream the
 controller scored itself, because on a session it removed the first word of a
 command spoken straight after the wake word (`em_listen.tail_discard`).
-A wake spoken over a reply opens a session the same way and is treated the same.
+A wake spoken over a reply opens a session the same way and is treated the
+same. The Echo cuts its own reply at the crossing (`listen.CutReplyOnBarge`),
+but it goes on sounding for up to ~210 ms, the ALSA ring plus one period, and
+that audio is sent. Dropping it was tried (2026-10-23) and removed: it fixed
+"Oh, never mind" after a pause following the wake word, but that case was
+clean without it once the session started earlier and the Echo cut its own
+reply, and with it a command run on from the wake word lost its first words
+("it." for "what time is it").
 
 Timestamps come from one `time.Now()` taken when the frame is handed to both
 the scorer and the ring, so the scorer's queue delay (up to 640 ms when busy)
@@ -189,7 +212,15 @@ The Echo scores against:
   music, when barge-in is enabled — the same rule the controller applies;
 - and while that lower bar is in force, it needs **two consecutive frames**
   above it (`em_barge.decide`'s rule), because a single frame at a bar ten
-  times below the wake threshold fired on the assistant's own voice.
+  times below the wake threshold fired on the assistant's own voice, **or one
+  frame at `owwThreshold`**: under the echo a real wake word often holds the
+  bar for a single frame, and the reply alone never gets near the wake bar.
+  With `OWW_MIN_FRAMES` above 1 the single-frame case does not apply.
+
+At `owwThreshold` one frame is enough by default. `OWW_MIN_FRAMES` on the
+Echo (1–4, #294) asks for that many consecutive frames instead; the wake is
+dated from the first of them, so the session starts at the same audio. It is
+not on the dashboard and changes nothing at the barge-in bar.
 
 With barge-in off, a wake heard while a reply plays is still reported and the
 controller declines it (`listen_close`), so the rule lives in one place.
@@ -254,6 +285,12 @@ earliest-heard when:
   contains the reply or the music; a barge-in is always this case;
 - the Echoes' MICPGA or digital gain settings differ, since those are still
   inside the reading.
+
+**An Echo with a timer ringing wins before any of that** (#862): a wake word
+over a ring is answering it, and the ringer, heard over its own alarm, would
+otherwise lose on time to whichever neighbour heard it first. Among several
+ringing Echoes the rules above choose. A ringer's claim that arrives after
+the hold has ended still meets the granted winner.
 
 Why not time: the scorer works in 80 ms frames on a grid that starts at a
 different moment on each Echo, so the order of hearing is mostly frame

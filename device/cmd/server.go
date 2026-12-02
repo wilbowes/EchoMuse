@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,6 +42,7 @@ import (
 	"github.com/wilbowes/EchoMuse/pkg/board"
 	pkgbuttons "github.com/wilbowes/EchoMuse/pkg/buttons"
 	"github.com/wilbowes/EchoMuse/pkg/led"
+	pkgmic "github.com/wilbowes/EchoMuse/pkg/mic"
 )
 
 const usage = `usage: server [command]
@@ -72,7 +74,9 @@ func main() {
 				fmt.Println(n)
 			}
 			fmt.Printf("mute led gpio: %q\n", layout.MuteLEDGPIO)
-			fmt.Printf("light sensor: %q (%s)\n", layout.LightSensor.Driver, layout.LightSensor.Attr)
+			for _, ls := range layout.LightSensors {
+				fmt.Printf("light sensor: %q (%s, %s)\n", ls.Driver, ls.Attr, ls.Bus)
+			}
 			fmt.Printf("bluetooth hci: %q\n", layout.HCI)
 			os.Exit(0)
 		case "version", "--version", "-v":
@@ -92,6 +96,8 @@ func main() {
 	}
 	log.SetOutput(os.Stdout)
 	log.Printf("EchoMuse %s starting", client.Version)
+	// Before anything dials: emOS has no netd for bionic's resolver.
+	platform.UseResolverFor(net.DefaultResolver, platform.Base())
 
 	deviceID := client.GetSerialNo()
 	log.Printf("Device ID: %s", deviceID)
@@ -133,15 +139,27 @@ func main() {
 		log.Fatalf("Failed to initialize Button controller: %v", err)
 	}
 
-	microphone, err := mic.NewMicrophone()
-	if err != nil {
-		log.Fatalf("Failed to initialize Microphone: %v", err)
+	// A board whose mics this firmware cannot read runs without them as a
+	// speaker, rather than exiting into start_server.sh's rollback: no "mic"
+	// capability, listen_state degraded with the reason, and the controller
+	// starts no turn from the button (em_button.NO_MIC).
+	var micIn pkgmic.Microphone
+	var micSub pkgmic.Subscribable
+	if microphone, err := mic.NewMicrophone(); err != nil {
+		log.Printf("[mic] %v — running without microphones", err)
+		client.SetMicUnavailable("no microphone this firmware can read — speaker only")
+	} else {
+		micIn, micSub = microphone, microphone
 	}
 
 	// AEC canceller — far end fed by the speaker's echo tap, near end run
 	// by the data client on the mono mic stream. Starts disabled; armed by
 	// applyAecConfig from env defaults below and on every config push.
-	canceller := aec.New()
+	mics := board.CurrentLayout().Mics
+	canceller := aec.NewFrame(mics.NumMics(), mics.AECFrame)
+	// Before the speaker exists: its write loop feeds the de-aliasing ring
+	// from the first period, on the side the loopback carries (#273).
+	canceller.SetRefSide(mics.EchoRefSide)
 
 	// The level tap drives the energy-reactive LED ring ("meter" pattern).
 	// The Server doesn't exist yet when the speaker starts its pump loop,
@@ -156,12 +174,15 @@ func main() {
 		log.Fatalf("Failed to initialize PCM Speaker: %v", err)
 	}
 
-	s := server.NewServer(buttonController, microphone, pcmSpeaker)
+	s := server.NewServer(buttonController, micIn, pcmSpeaker)
 	srvPtr.Store(s)
 
 	// Local duck at the device's own wake crossing, confirmed or released by
 	// the controller's duck message (OnDuck below).
 	localDuck = speaker.NewLocalDuck(pcmSpeaker.SetDuck, speaker.LocalDuckHold)
+	if benchSpeaker != nil {
+		benchSpeaker(pcmSpeaker)
+	}
 
 	buttonController.SetVolumeCallback(func(direction string) {
 		// Inert without a controller: nothing is playing to be louder or
@@ -194,9 +215,10 @@ func main() {
 
 	ctx := context.Background()
 
-	dataClient := client.NewDataClient(deviceID, microphone, pcmSpeaker, canceller)
+	dataClient := client.NewDataClient(deviceID, micSub, pcmSpeaker, canceller)
 	canceller.SetStatePath(aec.DefaultStatePath) // saved echo path: loaded on the hardware reference
-	applyAecConfig(canceller, dataClient)        // arm from env defaults before any config push
+	aec.RemoveLegacyState()
+	applyAecConfig(canceller, dataClient) // arm from env defaults before any config push
 
 	// Direction callback — update LED ring to show estimated source angle
 	dataClient.OnDirectionChanged(func(angle float64) {
@@ -349,6 +371,7 @@ func main() {
 		t := time.NewTicker(100 * time.Millisecond)
 		defer t.Stop()
 		duty := bluetooth.NewMusicDuty()
+		bleScanner.SetMusicDuty(duty)
 		for now := range t.C {
 			// Synced music (Sendspin) is music too: it streams for hours
 			// and has its own buffer, so it gets the same bursts.
@@ -364,10 +387,11 @@ func main() {
 		}
 	}()
 
-	// A 5 s hold of the action button asks to pair (client/pairing.go). The
-	// white flash says the hold registered: on a connected device nothing
-	// else changes on the ring until an admin approves.
-	pairHold := client.NewPairHold(func() {
+	// A 7 s hold of the action button asks to pair, unless the Echo is on
+	// the encrypted link (client/pairing.go, #841). The white flash says the
+	// hold registered: on a connected device nothing else changes on the
+	// ring until an admin approves.
+	pairHold := client.NewPairHold(controlClient.PairingNeeded, func() {
 		s.Flash(150, 150, 150, 400*time.Millisecond)
 		controlClient.StartPairing()
 	})
@@ -463,6 +487,9 @@ func main() {
 		// A Bluetooth link's results have nowhere to go now, and a
 		// controller that comes back starts from no links.
 		bleBridge.DropAll()
+		// The controller's duck went with the link: it will not send
+		// `duck off` for that turn, so the local duck must not wait for it.
+		localDuck.Reset()
 		// Stop any device-local animation: the controller that owned it is
 		// gone, and the pulse below would otherwise fight its ticker. Safe to
 		// repeat — StopAnim only bumps the animator generation, and the pulse
@@ -508,7 +535,7 @@ func main() {
 	// Refused — a controller answered and would not accept this device's
 	// credentials. Orange like disconnected, since it is a link problem, but
 	// alternating odd and even LEDs, so it reads differently: this one the
-	// owner can fix, by holding the action button 5 s to pair.
+	// owner can fix, by holding the action button 7 s to pair.
 	controlClient.OnRefused(func() {
 		s.StopAnim()
 		if pulseKind == "refused" {
@@ -536,6 +563,9 @@ func main() {
 				controlClient.SendLog("warn", "[board] not identified — using biscuit's layout")
 			}
 			for _, p := range layout.Problems {
+				controlClient.SendLog("warn", "[board] "+p)
+			}
+			for _, p := range pcmSpeaker.Problems() {
 				controlClient.SendLog("warn", "[board] "+p)
 			}
 		})
@@ -632,6 +662,10 @@ func main() {
 		playWakeCue(pcmSpeaker)
 	})
 
+	// Identify (#860): the dashboard asks which Echo this is, and the device
+	// takes the whole ring for its own fixed time.
+	controlClient.OnIdentify(s.Identify)
+
 	controlClient.OnSendspinToken(sendspinToken)
 
 	// Speaker flush — barge-in: cut buffered TTS the moment the controller
@@ -650,7 +684,7 @@ func main() {
 	// The depth is read at duck time rather than latched, so a config change
 	// takes effect on the next turn without a restart.
 	controlClient.OnDuck(func(on bool) {
-		localDuck.Confirm()
+		localDuck.Confirm(on)
 		if on {
 			pcmSpeaker.SetDuck(config.Get().DuckDb)
 		} else {
@@ -930,6 +964,7 @@ func collectStats() client.DeviceStats {
 	cpuC, maxC, coreLimit := thermals()
 	return client.DeviceStats{
 		AmbientLux:       als.Lux(),
+		SSH:              client.ReadSSHStatus(),
 		CPUTempC:         cpuC,
 		MaxTempC:         maxC,
 		CoresOnline:      coresOnline(),
@@ -1224,13 +1259,13 @@ func applyHardwareConfig(msg config.ConfigMessage) {
 	// meeting a controller that omits the key behaves as it always did.
 	if msg.AdcDigitalGain != nil {
 		g := strconv.Itoa(*msg.AdcDigitalGain)
-		for _, adc := range []string{"A", "B", "C", "D"} {
+		for _, adc := range board.CurrentLayout().MicADCs() {
 			mixer.Set("ADC_"+adc+" Digital Volume Control", g)
 		}
 	}
 	if msg.AdcMicpga != nil {
 		g := strconv.Itoa(*msg.AdcMicpga)
-		for _, adc := range []string{"A", "B", "C", "D"} {
+		for _, adc := range board.CurrentLayout().MicADCs() {
 			mixer.Set("ADC_"+adc+" MICPGA Volume Ctrl", g)
 		}
 	}
@@ -1267,6 +1302,9 @@ var shadowState struct {
 	mode    string
 	model   string
 	lastErr string
+	// streamSig is the streaming embedding file the running scorer was
+	// built beside (shadow.StreamFileSig), so one installed later is noticed.
+	streamSig string
 }
 
 // applyShadowConfig starts, stops or re-points on-device wake word scoring from
@@ -1293,13 +1331,20 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	}
 
 	// Already running for this model: thresholds and the mode change live.
-	if sc := dc.ShadowScorer(); sc != nil && shadowState.model == model {
+	// Unless the streaming embedding model has appeared or changed since the
+	// scorer was built (#893): the controller installs it after connect and
+	// then pushes the config, and this is where that takes effect.
+	streamSig := shadow.StreamFileSig()
+	if sc := dc.ShadowScorer(); sc != nil && shadowState.model == model &&
+		shadowState.streamSig == streamSig {
 		sc.SetThreshold(threshold)
+		sc.SetMinFrames(snap.OwwMinFrames)
 		if snap.BargeInEnabled != nil && *snap.BargeInEnabled && spk != nil {
 			sc.SetBargeThreshold(float32(snap.BargeInThreshold), speakerPlaying(spk))
 		} else {
 			sc.SetBargeThreshold(0, nil)
 		}
+		syncReplyTaps(dc, cc, spk, srv, model, threshold, false)
 		if shadowState.mode != mode {
 			shadowState.mode = mode
 			log.Printf("[shadow] mode now %q (%s)", mode, actsOnCrossings(mode))
@@ -1323,6 +1368,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		shadowState.mode, shadowState.model = mode, model
 		return
 	}
+	sc.SetMinFrames(snap.OwwMinFrames)
 	// Mirror the controller's barge-in behaviour: while the speaker is
 	// streaming its wake bar drops to bargeInThreshold, and a device scoring
 	// against the normal threshold would disagree on every barge-in.
@@ -1333,13 +1379,70 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		benchScorer(sc, spk)
 	}
 	dc.SetShadowScorer(sc)
+	syncReplyTaps(dc, cc, spk, srv, model, threshold, true)
 	shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
+	shadowState.streamSig = streamSig
 	bargeNote := "barge-in off"
 	if snap.BargeInEnabled != nil && *snap.BargeInEnabled {
 		bargeNote = fmt.Sprintf("barge-in bar %.2f", snap.BargeInThreshold)
 	}
 	log.Printf("[shadow] on-device wake word scoring (%s, threshold %.2f, %s) — %s",
 		sc.Info(), threshold, bargeNote, actsOnCrossings(mode))
+}
+
+// syncReplyTaps keeps the board's reply taps (MicArray.ReplyTaps) in step
+// with the wake scorer: present while barge-in is on, rebuilt with it, and
+// otherwise given its thresholds in place. A tap's crossing is the stream's:
+// it goes to onWakeCrossing, where a second crossing inside an open session
+// is refused.
+func syncReplyTaps(dc *client.DataClient, cc *client.ControlClient, spk *speaker.PcmSpeaker,
+	srv *server.Server, model string, threshold float32, rebuild bool) {
+	snap := config.Get().Snapshot()
+	n := board.CurrentLayout().Mics.ReplyTaps
+	if n <= 0 || spk == nil || snap.BargeInEnabled == nil || !*snap.BargeInEnabled {
+		if len(dc.TapScorers()) > 0 {
+			dc.SetTapScorers(nil, nil)
+			log.Printf("[taps] off")
+		}
+		return
+	}
+	bar := float32(snap.BargeInThreshold)
+	tune := func(sc *shadow.Scorer) {
+		sc.SetThreshold(threshold)
+		sc.SetMinFrames(snap.OwwMinFrames)
+		// Fed only while a reply plays, so always at the barge bar.
+		sc.SetBargeThreshold(bar, func() bool { return true })
+	}
+	if have := dc.TapScorers(); !rebuild && len(have) == n {
+		for _, sc := range have {
+			tune(sc)
+		}
+		return
+	}
+	var scs []*shadow.Scorer
+	for i := 0; i < n; i++ {
+		sc, err := shadow.Open(model, threshold, func(score, crossed float32, at time.Time) {
+			onWakeCrossing(cc, dc, spk, srv, score, crossed, at)
+		})
+		if err != nil {
+			log.Printf("[taps] scorer %d not started: %v", i, err)
+			for _, s := range scs {
+				s.Close()
+			}
+			dc.SetTapScorers(nil, nil)
+			return
+		}
+		tune(sc)
+		scs = append(scs, sc)
+	}
+	dc.SetTapScorers(scs, func() bool { return spk.VoiceAudible(wakeword.ScoreSpan) })
+	log.Printf("[taps] %d more microphones scored during replies", n)
+}
+
+// replyStillHeard reports whether a voice reply is queued, arriving or still
+// coming out of the speaker.
+func replyStillHeard(spk *speaker.PcmSpeaker) bool {
+	return spk.VoiceAudible(0) || time.Now().Before(spk.VoiceSoundingUntil())
 }
 
 // speakerPlaying is when the wake bar drops to bargeInThreshold: a response,
@@ -1360,6 +1463,10 @@ func speakerPlaying(spk *speaker.PcmSpeaker) func() bool {
 // benchScorer instruments a newly opened scorer; set only in bench builds
 // (trace_bench.go), nil in release.
 var benchScorer func(*shadow.Scorer, *speaker.PcmSpeaker)
+
+// benchSpeaker is handed the speaker at startup; set only in bench builds
+// (play_bench.go).
+var benchSpeaker func(*speaker.PcmSpeaker)
 
 // actsOnCrossings describes what a crossing will DO, for the log line. The
 // distinction is the whole difference between the two live modes and is not
@@ -1398,12 +1505,12 @@ func playWakeCue(spk *speaker.PcmSpeaker) {
 
 // playVolumeCue previews the newly selected device volume. PlayCue is mixed
 // after software volume (so wake sounds can stay absolute), therefore these
-// samples carry the device-volume gain themselves.
+// samples carry the device-volume gain themselves, under the law in force.
 func playVolumeCue(spk *speaker.PcmSpeaker, level int) {
 	if spk == nil {
 		return
 	}
-	spk.PlayCue(cue.VolumeCue(speakerRate, speaker.VolumeGain(level)))
+	spk.PlayCue(cue.VolumeCue(speakerRate, spk.CueGain(level)))
 }
 
 // speakerRate mirrors the speaker binding's rate, declared here so this file
@@ -1484,11 +1591,17 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 		}
 	}
 	// Duck with the ring, not a round trip later. Music only: a reply being
-	// barged over is cut by the controller's speaker_flush, not ducked.
+	// barged over is cut, not ducked.
 	if spk != nil && localDuck != nil && spk.MusicAudible(0) {
 		localDuck.Start(config.Get().DuckDb)
 	}
 	barge := spk != nil && spk.VoiceAudible(wakeword.ScoreSpan)
+	// Cut only a reply still to be heard: queued, arriving or playing out.
+	// barge stays true for ScoreSpan after the reply ends (the model's window
+	// still holds it), and a cut there flushed a silent speaker.
+	if listen.CutReplyOnBarge(spk, barge && replyStillHeard(spk), config.Get().Snapshot().BargeInEnabled) {
+		log.Printf("[listen] barge %.3f over the reply — cut here", score)
+	}
 	level, peak, ok := dc.WakeLevel(at)
 	var lv *client.WakeLevel
 	if ok {
@@ -1504,6 +1617,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 func syncListenState(dc *client.DataClient, cc *client.ControlClient, force bool) {
 	snap := config.Get().Snapshot()
 	state, reason := listen.Resolve(
+		client.MicUnavailable(),
 		snap.OwwOnDevice == config.OnDeviceOn,
 		cc.HasFeature(client.FeatureListenSession),
 		dc.ShadowScorer() != nil,
@@ -1520,6 +1634,7 @@ func applyBleConfig(scanner *bluetooth.Scanner, bridge *bluetooth.Bridge) {
 	snap := config.Get().Snapshot()
 	proxy := snap.BleProxyEnabled != nil && *snap.BleProxyEnabled
 	scanner.SetEnabled(proxy)
+	sendspinProxy(scanner.Enabled())
 	// Connections live inside the scan session, so they need the proxy on.
 	bridge.SetEnabled(proxy && snap.BleProxyConnections != nil && *snap.BleProxyConnections)
 }

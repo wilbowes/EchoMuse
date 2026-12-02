@@ -71,7 +71,7 @@ func (c *Canceller) micsPath() string { return c.statePath + ".mics" }
 
 func (c *Canceller) exportMicsLocked() ([]byte, error) {
 	out := append([]byte(micsMagic), 0, 0)
-	binary.LittleEndian.PutUint16(out[len(micsMagic):], NumMics)
+	binary.LittleEndian.PutUint16(out[len(micsMagic):], uint16(len(c.micStates)))
 	for _, st := range c.micStates {
 		b, err := c.exportStateLocked(st)
 		if err != nil {
@@ -87,11 +87,11 @@ func (c *Canceller) importMicsLocked(b []byte) error {
 	if len(b) < len(micsMagic)+2 || string(b[:len(micsMagic)]) != micsMagic {
 		return errors.New("aec: not a set of saved echo paths")
 	}
-	if n := binary.LittleEndian.Uint16(b[len(micsMagic):]); n != NumMics {
+	if n := binary.LittleEndian.Uint16(b[len(micsMagic):]); int(n) != len(c.micStates) {
 		return errors.New("aec: saved for a different number of microphones")
 	}
 	b = b[len(micsMagic)+2:]
-	var parts [NumMics][]byte
+	parts := make([][]byte, len(c.micStates))
 	for i := range parts {
 		if len(b) < 4 {
 			return errors.New("aec: saved echo paths are truncated")
@@ -131,7 +131,7 @@ func (c *Canceller) loadMicsLocked() {
 		log.Printf("[aec] saved per-microphone echo paths refused, starting cold: %v", err)
 		return
 	}
-	log.Printf("[aec] loaded the saved echo paths for %d microphones (%d bytes)", NumMics, len(b))
+	log.Printf("[aec] loaded the saved echo paths for %d microphones (%d bytes)", len(c.micStates), len(b))
 }
 
 // maybeSaveMicsLocked is maybeSaveLocked for the per-microphone paths, on
@@ -188,8 +188,32 @@ func writeState(path string, b []byte, attDb float64) {
 }
 
 // DefaultStatePath is where the device keeps the saved echo path, beside
-// the other files that outlive a process and an OTA.
-const DefaultStatePath = "/data/local/etc/echomuse/aec_echo_path.bin"
+// the other files that outlive a process and an OTA. It is versioned: a
+// path saved before 2026-10-18 was learnt against the aliased ch8
+// (dealias.go) and with the mics 6dB hotter (no headroom before the
+// canceller), so loaded it starts worse than cold, and it is rewritten at
+// most once a day. v3 (2026-11-17) is the 1280-sample frame and 80ms tail,
+// which a v2 header refuses anyway; the new name leaves the v2 file where it
+// is, valid for the firmware in the other A/B slot, so a rollback keeps its
+// learnt path instead of starting cold. It is never loaded from here.
+const DefaultStatePath = "/data/local/etc/echomuse/aec_echo_path.v3.bin"
+
+// legacyStatePaths are earlier saved paths, never loaded and removed at start.
+var legacyStatePaths = []string{
+	"/data/local/etc/echomuse/aec_echo_path.bin",
+	"/data/local/etc/echomuse/aec_echo_path.bin.mics",
+}
+
+// RemoveLegacyState deletes saved paths an earlier firmware wrote.
+func RemoveLegacyState() { removeStates(legacyStatePaths) }
+
+func removeStates(paths []string) {
+	for _, p := range paths {
+		if err := os.Remove(p); err == nil {
+			log.Printf("[aec] removed %s (saved before the reference was de-aliased)", p)
+		}
+	}
+}
 
 // exportMicsForTest and importMicsForTest take the lock the Locked forms
 // expect; nothing in the firmware needs them outside a test.

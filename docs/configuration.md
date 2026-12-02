@@ -83,18 +83,17 @@ the fleet defaults will not affect it. The save succeeds either way, so the
 symptom is a control that appears to do nothing at all.
 
 ### Equalizer (8 faders + presets)
-Shapes the tone of the voice responses, like the EQ on a stereo. The Dot's
-little speaker is boomy and dull by default.
+Shapes the tone of everything the speaker plays. On firmware with the new
+sound, the Echo already corrects its own speaker, so **Flat** is the
+recommended setting and the presets lean it one way:
 
-- **Flat** — no shaping.
-- **Clarity** — boosts the upper-mid frequencies where speech intelligibility
-  lives. Good default for voice.
-- **Warmth** — gentle low-mid lift, softer top. Nicer for music-ish content.
+- **Flat**: the Echo's own voicing, no extra shaping.
+- **Warm**: more body, softer top.
+- **Clear**: leaner low end, more presence.
 - Drag any fader for a custom curve.
 
-### Speech boost
-An extra presence bump for spoken responses. Try it if responses sound
-muffled from across the room.
+Upgrading resets the old **Speech** and **Music** presets to Flat, because
+on the new sound they would boost the bass twice. A custom curve is kept.
 
 ### Response level
 Sets spoken responses relative to the device's normal volume: **Low** keeps
@@ -223,10 +222,16 @@ longer includes a stretch that only distorted. Nothing changed about how
 loud it actually is. If you have an automation with a volume threshold in
 it, check that threshold.
 
-The physical buttons step about 4dB per press across the audible range,
-rather than spending presses near the bottom of a scale where nothing is
-audible — silencing the device is the mute button's job. The cyan ring
-spans that same range, so a press always moves it.
+The physical buttons step 1dB per press across the audible range, 35
+presses from barely audible to full, rather than spending presses near the
+bottom of a scale where nothing is audible — silencing the device is the mute
+button's job. The cyan ring spans that same range in 36 states, three
+brightnesses for each of its 12 lights, so every press moves it by one.
+
+Home Assistant's percentage covers the same range: 0% is silent, 1% is the
+quietest button step and 100% the loudest, and every percentage lands on a
+button step, so a volume set from Home Assistant shows the same ring as the
+presses that reach it. Music Assistant over Sendspin uses the same scale.
 
 **Volume button sound** plays a short, low beep with a quick decay at the newly
 selected volume when you change it with the Dot's physical buttons while the
@@ -280,8 +285,8 @@ Home Assistant only reads a satellite's wake word configuration when it
 connects, so the controller drops and remakes that connection to make the new
 name show up. It takes a few milliseconds, but during it **every entity for
 that device goes unavailable and comes straight back** — the voice assistant,
-the media player, the action button, the ambient light sensor and the
-Microphone Muted sensor.
+the media player, the action button, the ambient light and temperature
+sensors and the Microphone Muted sensor.
 
 That matters if you have an automation using a **state trigger** on any of
 them: coming back online is a state change, and the automation will fire. The
@@ -366,7 +371,9 @@ short replies and it did not survive long ones: asking for a story, the
 assistant's own narration scored up to 0.18 and interrupted itself
 mid-sentence. Continuous speech simply offers more chances to briefly sound
 like a wake word. Two consecutive detections are now required as well, which
-is what makes a single stray frame harmless.
+is what makes a single stray frame harmless. One detection at the normal wake
+threshold still counts on its own: under the echo a real wake word often
+reaches it for a single frame, and the reply alone does not.
 
 If a response ever cuts itself off, raise this. If interrupting stops working,
 lower it — but check whether AEC is on first, since that is the more common
@@ -913,12 +920,57 @@ These are set once, on the server, and need a controller restart to change:
 | `DB_PATH` | Where the database is kept. The device certificates and recordings are stored beside it. The published image defaults to `/app/data/echomuse.db`, the folder the compose files mount, so it survives an update with or without a `.env`. Bare-metal installs should set it. |
 | `OWW_MODEL` / `OWW_THRESHOLD` | Startup defaults for wake word/sensitivity — the dashboard values override these. |
 | `DEVICE_APPROVAL` | `strict` (you approve every new device — recommended) or `auto`. |
-| `SERVER_TLS_PORT` | Encrypted device link (wss) port — default 8770, `0` disables. Don't set `0` once Echoes are paired: an Echo holding credentials will not fall back to the plain link. Devices switch to it automatically once they hold credentials: from the wizard, from approving a new device, or from pairing (hold the Echo's action button 5 s, then **Approve pairing**). |
+| `SERVER_TLS_PORT` | Encrypted device link (wss) port — default 8770, `0` disables. Don't set `0` once Echoes are paired: an Echo holding credentials will not fall back to the plain link. Devices switch to it automatically once they hold credentials: from the wizard, from approving a new device, or from pairing (hold the Echo's action button 7 s, or 5 s on firmware before v2.19.0, then **Approve pairing**). |
 | `REQUIRE_DEVICE_TLS` | Set to `1` **only after every device shows "wss (TLS)"** on its Status tab — from then on the controller rejects unencrypted or tokenless device connections. |
 | `EM_EXTRA_CA_CERT` | Path to a PEM CA certificate to trust — needed if Home Assistant, or a media server you stream from, is served over HTTPS with your own internal certificate authority. See below. |
 | `EM_TTS_WAIT_TIMEOUT` | Seconds to wait for Home Assistant's reply to begin before giving up on the turn — default 30, at most 120. Raise it if your conversation agent uses tools and needs longer. The add-on has the same setting as **Reply wait (seconds)**. |
+| `EM_OWW_RUNTIME_DIR` | Run from source only: the folder holding the ARM ONNX Runtime and models the controller installs on each Echo for on-device wake word. The image keeps them in `/app/models/oww_runtime`, which a source install does not have. Not used by the image or the add-on. |
 
 See `.env.example` for the complete list with comments.
+
+### Single sign-on (OpenID Connect)
+
+The dashboard can sign people in through an OpenID Connect provider such as
+Authentik, Keycloak or Authelia, instead of (or alongside) its own
+passwords. Roles follow group membership at the provider, and an account is
+created the first time someone signs in.
+
+Set these on the controller, and restart it:
+
+| Setting | What it is |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer URL, which has a `/.well-known/openid-configuration` beneath it. Must be `https` (plain `http` only for `localhost`). Setting it turns single sign-on on. |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | The client you registered for EchoMuse. Register it as a confidential client using the authorization-code flow. |
+| `OIDC_REDIRECT_URI` | `https://<where you open the dashboard>/api/auth/oidc/callback`. Register exactly this at the provider. |
+| `OIDC_ADMIN_GROUPS` | Comma-separated group names whose members become **admin**. |
+| `OIDC_READONLY_GROUPS` | Comma-separated group names whose members become **read-only**. |
+| `OIDC_GROUPS_CLAIM` | The ID token claim that lists a person's groups. Default `groups`. |
+| `OIDC_SCOPES` | Default `openid profile email groups`. |
+| `OIDC_PASSWORD_LOGIN` | `false` removes the password form and refuses password sign-in. Default `true`. |
+| `OIDC_SESSION_HOURS` | How long a single sign-on session lasts. Default 12. A change to someone's groups takes effect when their session next signs in, so this is the longest a removed person keeps access. |
+| `OIDC_BUTTON_LABEL` | The text on the sign-in button. Default "Sign in with SSO". |
+
+What to know before turning it on:
+
+- **A person in none of the listed groups cannot sign in.** There is no
+  default role. Removing someone from the group at the provider is how you
+  remove their access.
+- **An admin group wins** over a read-only group when someone is in both.
+- **The role is set by the provider at every sign-in.** It cannot be edited
+  on the Users tab for these accounts, which are marked "SSO".
+- **Accounts are tied to the provider's stable user id**, not the name, so a
+  rename at the provider does not create a second account.
+- **Keep a local admin.** Leave `OIDC_PASSWORD_LOGIN` on, or at least keep one
+  password account, until you have signed in by single sign-on and seen it
+  work. If the provider is down, that account is the way back in, but only
+  while `OIDC_PASSWORD_LOGIN` is on. With it `false`, the way back is to
+  unset it (or `OIDC_ISSUER`) and restart the controller.
+- **Start sign-in from the address in `OIDC_REDIRECT_URI`.** The browser is
+  sent back to exactly that host, and the cookie that ties the return trip to
+  the sign-in belongs to the host you started from. Starting from a different
+  address (the controller's bare LAN IP, say) ends in "That sign-in expired".
+- A half-set configuration is logged and ignored, so a typo leaves you with
+  the password form rather than locked out.
 
 ### Encrypted device link
 

@@ -32,7 +32,7 @@ permissions:
 jobs:
   scan-image:
     name: Scan published controller image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -52,6 +52,14 @@ jobs:
       # Runs even when the step above failed — the findings are the reason
       # this workflow exists, so they must reach the Security tab rather than
       # only the run log, where nobody goes looking.
+      #
+      # The Security tab gets the same scope as the gate: HIGH/CRITICAL with a
+      # fix. Trivy's SARIF ignores `severity` unless limit-severities-for-sarif
+      # is set, so this step uploaded every severity, fixed or not: 2,464 open
+      # alerts on 2026-12-02, ~540 distinct CVEs in 117 Debian packages (one
+      # CVE per binary package of a source, so ffmpeg's nine count nine times),
+      # 6 with a fix, all pip. A tab nobody can act on hides the one alert
+      # that needs acting on. The whole picture is the artifact below.
       - name: Scan again for SARIF
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -60,7 +68,28 @@ jobs:
           image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller:latest
           format: sarif
           output: trivy-results.sarif
-          severity: MEDIUM,HIGH,CRITICAL
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+
+      # Every severity, fixed or not, kept with the run: what reachability
+      # reviews (unfixed criticals) and image-slimming work read from.
+      - name: Scan again, everything, for the record
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller:latest
+          format: json
+          output: trivy-full.json
+
+      - name: Keep the full report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-full
+          path: trivy-full.json
+          retention-days: 90
 
       # Code scanning upload is free on public repositories. It is
       # continue-on-error so that losing the upload never hides the scan
@@ -68,7 +97,7 @@ jobs:
       - name: Upload results to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image

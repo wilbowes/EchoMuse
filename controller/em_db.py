@@ -62,6 +62,10 @@ DEFAULT_DEVICE_CONFIG = {
     # Wake training samples are opt-in; candidates and triggers are saved for admin review.
     "wakeClipCapture":  False,
     "wakeClipMinScore": 0.20,
+    # How many of those clips each device keeps. Retention is disk usage on
+    # the controller, so the count is configurable but clamped (10-500,
+    # em_wake_samples.KEEP_MIN/MAX) — 50 matches KEEP_PER_DEVICE, the default.
+    "wakeClipKeep":     50,
     "adcDigitalGain":   88,
     "adcMicpga":        40,
     # micGainDb: fixed digital gain (dB) the device applies to the full
@@ -357,6 +361,10 @@ DEFAULT_DEVICE_CONFIG = {
     #
     # emOS only, like the password beside it.
     "consoleTimeoutMin": 0,
+    # emOS SSH for ONE Echo and its Ed25519 keys; never fleet-inherited
+    # (em_config_sections.DEVICE_KEYS), written by POST /api/devices/{id}/ssh.
+    "sshEnabled": False,
+    "sshAuthorizedKeys": "",
     # controllerEndpoints: addresses an Echo dials before mDNS, in order —
     # [{host, port, tlsPort}]. Fleet-only (em_config_sections.FLEET_KEYS);
     # delivered as a file, not by the config push (em_endpoints). Empty =
@@ -504,7 +512,7 @@ MIGRATIONS: list[str] = [
     # ── v5 — persistent activity stats ────────────────────────────────────────
     #
     # turns: one row per voice turn (wake/button/barge-in/continuation),
-    # written at turn completion from the TurnTrace in em_esphome. Survives
+    # written at turn completion from the TurnTrace in em_turn_record. Survives
     # controller and device restarts — the in-memory Device.turn_history is
     # hydrated from here on connect. trigger_type not "trigger": TRIGGER is
     # an SQLite keyword. underruns/playback_periods arrive asynchronously
@@ -903,8 +911,8 @@ MIGRATIONS: list[str] = [
     # collapsed to the same address and Home Assistant treated two Echoes as
     # one, overwriting the first (#212, found by @lennart24 in #217):
     #
-    #     G090LF1180440C9K -> 090F1180440C9 -> 90:F1:18:04:40:C9
-    #     G090LF1180440C9R -> 090F1180440C9 -> 90:F1:18:04:40:C9
+    #     G090LF9920110C9K -> 090F9920110C9 -> 90:F9:92:01:10:C9
+    #     G090LF9920110C9R -> 090F9920110C9 -> 90:F9:92:01:10:C9
     #
     # And because it was a function, changing it to fix that would have
     # changed EVERY device's identity, orphaning every HA device row and the
@@ -1149,6 +1157,46 @@ MIGRATIONS: list[str] = [
 
     UPDATE system_config SET value = '31' WHERE key = 'schema_version';
     """,
+
+    # v32 — the old EQ presets on top of the stock-sound voicing (#229).
+    # Speech and Music were partial driver corrections; firmware with the
+    # profile corrects the driver itself, so either would stack another
+    # +4-8dB at 250Hz on it. The work is in _fixup_v32.
+    """
+    UPDATE system_config SET value = '32' WHERE key = 'schema_version';
+    """,
+
+    # v33 — whether the boot before this one ended cleanly, from the emOS
+    # kernel log it saved (em_crashlog.is_clean). MediaTek reports every
+    # software restart as wdt_by_pass_pwk, so the boot reason alone cannot
+    # tell an ordinary reboot from a watchdog reset; this can. 1 clean, 0 not,
+    # NULL never examined (FireOS, older init, a log already handled before
+    # this column existed).
+    """
+    ALTER TABLE device_boots ADD COLUMN prev_clean INTEGER;
+
+    UPDATE system_config SET value = '33' WHERE key = 'schema_version';
+    """,
+
+    # v34 — OpenID Connect identity on a user row.
+    #
+    # Keyed on (issuer, subject), never on the name: names are editable at the
+    # provider, and keying on one would hand a renamed user a fresh account,
+    # or hand somebody else's account to whoever took the old name. The issuer
+    # is part of the key because `sub` is only unique within one provider.
+    #
+    # NULL for every account that is not an OIDC sign-in, which is every
+    # account that existed before this migration. The unique index is partial
+    # for the reason v18's is: it costs local accounts nothing.
+    #
+    # The DDL is in _fixup_v34 rather than here because it must be idempotent:
+    # builds of this change made before upstream claimed v32 and v33 shipped it
+    # under those numbers, so a database from one of those already has the
+    # columns. SQLite has no
+    # ADD COLUMN IF NOT EXISTS.
+    """
+    UPDATE system_config SET value = '34' WHERE key = 'schema_version';
+    """,
 ]
 
 # Post-migration fixups that need Python rather than SQL. Keyed by the schema
@@ -1270,8 +1318,67 @@ def _fixup_v25(conn) -> None:
         (json.dumps(cfg),))
 
 
+# The two presets the dashboard offered before the stock-sound voicing.
+_OLD_EQ_PRESETS = ([0, 4, 2, 0, -2, -5, 0, 0], [0, 8, 3, 0, -3, -6, 0, 0])
+
+
+def _reset_old_eq(cfg: dict) -> bool:
+    """Flatten an exact old preset and turn Speech boost off; True if changed."""
+    changed = False
+    bands = cfg.get("eqBands")
+    if (isinstance(bands, list) and len(bands) == 8
+            and all(isinstance(b, (int, float)) for b in bands)
+            and [float(b) for b in bands] in [[float(x) for x in p] for p in _OLD_EQ_PRESETS]):
+        cfg["eqBands"] = [0.0] * 8
+        changed = True
+    if cfg.get("eqLoudness") is True:
+        cfg["eqLoudness"] = False
+        changed = True
+    return changed
+
+
+def _fixup_v32(conn) -> None:
+    """
+    Reset the old Speech/Music presets to Flat and Speech boost to off, per
+    device and fleet. A custom curve is the owner's choice and is left alone,
+    as is a config that will not parse. Speech boost has no control any more,
+    so a stored True could never be turned off.
+    """
+    for row in conn.execute("SELECT device_id, config FROM devices").fetchall():
+        try:
+            cfg = json.loads(row["config"] or "{}") or {}
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(cfg, dict) and _reset_old_eq(cfg):
+            conn.execute("UPDATE devices SET config = ? WHERE device_id = ?",
+                         (json.dumps(cfg), row["device_id"]))
+    row = conn.execute(
+        "SELECT value FROM system_config WHERE key = 'global_device_config'").fetchone()
+    if not row:
+        return
+    try:
+        cfg = json.loads(row["value"] or "{}") or {}
+    except (json.JSONDecodeError, TypeError):
+        return
+    if isinstance(cfg, dict) and _reset_old_eq(cfg):
+        conn.execute(
+            "UPDATE system_config SET value = ? WHERE key = 'global_device_config'",
+            (json.dumps(cfg),))
+
+
+def _fixup_v34(conn) -> None:
+    """Add the OIDC identity columns and their index, unless already there."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    for column in ("oidc_issuer", "oidc_subject"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_identity "
+        "ON users(oidc_issuer, oidc_subject) WHERE oidc_subject IS NOT NULL")
+
+
 _MIGRATION_FIXUPS = {11: _fixup_v11, 19: _fixup_v19, 24: _fixup_v24,
-                     25: _fixup_v25}
+                     25: _fixup_v25, 32: _fixup_v32, 34: _fixup_v34}
 
 # ─── Connection management ────────────────────────────────────────────────────
 
@@ -1308,6 +1415,28 @@ def init(path: str = "echomuse.db") -> None:
     _conn.commit()
     _migrate(_conn)
     log.info("Database ready")
+
+
+def close() -> None:
+    """
+    Fold the WAL back into the database and close it, at shutdown.
+
+    A kill does not need this to stay intact (WAL replays on the next open),
+    but it leaves echomuse.db complete on its own, so a copy of just that file
+    (a backup, a move to another host) has every write in it. Safe to call
+    twice; any db call after it fails the init assertion.
+    """
+    global _conn
+    with _db_lock:
+        if _conn is None:
+            return
+        try:
+            _conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error as e:
+            log.warning(f"WAL checkpoint at shutdown failed: {e}")
+        _conn.close()
+        _conn = None
+    log.info("Database closed")
 
 
 @contextmanager
@@ -1434,10 +1563,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         version = current + i + 1
         log.info(f"Applying migration v{version}")
         try:
-            conn.executescript(sql)
-            # Some migrations need data work that SQL cannot express (e.g.
-            # pruning JSON config against the section map). Runs inside the
-            # same transaction as its DDL so a failure rolls both back.
+            # One transaction for the SQL and its fixup (data work SQL cannot
+            # express). executescript() autocommits unless the script BEGINs:
+            # a failure kept half a migration, re-run into "duplicate column".
+            conn.executescript("BEGIN;\n" + sql)
             fixup = _MIGRATION_FIXUPS.get(version)
             if fixup is not None:
                 fixup(conn)
@@ -1803,6 +1932,17 @@ def record_boot(device_id: str, boot_id: str, firmware_ver: Optional[str],
         )
 
 
+def set_boot_prev_clean(device_id: str, boot_id: str, clean: bool) -> None:
+    """Record whether the boot before `boot_id` ended cleanly. The row exists
+    once the register message was written; if it does not, nothing is
+    recorded, and the boot reason stands alone."""
+    with _tx() as conn:
+        conn.execute(
+            "UPDATE device_boots SET prev_clean = ? WHERE device_id = ? AND boot_id = ?",
+            (1 if clean else 0, device_id, boot_id),
+        )
+
+
 def record_wear(device_id: str, day: str, values: tuple) -> None:
     """Upsert the day's eMMC reading: the latest reading of the day wins."""
     with _tx() as conn:
@@ -1825,7 +1965,8 @@ def latest_health() -> dict[str, dict]:
     """Each device's latest boot and latest wear reading merged into one dict,
     keyed by device_id: one pass for the device list, not a query per device."""
     out: dict[str, dict] = {}
-    for r in _q("""SELECT b.device_id, b.first_seen AS boot_at, b.boot_reason, b.firmware_ver
+    for r in _q("""SELECT b.device_id, b.first_seen AS boot_at, b.boot_reason, b.firmware_ver,
+                          b.prev_clean
                    FROM device_boots b
                    JOIN (SELECT device_id, MAX(first_seen) AS t FROM device_boots
                          GROUP BY device_id) m
@@ -1895,6 +2036,23 @@ def _clamp_wake_sample_minimum(config: dict, where: str) -> dict:
     return {**config, "wakeClipMinScore": fixed}
 
 
+def _clamp_wake_clip_keep(config: dict, where: str) -> dict:
+    """Keep the retention count in em_wake_samples' [KEEP_MIN, KEEP_MAX]
+    range. Retention is disk usage on the controller and the clips are
+    speech recorded in someone's home: the count is configurable, the
+    bound is not."""
+    value = config.get("wakeClipKeep")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return config
+    fixed = max(em_wake_samples.KEEP_MIN,
+                min(em_wake_samples.KEEP_MAX, int(value)))
+    if fixed == value:
+        return config
+    log.warning(f"[db] {where}: wakeClipKeep {value} outside "
+                f"[{em_wake_samples.KEEP_MIN}, {em_wake_samples.KEEP_MAX}]; storing {fixed}")
+    return {**config, "wakeClipKeep": fixed}
+
+
 def set_device_config(device_id: str, config: dict) -> None:
     """
     Persist updated config for a device.
@@ -1902,7 +2060,9 @@ def set_device_config(device_id: str, config: dict) -> None:
     The caller is responsible for immediately pushing the config to the
     live device over the control WebSocket if it is currently connected.
     """
-    config = _clamp_wake_sample_minimum(_clamp_wake_threshold(config, device_id), device_id)
+    config = _clamp_wake_clip_keep(
+        _clamp_wake_sample_minimum(_clamp_wake_threshold(config, device_id), device_id),
+        device_id)
     with _tx() as conn:
         conn.execute(
             "UPDATE devices SET config = ? WHERE device_id = ?",
@@ -1995,7 +2155,7 @@ def get_global_device_config_raw() -> dict:
     The stored fleet config with defaults NOT underlaid — i.e. exactly the
     keys an operator has persisted.
 
-    Used by the config-clobber guard (em_api._dropped_keys). The guard must
+    Used by the config-clobber guard (em_device_config.dropped_keys). The guard must
     compare against what is really stored: if it compared against the
     defaults-underlaid view, a controller upgrade that introduces a new
     default key would make every save from an already-open dashboard tab
@@ -2013,7 +2173,9 @@ def get_global_device_config_raw() -> dict:
 
 def set_global_device_config(config: dict) -> None:
     """Persist updated fleet-wide default device config."""
-    config = _clamp_wake_sample_minimum(_clamp_wake_threshold(config, "fleet"), "fleet")
+    config = _clamp_wake_clip_keep(
+        _clamp_wake_sample_minimum(_clamp_wake_threshold(config, "fleet"), "fleet"),
+        "fleet")
     with _tx() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO system_config (key, value) VALUES ('global_device_config', ?)",
@@ -2046,7 +2208,8 @@ def set_device_config_sections(device_id: str, section_ids) -> list:
     use_global_config is kept in step as the compat view for older readers.
     """
     sections = em_config_sections.normalise(section_ids)
-    kept = em_config_sections.keys_for(sections) | em_config_sections.STATE_KEYS
+    kept = (em_config_sections.keys_for(sections) | em_config_sections.STATE_KEYS
+            | em_config_sections.DEVICE_KEYS)
     stored = get_device_config(device_id)
     pruned = {k: v for k, v in stored.items() if k in kept}
     with _tx() as conn:
@@ -2733,8 +2896,24 @@ def get_wake_counters(device_id: str, since: float) -> list[sqlite3.Row]:
     )
 
 
+def _effective_wake_clip_keep(device_id: str) -> int:
+    """The retention bound that prunes this device's samples: wakeClipKeep
+    from the effective config (fleet-inherited, device-overridden), clamped —
+    a value stored before the clamps existed, or by any path that skips them,
+    must not become an unbounded retention."""
+    value = get_effective_device_config(device_id).get("wakeClipKeep")
+    try:
+        return max(em_wake_samples.KEEP_MIN,
+                   min(em_wake_samples.KEEP_MAX, int(value)))
+    except (TypeError, ValueError):
+        return em_wake_samples.KEEP_PER_DEVICE
+
+
 def insert_wake_sample(device_id: str, rec: dict) -> int:
     """Persist metadata for one already-written wake sample; prune by id."""
+    # Read before the write transaction: _tx holds _db_lock for its whole
+    # body and the config read takes the same non-reentrant lock.
+    keep = _effective_wake_clip_keep(device_id)
     with _tx() as conn:
         cur = conn.execute(
             """INSERT INTO wake_samples
@@ -2749,7 +2928,7 @@ def insert_wake_sample(device_id: str, rec: dict) -> int:
         expired = conn.execute(
             """SELECT id, audio_file FROM wake_samples WHERE device_id = ?
                ORDER BY id DESC LIMIT -1 OFFSET ?""",
-            (device_id, em_wake_samples.KEEP_PER_DEVICE),
+            (device_id, keep),
         ).fetchall()
         if expired:
             # Unlink before deleting metadata. If the process stops during
@@ -3170,20 +3349,59 @@ def create_ha_user(ha_user_id: str, username: str, role: str) -> int:
     """
     now = _now()
     with _tx() as conn:
-        base = username
-        suffix = 1
-        while conn.execute(
-            "SELECT 1 FROM users WHERE username = ?", (base,)
-        ).fetchone() is not None:
-            suffix += 1
-            base = f"{username}-{suffix}"
         cur = conn.execute(
             """
             INSERT INTO users (username, password_hash, role, created_at,
                                ha_user_id)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (base, HA_USER_PASSWORD_SENTINEL, role, now, ha_user_id),
+            (_unused_username(conn, username), HA_USER_PASSWORD_SENTINEL,
+             role, now, ha_user_id),
+        )
+        return cur.lastrowid
+
+
+def _unused_username(conn: sqlite3.Connection, username: str) -> str:
+    """`username`, or `username-2`, `-3`… — never an existing account's name,
+    so two people with one display name are never merged onto one row."""
+    candidate = username
+    suffix = 1
+    while conn.execute(
+        "SELECT 1 FROM users WHERE username = ?", (candidate,)
+    ).fetchone() is not None:
+        suffix += 1
+        candidate = f"{username}-{suffix}"
+    return candidate
+
+
+def get_user_by_oidc(issuer: str, subject: str) -> Optional[sqlite3.Row]:
+    """Return the user linked to an OpenID Connect identity, or None."""
+    return _q1(
+        "SELECT * FROM users WHERE oidc_issuer = ? AND oidc_subject = ?",
+        (issuer, subject),
+    )
+
+
+def create_oidc_user(issuer: str, subject: str, username: str, role: str) -> int:
+    """
+    Insert a user authenticated by an OpenID Connect provider; return its id.
+
+    Like create_ha_user, the account has no password: the stored hash is the
+    sentinel no bcrypt check can match, so it cannot be used on the password
+    form even if the provider is later switched off.
+    """
+    if role not in ("admin", "readonly"):
+        raise ValueError(f"unknown role: {role!r}")
+    now = _now()
+    with _tx() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, role, created_at,
+                               oidc_issuer, oidc_subject)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (_unused_username(conn, username), HA_USER_PASSWORD_SENTINEL,
+             role, now, issuer, subject),
         )
         return cur.lastrowid
 
@@ -3274,10 +3492,11 @@ def ha_admin_count() -> int:
 
 # ─── Sessions ─────────────────────────────────────────────────────────────────
 
-def create_session(token: str, user_id: int, expiry_days: int = 30) -> None:
+def create_session(token: str, user_id: int, expiry_days: float = 30) -> None:
     """Insert a new session row."""
     now = _now()
-    expires = now + expiry_days * 86400
+    # A float so a provider-governed session can be hours long, not whole days.
+    expires = int(now + expiry_days * 86400)
     with _tx() as conn:
         conn.execute(
             """
@@ -3306,6 +3525,13 @@ def delete_session(token: str) -> None:
     """Delete a session (logout)."""
     with _tx() as conn:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+def delete_user_sessions(user_id: int) -> int:
+    """End every session a user holds. Returns how many were deleted."""
+    with _tx() as conn:
+        return conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?", (user_id,)).rowcount
 
 
 def prune_sessions() -> int:

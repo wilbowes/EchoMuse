@@ -1,6 +1,7 @@
 package server
 
 import (
+	"golang.org/x/sys/unix"
 	"log"
 	"math"
 	"sync"
@@ -8,11 +9,11 @@ import (
 	"time"
 
 	internalLed "github.com/wilbowes/EchoMuse/internal/bindings/led"
+	"github.com/wilbowes/EchoMuse/pkg/board"
 	"github.com/wilbowes/EchoMuse/pkg/buttons"
 	"github.com/wilbowes/EchoMuse/pkg/led"
 	"github.com/wilbowes/EchoMuse/pkg/mic"
 	"github.com/wilbowes/EchoMuse/pkg/speaker"
-	"golang.org/x/sys/unix"
 )
 
 // ledMode controls which subsystem currently owns the LED ring.
@@ -59,6 +60,10 @@ type Server struct {
 	flash   flashState
 	flashMu sync.Mutex
 
+	// identify is the ring's top layer (identify.go).
+	identify   identifyState
+	identifyMu sync.Mutex
+
 	// audioLevel holds the live speaker RMS as float64 bits — written by
 	// the speaker's ALSA pump via SetAudioLevel, read by the meter anim.
 	audioLevel atomic.Uint64
@@ -84,19 +89,12 @@ func NewServer(buttonController buttons.Controller, microphone mic.Microphone, s
 		speaker:          speaker,
 	}
 
-	// Volume controller uses a getter so it handles the nil-during-boot window safely
-	server.volume = newVolumeController(func() led.Controller {
-		server.ledMu.Lock()
-		defer server.ledMu.Unlock()
-		return server.ledController
-	})
+	// Volume controller uses a getter so it handles the nil-during-boot window
+	// safely. Painters get the ring behind the identify gate (identify.go).
+	server.volume = newVolumeController(server.gatedLED)
 
 	// Mute controller — same LED getter pattern
-	server.mute = newMuteController(func() led.Controller {
-		server.ledMu.Lock()
-		defer server.ledMu.Unlock()
-		return server.ledController
-	}, nil)
+	server.mute = newMuteController(server.gatedLED, nil)
 
 	// Give volume controller access to mute state so it can restore the red ring
 	server.volume.isMuted = func() bool {
@@ -365,6 +363,18 @@ func (s *Server) LEDModeSystem() { s.SetLEDMode(ledModeSystem) }
 func (s *Server) LEDModeDirection() { s.SetLEDMode(ledModeDirection) }
 
 // SetDirectionLEDs overlays a direction marker onto the current LED ring state.
+// ringLEDFor is the LED nearest angleDeg on a 12-LED ring whose LED 0 sits at
+// led0 degrees, both clockwise from 12 o'clock. Biscuit's LEDs sit on the
+// hours (240); the Dot 3's straddle them (195), so a microphone on the hour
+// lands halfway and takes the LED clockwise of it, its neighbour lit beside.
+func ringLEDFor(angleDeg, led0 float64) int {
+	i := int(math.Floor((angleDeg-led0)/30+0.5)) % 12
+	if i < 0 {
+		i += 12
+	}
+	return i
+}
+
 func (s *Server) SetDirectionLEDs(angleDeg float64) {
 	if angleDeg < 0 {
 		return
@@ -372,7 +382,7 @@ func (s *Server) SetDirectionLEDs(angleDeg float64) {
 	// Same paint suppressions as SetLEDs: the volume arc owns the ring for
 	// its display window, the mute ring is device-sovereign, and a flash
 	// holds it briefly.
-	if s.volume.DisplayActive() || s.mute.IsMuted() || s.flashActive() {
+	if s.volume.DisplayActive() || s.mute.IsMuted() || s.flashActive() || s.identifyActive() {
 		return
 	}
 
@@ -383,20 +393,13 @@ func (s *Server) SetDirectionLEDs(angleDeg float64) {
 		return
 	}
 
-	s.ledMu.Lock()
-	lc := s.ledController
-	s.ledMu.Unlock()
+	lc := s.gatedLED()
 	if lc == nil {
 		return
 	}
 
-	const (
-		nLEDs     = 12
-		ledOffset = 240
-	)
-
-	normAngle := int(math.Round(angleDeg/30)) * 30
-	primary := ((normAngle - ledOffset + 360) % 360) / 30 % nLEDs
+	const nLEDs = 12
+	primary := ringLEDFor(angleDeg, board.CurrentLayout().RingLED0)
 	secondary := (primary + 1) % nLEDs
 	tertiary := (primary + nLEDs - 1) % nLEDs
 
@@ -507,9 +510,7 @@ func suppressPaint(volumeActive, muted, linkDown bool) bool {
 
 // paintBaseLEDs paints the ring from the stored controller state.
 func (s *Server) paintBaseLEDs() {
-	s.ledMu.Lock()
-	lc := s.ledController
-	s.ledMu.Unlock()
+	lc := s.gatedLED()
 	if lc == nil {
 		return
 	}

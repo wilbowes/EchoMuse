@@ -7,7 +7,7 @@ it as `Authorization: Bearer`, and delete it afterwards):
 
 ```bash
 docker cp controller/tools/devshell.py echomuse-controller:/tmp/
-docker exec echomuse-controller python /tmp/devshell.py "<shell command>" ["<another>" ...]
+docker exec -e EM_DEVICE=<device id> echomuse-controller python /tmp/devshell.py "<shell command>" ["<another>" ...]
 ```
 
 - **devshell.py** — run commands on a device over the `/shell` proxy (PTY
@@ -28,7 +28,7 @@ docker exec echomuse-controller python /tmp/devshell.py "<shell command>" ["<ano
   `server` symlink and `busybox killall server`.
 - **pull_so.py** — pull a file off the device (busybox base64 over the
   shell, echo disabled, split end-markers). Writes the decoded file to
-  stdout: `python /tmp/pull_so.py /system/lib64/libled_hal.so > out.so`.
+  stdout: `EM_DEVICE=<device id> python /tmp/pull_so.py /system/lib64/libled_hal.so > out.so`.
 - **push_file.py** — the other direction, for arbitrary paths (`ota.py`
   only writes the firmware slot): `python /tmp/push_file.py <device_id>
   /tmp/oww_probe /data/local/tmp/oww_probe --chmod 755`. Reconnects every
@@ -44,3 +44,28 @@ One runs on the **host**, not in the container:
   `controller/tools/cpu_baseline_check.sh <image>`. Needs
   `qemu-user-static`. CI runs it on every image build; `cpu_baseline_probe.py`
   is its payload.
+
+Two run anywhere, with the test venv:
+
+- **bundle_check.py** — what `em_diagnose` finds in a support bundle:
+  `python controller/tools/bundle_check.py <bundle.json>` (`--json` for the
+  raw findings). Format 2 bundles lack the dashboard view, so the HA,
+  listening, link and update rules have nothing to read. A bundle from an
+  issue is the reporter's data: never commit one.
+- **config_map.py** — regenerates `docs/config-keys.md` from the code;
+  `tests/test_config_map.py` fails until it is run after a key changes.
+
+And one needs openwakeword, so neither the test venv nor CI can run it:
+
+- **trim_check.py** — whether the controller's trim of openwakeword's 10 s
+  raw-audio buffer (`em_wake_model.trim_raw_buffer`, #176) changes any score, and what
+  it saves per predict: it builds a stock and a trimmed model over the same
+  audio from `device/internal/wakeword/testdata/vad_fixture.pcm` and compares
+  every prediction. Run from the repo root where openwakeword is installed
+  (a dev box or the controller image): `python controller/tools/trim_check.py`.
+
+- **barge_replay.py** — score a bench capture's wake scorer inputs (`rawcap-*.s`,
+  `.t0`..., from a `-tags bench` build) with any wake models, offline, each at
+  one or more barge rules (`--bars LOW/HIGH[,...]`). Prints every fire with its
+  capture and second for checking by ear, then fires per hour of reply. Runs on
+  the dev box with openwakeword; the capture is the device's own cancelled audio.
