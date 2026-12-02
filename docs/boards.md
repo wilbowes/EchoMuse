@@ -4,8 +4,9 @@ The firmware is one binary. At start-up it works out which board it is on,
 looks up where that board's parts are **by name**, and opens what it found.
 Adding a board means describing it in one file; the drivers stay as they are.
 
-Two boards are described: the Echo Dot 2nd gen (`biscuit`) and the Echo 2nd
-gen (`radar`). This page is for anyone trying the firmware on something else.
+Three boards are described: the Echo Dot 2nd gen (`biscuit`), the Echo 2nd
+gen (`radar`) and the Echo Dot 3rd gen (`donut`). This page is for anyone
+trying the firmware on something else.
 
 Related reading: [`porting/README.md`](../porting/README.md) for the scripts
 that profile an unsupported Echo, and
@@ -44,6 +45,7 @@ protocol a board has to speak.
 | Microphone and speaker PCMs | ALSA stream name | `/proc/asound/pcm` |
 | Ambient light sensor | driver name on the i2c or IIO bus, plus the attribute that reads lux | `/sys/bus/i2c/devices/*/name`, `/sys/bus/iio/devices/*/name` |
 | Mute button LED | sysfs GPIO number | stated by the board |
+| Microphone mutes | ADC mute mixer control names | stated by the board (`MicMutes`) |
 | Bluetooth controller | HCI device path | stated by the board |
 | Codec routes and mic input levels | mixer control names and values | stated by the board (`Routes`, `InputGains`) |
 | Speaker | amp switch, hardware volume and its mute and 0dB values, the jack table, amp mute control, codec filter, bass band | stated by the board (`Speaker`) |
@@ -61,8 +63,8 @@ is safe to run next to a running firmware. On a Dot 2:
 
 ```
 board: biscuit
-dot keys: "mtk-kpd" at /dev/input/event1
-volume keys: "keys" at /dev/input/event2
+keys: "mtk-kpd" at /dev/input/event1
+keys: "keys" at /dev/input/event2
 led ring: "is31fl3236" at /sys/bus/i2c/devices/0-003f
 capture: "TLV320AIC3101 Capture" at card 0 device 24
 playback: "TLV320AIC3204 Playback" at card 0 device 23
@@ -122,7 +124,7 @@ the steps below ask for.
 
 These are still written for the Dot 2 inside the drivers. A board that
 differs in any of them needs code, and the description will grow to hold
-them as the second board is added.
+them as boards are added.
 
 - **Microphone format.** The layout is the board's (`Mics`: the channel
   count, each edge microphone's channel and angle, the centre one if any, and
@@ -132,7 +134,6 @@ them as the second board is added.
   whose capture is different states no capture PCM and runs as a speaker: no
   `mic` capability, its listening reported as degraded with the reason, and
   no voice turn from the button.
-- **The ADC mute.** Mute writes the Dot 2's eight ADC mute controls by name.
 - **The speaker's start-up order** around the amp, the volume and a board's
   hardware mute, which is shared.
 - **Start-up order.** Some boards need one PCM opened before another. The
@@ -196,7 +197,7 @@ how many units a value was read from.
 ## What reaches the controller
 
 A part that was not found by name is reported to the controller once per
-start, as a warning in the device's log on the dashboard: `[board] dot keys:
+start, as a warning in the device's log on the dashboard: `[board] keys:
 no input device named "mtk-kpd"; using /dev/input/event1 as on every unit
 measured`. A device no board matched reports `[board] not identified`. If you
 see either on a Dot 2, please open an issue with the output of `server board`.
