@@ -1821,6 +1821,12 @@ static int run_wait(char *const argv[])
 #ifndef UDHCPC_DNS
 #define UDHCPC_DNS   "/run/udhcpc-dns"
 #endif
+/* Made by the hook on bound/renew, removed before each udhcpc start: whether
+ * THIS client got a lease. has_ip() cannot say -- the address of the network
+ * before a WiFi change stays on wlan0 until a new lease replaces it. */
+#ifndef UDHCPC_BOUND
+#define UDHCPC_BOUND "/run/udhcpc-bound"
+#endif
 #ifndef DHCPCD_LEASE_DIR
 #define DHCPCD_LEASE_DIR "/data/misc/dhcp"
 #endif
@@ -2440,6 +2446,61 @@ static const char *wpa_conf(void)
     return NULL;
 }
 
+/* A WiFi change the firmware never confirmed (device/internal/wifi): its
+ * marker, and the old conf it backed up beside the one it wrote (ours; the
+ * second path is where firmware before 2026-11 put it).
+ *
+ * The firmware undoes an unconfirmed change itself, in RecoverIfPending at
+ * start, but it starts only after /run/net-up. A new network that gives no
+ * address therefore stranded the Echo for good: no address, so no firmware,
+ * so no undo (#1163, 2026-11-19). So init puts the old conf back when a boot
+ * has had no network for WIFI_UNDO_TURNS with a change still pending, and
+ * leaves the marker and backup: the firmware, once up, restores the same
+ * bytes again, clears both and reports the failed change to the controller. */
+#define WIFI_PENDING     "/data/local/etc/echomuse/wifi_pending"
+#define WIFI_BAK         EMOS_WPA_CONF ".echomuse-bak"
+#define WIFI_BAK_OLD     ANDROID_WPA_CONF ".echomuse-bak"
+#define WIFI_UNDO_TURNS  36             /* 5s turns: three minutes */
+
+/* Copy the backup over `conf`, owner and mode taken from `cur` (the conf the
+ * supplicant reads now, so it can still read this one), through a temp file
+ * and a rename so a power cut leaves one whole conf or the other. Returns
+ * 1 when restored, 0 when there is nothing to undo, -1 on failure. */
+static int wifi_undo(const char *marker, const char *bak, const char *bak_old,
+                     const char *conf, const char *cur)
+{
+    if (access(marker, F_OK) != 0)
+        return 0;
+    const char *from = access(bak, R_OK) == 0 ? bak
+                     : access(bak_old, R_OK) == 0 ? bak_old : NULL;
+    if (!from)
+        return 0;
+    int in = open(from, O_RDONLY);
+    if (in < 0)
+        return -1;
+    struct stat st, cs;
+    if (fstat(in, &st) != 0 || st.st_size <= 0) { close(in); return -1; }
+    char tmp[256];
+    snprintf(tmp, sizeof tmp, "%s.undo", conf);
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (out < 0) { close(in); return -1; }
+    int rc = copy_range(in, out, st.st_size);
+    if (rc == 0 && cur && stat(cur, &cs) == 0) {
+        if (fchown(out, cs.st_uid, cs.st_gid) != 0 ||
+            fchmod(out, cs.st_mode & 07777) != 0)
+            rc = -1;
+    }
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    close(out);
+    close(in);
+    if (rc != 0 || rename(tmp, conf) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 1;
+}
+
 /* The control socket directory is declared INSIDE the conf, so it cannot be a
  * constant: em-wifi declares /data/emos/sockets and a wizard-provisioned device
  * Android's, and wpa_conf() prefers ours the moment it exists.
@@ -2533,6 +2594,7 @@ static int udhcpc_hook(char *out, size_t sz, const char *bbp)
     return snprintf(out, sz,
              "#!/system/bin/sh\n"
              "[ \"$1\" = bound ] || [ \"$1\" = renew ] || exit 0\n"
+             ": > " UDHCPC_BOUND "\n"
              "%s ifconfig $interface $ip netmask $subnet\n"
              "if [ -n \"$router\" ]; then %s route del default 2>/dev/null;"
              " %s route add default gw ${router%%%% *}; fi\n"
@@ -2565,6 +2627,36 @@ static void sdio_bt_bringup(void)
 }
 
 #define UDHCPC_SCRIPT "/tmp/udhcpc.sh"
+
+/* Whether the next udhcpc asks for its replies broadcast (-B).
+ *
+ * Neither answer works on every network, and both failures are total: the
+ * client sees no OFFER, sends no REQUEST, and the Echo sits associated with
+ * no address for as long as it runs.
+ *
+ *   - #704/#714: a FireOS 6 Dot 2 got no lease until -B was added, so the
+ *     router's unicast replies never reached it.
+ *   - #1163 (two reporters, 2026-11 and 2026-12): with -B, the router logs
+ *     DHCPDISCOVER and DHCPOFFER to 255.255.255.255, and the Echo never sends
+ *     a REQUEST. Some access points (guest networks, broadcast filtering)
+ *     never deliver a broadcast reply. A WiFi change from the dashboard to such
+ *     a network is reverted ("no IP"), so it looks like it did not stick.
+ *
+ * Reproduced off-device with busybox udhcpc and dnsmasq across a veth, dropping
+ * one kind of reply: -B with broadcasts dropped and no -B with unicast to the
+ * client's MAC dropped never bind; every other pairing binds at once.
+ *
+ * So the client takes turns: each start that ended without a lease flips the
+ * mode, and a start after a lease begins from the mode that got it. RFC 2131
+ * 4.1 leaves the flag to the client, and a client that cannot know which its
+ * path delivers can only try both. `fails` is consecutive starts without a
+ * lease; `last` the mode that last bound, or -1 before any. -B first, as
+ * every device bound before this change. */
+static int dhcp_broadcast(int fails, int last)
+{
+    int first = last < 0 ? 1 : !!last;
+    return (fails & 1) ? !first : first;
+}
 
 /* 24 turns of a 5s loop = two minutes. */
 #define WIFI_FAIL_TURNS 24
@@ -2646,9 +2738,18 @@ static void net_main(void)
 
     char *dhcp_fos5[] = { "/system/bin/dhcpcd", "-ABK", "-f",
                           "/system/etc/dhcpcd/dhcpcd.conf", "wlan0", NULL };
-    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-i", "wlan0",
-                          "-s", (char *)UDHCPC_SCRIPT, NULL };
-    char **dhcp = vendor ? dhcp_fos6 : dhcp_fos5;
+    /* -n -t 3 -T 2: give up after three DISCOVERs two seconds apart and
+     * exit, so the loop below restarts it the other way (dhcp_broadcast)
+     * within a turn. The firmware reverts a WiFi change that has no address
+     * 20s after association (ipTimeout in device/internal/wifi), so both modes
+     * must get a try inside that: ~6s + up to one 5s turn + ~6s. -n changes
+     * nothing once bound; a lost lease later exits the same way. The
+     * unicast argv is the same list with -B left out. */
+    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-n", "-t", "3", "-T", "2",
+                          "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    char *dhcp_fos6_ucast[] = { "/sbin/udhcpc", "-f", "-n", "-t", "3", "-T", "2",
+                                "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    int dhcp_fails = 0, dhcp_last = -1, dhcp_bcast = 1;
     if (!vendor && lease_dir_ready(DHCPCD_LEASE_DIR, AID_DHCP, AID_DHCP) != 0)
         netlog("%s not usable (errno=%d): DNS will come from the gateway\n",
                DHCPCD_LEASE_DIR, errno);
@@ -2751,13 +2852,21 @@ static void net_main(void)
      * exist and are not working, which is a fault worth showing. Waiting with
      * NO conf is not a fault and never turns it red -- see below. */
     int nocarrier = 0, said_fail = 0, said_noconf = 0;
+    int offline = 0, undone = 0;                /* see wifi_undo */
 
     for (;;) {
         pid_t d;
         while ((d = waitpid(-1, &st, WNOHANG)) > 0) {
             if (launcher > 0 && d == launcher) launcher = spawn(launch);
             else if (d == wpa)   wpa = -1;
-            else if (d == dhc)   dhc = -1;
+            else if (d == dhc) {
+                /* Exited on its own: -n and no lease, so the next start
+                 * flips the mode. Our own kills clear dhc first and count
+                 * (or deliberately do not count) themselves. */
+                dhc = -1;
+                if (vendor && access(UDHCPC_BOUND, F_OK) != 0)
+                    dhcp_fails++;
+            }
             else if (d == ntp)   ntp = netup ? spawn(ntpd) : -1;
         }
 
@@ -2801,9 +2910,33 @@ static void net_main(void)
             nocarrier = 0;
         }
 
+        /* No network this boot for three minutes, with a WiFi change still
+         * unconfirmed: back to the network it replaced (wifi_undo). Once. */
+        if (!netup && !undone && ++offline >= WIFI_UNDO_TURNS) {
+            undone = 1;
+            int u = wifi_undo(WIFI_PENDING, WIFI_BAK, WIFI_BAK_OLD,
+                              EMOS_WPA_CONF, conf);
+            if (u != 0)
+                netlog("wifi: unconfirmed change, no network for %ds - "
+                       "previous conf %s\n", WIFI_UNDO_TURNS * 5,
+                       u > 0 ? "restored" : "restore FAILED");
+            if (u > 0) {
+                if (dhc > 0) kill(dhc, SIGTERM);
+                kill(wpa, SIGTERM);              /* respawned on the restored conf */
+                wpa = -1;
+                sleep(5);
+                continue;
+            }
+        }
+
         if (readint("/sys/class/net/wlan0/carrier") != 1) {
-            if (dhc > 0)
+            /* Not a DHCP failure, so not counted: the next udhcpc keeps its
+             * mode. dhcpcd (FireOS 5) is left to be reaped as before. */
+            if (dhc > 0) {
                 kill(dhc, SIGTERM);
+                if (vendor)
+                    dhc = -1;
+            }
             if (nudges++ % 3 == 0)
                 spawn(reassoc);
             bootstep = 10; led_step();           /* 11: associating.
@@ -2825,10 +2958,25 @@ static void net_main(void)
             nudges = 0;
             nocarrier = 0;
             if (dhc < 0) {
+                char **dhcp = dhcp_fos5;
+                if (vendor) {
+                    dhcp_bcast = dhcp_broadcast(dhcp_fails, dhcp_last);
+                    dhcp = dhcp_bcast ? dhcp_fos6 : dhcp_fos6_ucast;
+                    netlog("dhcp: udhcpc, %s replies (try %d)\n",
+                           dhcp_bcast ? "broadcast" : "unicast", dhcp_fails + 1);
+                    unlink(UDHCPC_BOUND);
+                }
                 dhc = spawn(dhcp);
                 dry = 0;
             } else if (has_ip("wlan0")) {
                 dry = 0;
+                if (vendor && (dhcp_fails || dhcp_last != dhcp_bcast)
+                    && access(UDHCPC_BOUND, F_OK) == 0) {
+                    netlog("dhcp: bound with %s replies\n",
+                           dhcp_bcast ? "broadcast" : "unicast");
+                    dhcp_last = dhcp_bcast;
+                    dhcp_fails = 0;
+                }
                 /* First address of this boot: DNS, then the clock.
                  *
                  * ntpd is CLIENT-ONLY and must stay that way — busybox ntpd
@@ -2865,8 +3013,13 @@ static void net_main(void)
                 }
                 update_resolv();
             } else if (++dry >= 4) {
+                /* Backstop for a client that neither binds nor exits. */
                 kill(dhc, SIGTERM);
                 dry = 0;
+                if (vendor) {
+                    dhcp_fails++;
+                    dhc = -1;
+                }
             }
         }
         sleep(5);

@@ -793,6 +793,8 @@ jobs:
           /tmp/cmdlinecheck
           cc -O2 -o /tmp/serialcheck emos/init/serialcheck.c
           /tmp/serialcheck
+          cc -O2 -o /tmp/wifiundocheck emos/init/wifiundocheck.c
+          /tmp/wifiundocheck
       # DNS comes from the DHCP lease (#1066), by RFC 2131/2132/3396. A wrong
       # parse keeps the address and the controller and loses only names.
       - name: DNS is taken from the lease, by the spec
@@ -802,6 +804,13 @@ jobs:
       # Every node in /dev comes from the kernel's uevents. A node with the
       # wrong numbers opens something else: on the Echo Dot 3 the old table's
       # ttyGS0 was the jack detector, and the USB console sat silent.
+      # The DHCP client takes turns asking for broadcast and unicast replies
+      # (#1163, #714): a network that delivers only one leaves the other mode
+      # associated with no address, silently, and a WiFi change to it reverts.
+      - name: DHCP tries both reply modes and knows when it bound
+        run: |
+          cd emos/init && cc -O2 -o /tmp/dhcpcheck dhcpcheck.c
+          /tmp/dhcpcheck
       - name: Device nodes are made the way the kernel describes them
         run: |
           cc -O2 -o /tmp/devcheck emos/init/devcheck.c
