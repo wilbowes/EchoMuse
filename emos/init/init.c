@@ -1840,18 +1840,26 @@ static int run_wait(char *const argv[])
  * still dirties the inode, and this runs every boot (eMMC wear). */
 static int lease_dir_ready(const char *dir, uid_t uid, gid_t gid)
 {
-    struct stat sb;
-    if (stat(dir, &sb) != 0) {
-        if (mkdir(dir, 0770) != 0 || stat(dir, &sb) != 0)
+    /* Checked and changed through one open fd, so what was checked is what
+     * gets chowned (CodeQL cpp/toctou-race-condition). O_DIRECTORY refuses a
+     * file, as before. O_NOFOLLOW now refuses a symlink, which stat() used to
+     * follow, chowning its target to the dhcp user; Android's is a real dir. */
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno != ENOENT || mkdir(dir, 0770) != 0)
+            return -1;
+        fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
             return -1;
     }
-    if (!S_ISDIR(sb.st_mode))
-        return -1;
-    if ((sb.st_uid != uid || sb.st_gid != gid) && chown(dir, uid, gid) != 0)
-        return -1;
-    if ((sb.st_mode & 07777) != 0770 && chmod(dir, 0770) != 0)
-        return -1;
-    return 0;
+    struct stat sb;
+    int rc = -1;
+    if (fstat(fd, &sb) == 0 && S_ISDIR(sb.st_mode)
+        && ((sb.st_uid == uid && sb.st_gid == gid) || fchown(fd, uid, gid) == 0)
+        && ((sb.st_mode & 07777) == 0770 || fchmod(fd, 0770) == 0))
+        rc = 0;
+    close(fd);
+    return rc;
 }
 /* MAXNS in bionic, musl and glibc: a fourth nameserver line is ignored. */
 #define RESOLV_MAXNS 3

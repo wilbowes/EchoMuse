@@ -982,3 +982,16 @@ def test_ble_stats_keep_the_counters_and_lose_the_address():
         "music": {"bursts": 3, "starvedMs": 0, "peer": SECRETS["bssid"]}}})
     assert out["ble"] == {"scanning": True, "advertsSeen": 40,
                           "music": {"bursts": 3, "starvedMs": 0}}
+
+
+def test_an_overlong_line_is_dropped_whole_not_cut():
+    # _QUOTED is quadratic on a long unterminated run of escaped quotes, and a
+    # line cut short could leave half a quoted secret unmatched.
+    secret = "hunter2-" + "x" * 50
+    long_line = "cfg='" + secret + "\\'" * 3000
+    assert len(long_line) > S.LINE_MAX
+    for out in (S.sanitise_log([long_line, "short 'pw'"]),
+                S._scrub(long_line + "\nshort 'pw'")):
+        assert out[0] == S.LINE_DROPPED.format(n=len(long_line))
+        assert out[1] == "short <redacted>"
+        assert "hunter2" not in "".join(out)
