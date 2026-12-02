@@ -6,7 +6,7 @@ image built from the branch under review.
 
 | | |
 |---|---|
-| `console_check.mjs` | every tab in headless Chromium, failing on a console error, an uncaught exception or a failed same-origin request (increment 1) |
+| `console_check.mjs` | every tab in headless Chromium, failing on a console error, an uncaught exception or a failed same-origin request (increment 1); then one fleet setting and one of the Echo's own, saved, checked after a reload and put back |
 | `Dockerfile` | the controller that check walks: the published image with this branch's Python **and** this branch's compiled dashboard layered over it |
 
 `.github/workflows/ci.yml`'s `dashboard-console-errors` job boots the image,

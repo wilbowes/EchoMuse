@@ -6,6 +6,10 @@
 // error, uncaught exception or failed same-origin request while walking every
 // tab. It boots nothing itself.
 //
+// Then it SAVES: one fleet setting and one of the Echo's own, each checked
+// after a reload and put back. 2.28.0-ea.2 and ea.3 refused every fleet save
+// on a fresh database, and a walk that only opened the tabs passed both.
+//
 // Auth is the DOCUMENTED first-run path, not a bypass: the controller prints a
 // one-time bootstrap token to stdout on a database with no users, POST /api/setup
 // exchanges it for an admin session, and the session goes into localStorage under
@@ -195,16 +199,28 @@ async function openTab(group, label) {
   visited.add(`${group}/${label.toLowerCase()}`);
 }
 
-await page.goto(BASE, { waitUntil: 'domcontentloaded' });
 // The tab bars live inside modals, so the fleet grid has to render first, and a
 // wait that cannot succeed must fail loudly rather than time out into a report
 // of "no console errors" over a page that never loaded.
-const tile = page.getByText(LABEL, { exact: true }).first();
-await tile.waitFor({ state: 'visible', timeout: 20_000 })
-  .catch(() => { throw new Error(`device tile "${LABEL}" never rendered`); });
+async function openDashboard() {
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await page.getByText(LABEL, { exact: true }).first()
+    .waitFor({ state: 'visible', timeout: 20_000 })
+    .catch(() => { throw new Error(`device tile "${LABEL}" never rendered`); });
+}
 
-await tile.click();
-await page.waitForSelector('.em-tabs', { timeout: 20_000 });
+async function openDevice() {
+  await page.getByText(LABEL, { exact: true }).first().click();
+  await page.waitForSelector('.em-tabs', { timeout: 20_000 });
+}
+
+async function openSettings() {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.waitForSelector('.em-tabs', { timeout: 20_000 });
+}
+
+await openDashboard();
+await openDevice();
 for (const t of DEVICE_TABS) await openTab('device', t);
 
 // Close the detail modal before opening Settings: both tab bars are in the DOM
@@ -213,9 +229,86 @@ for (const t of DEVICE_TABS) await openTab('device', t);
 await page.locator('.em-modal button[title="Close"]').first().click();
 await page.locator('.em-modal').waitFor({ state: 'detached', timeout: 10_000 });
 
-await page.getByRole('button', { name: 'Settings' }).click();
-await page.waitForSelector('.em-tabs', { timeout: 20_000 });
+await openSettings();
 for (const t of SETTINGS_TABS) await openTab('settings', t);
+
+// SAVES. A controller-side playback toggle, so it needs no live Echo.
+const SETTING = 'Speak while the reply is written';
+const saved = [];
+
+const isOn = async () => {
+  const sw = page.getByRole('switch', { name: SETTING, exact: true });
+  await sw.waitFor({ state: 'visible', timeout: 10_000 });
+  return (await sw.getAttribute('aria-checked')) === 'true';
+};
+
+// The reply is read as well as the reload: a refusal says why in its body.
+async function clickSave(button, path) {
+  const [res] = await Promise.all([
+    page.waitForResponse(
+      r => r.request().method() === 'POST' && r.url() === BASE + path,
+      { timeout: 15_000 }),
+    page.getByRole('button', { name: button, exact: true }).click(),
+  ]);
+  if (!res.ok()) {
+    throw new Error(`${res.status()} ${(await res.text()).slice(0, 300)}`);
+  }
+}
+
+// Change it, save, reload, look; then the same again to put it back.
+async function checkSave(what, { open, before, button, path, after }) {
+  try {
+    await openDashboard();
+    await open();
+    const original = await isOn();
+    if (before) await before();
+    for (const want of [!original, original]) {
+      await page.getByRole('switch', { name: SETTING, exact: true }).click();
+      await clickSave(button, path);
+      await openDashboard();
+      await open();
+      if (await isOn() !== want) throw new Error(`saved ${want}, but not after a reload`);
+    }
+    if (after) await after();
+    saved.push(what);
+  } catch (e) {
+    problems.push(`save ${what}: ${e.message}`);
+  }
+}
+
+// A failed device save is an alert(), which Playwright would dismiss unseen.
+page.on('dialog', async d => {
+  problems.push(`alert: ${d.message()}`);
+  await d.dismiss();
+});
+
+await checkSave('fleet config', {
+  open: async () => { await openSettings(); await openTab('settings', 'Config'); },
+  button: 'Save & push to fleet',
+  path: '/api/global/config',
+});
+
+// The fleet settings arrive late for this one, every time. An Echo can be
+// opened before they do, and its form used to start from what was there: one
+// edit then sent one setting and dropped the rest of the section (409). It
+// failed here on main by chance after passing on its pull request (#1295).
+await page.route('**/api/global/config', async route => {
+  if (route.request().method() === 'GET') await new Promise(r => setTimeout(r, 2000));
+  await route.continue().catch(() => {}); // the page has moved on
+});
+
+// The Echo follows the fleet until its Playback section (the first one) is
+// switched to Device; handing it back afterwards is a save too.
+await checkSave("one Echo's config", {
+  open: async () => { await openDevice(); await openTab('device', 'config'); },
+  before: () => page.getByTitle('Override this section for this device only').first().click(),
+  button: 'Push config',
+  path: `/api/devices/${SERIAL}/config`,
+  after: async () => {
+    await page.getByRole('button', { name: 'Revert all to fleet' }).click();
+    await clickSave('Push config', `/api/devices/${SERIAL}/config`);
+  },
+});
 
 await browser.close();
 
@@ -224,4 +317,4 @@ if (problems.length) {
   for (const p of problems) console.log(`  ${p}`);
   process.exit(1);
 }
-console.log(`clean: ${visited.size} tabs, no console errors`);
+console.log(`clean: ${visited.size} tabs, no console errors; saved ${saved.join(' and ')}`);
