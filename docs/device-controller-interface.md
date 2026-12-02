@@ -41,7 +41,10 @@ out on all three.
 
 All three exist in plain (`ws://`) and TLS (`wss://`) form; see
 [Link auth & TLS](#link-auth--tls). The `/shell` plane is not dialled until the
-controller asks for it.
+controller asks for it. A plain `/shell` session carries raw bytes both ways;
+a `pty:true` session frames what reaches the device: `0x00` + stdin bytes, or
+`0x01` + cols and rows as two `u16 BE` for a resize
+(`device/internal/client/control.go`, `shellFrameStdin`/`shellFrameResize`).
 
 **Keepalive and loss.** The controller sends a WebSocket ping every 20s on each
 plane and closes a connection after **30s** with no pong
@@ -103,7 +106,7 @@ below (`capabilities()` in `control.go`):
 
 | Capability | Condition | Meaning |
 |------------|-----------|---------|
-| `mic` | always | Streams mic PCM on `/data` |
+| `mic` | unless the firmware found no microphone it can read (`MicUnavailable()`) | Streams mic PCM on `/data` |
 | `speaker` | always | Plays speaker PCM from `/data` |
 | `leds` | always | Accepts `leds` frames |
 | `led_anim` | always | Renders animations locally from one `led_anim` spec per state change (vs. controller-streamed frames) |
@@ -120,7 +123,7 @@ below (`capabilities()` in `control.go`):
 | `wake_mic` | always | Reads `wakeMic` (0 = the centre microphone, 1 to 6 = perimeter MK1 to MK6) and listens for the wake word on that microphone. For a unit whose centre microphone has failed (#705). Without it the controller shows the setting disabled. |
 | `remote_volume_arc` | always | Can show the cyan level arc for changed, non-zero remote volume commands when the opt-in `remoteVolumeArc` setting is on. Physical buttons remain unconditional; mute, boot restore, and duplicate state syncs remain silent |
 | `response_level` | always | Can boost the voice plane relative to device volume with `responseLevel` (`low` / `medium` / `high` = 0 / +6 / +12dB). The boost is applied before voice/music mixing and capped so it plus device volume never exceeds unity |
-| `stock_sound` | always | Voices its own speaker while it runs the output chain with no plug in the jack: its own volume law, driver correction and compressor bands, with no key to turn them off. Keeps the bass guard on while it does, whatever `bassGuardEnabled` says; the controller hides that switch for such a device |
+| `stock_sound` | only on a board whose speaker layout has a `Voicing` (`board.CurrentLayout().Speaker.Voicing`) | Voices its own speaker while it runs the output chain with no plug in the jack: its own volume law, driver correction and compressor bands, with no key to turn them off. Keeps the bass guard on while it does, whatever `bassGuardEnabled` says; the controller hides that switch for such a device |
 | `identify_ring` | always | Handles `identify` (#860) by taking the whole ring for 30s, above turns, replies, the mute ring and the volume arc, whatever the Echo is doing and whether or not it is muted. The mute button's own LED is a separate GPIO and keeps showing mute. No fallback: the controller offers Identify only to firmware that announces this |
 | `ambient_light` | only if the sensor is actually readable (`als.Present()`) | Reports light readings |
 | `thermal` | only if the kernel exposes a thermal zone | `cpuTempC` and `maxTempC` on the `stats` report become CPU Temperature and Hottest Zone Temperature in Home Assistant, diagnostic sensors disabled by default; a reading it could not take is `null` |
@@ -158,10 +161,14 @@ and never answers. A board that scores locally SHOULD announce both; a board
 that only relays scoring announces `oww_shadow` alone.
 
 The controller reads capabilities via `@property` gates on the `Device` class
-(`controller/em_controller.py`): `led_anim_capable`, `audio_mix_capable`,
-`button_hold_capable`, `oww_shadow_capable`, `oww_trigger_capable`,
-`aec_hw_ref_capable`, `identify_ring_capable`, plus direct
-membership checks for the base four (`mic`/`speaker`/`leds`/`buttons`). Every
+(`controller/em_device.py`): `led_anim_capable`, `audio_mix_capable`,
+`mic_capable`, `button_hold_capable`, `oww_shadow_capable`,
+`oww_trigger_capable`, `oww_local_capable`, `aec_hw_ref_capable`,
+`pairing_capable`, `ble_connect_capable`, `sendspin_capable`,
+`wake_cue_capable`, `wake_word_off_capable`, `wake_mic_capable`,
+`identify_ring_capable`, `volume_cue_capable`, `remote_volume_arc_capable`,
+`response_level_capable`, `stock_sound_capable`, plus direct membership
+checks for the rest. Every
 string the controller checks must be one the device can send, and every string
 the device sends must be one the controller understands — both directions are
 pinned by `test_capabilities.py`, because a typo on either side fails silently.
@@ -180,7 +187,7 @@ absent optional fields take prior/default behaviour.
 | `button` | `clickType`, `down`, `heldMs`, `muted`, `button.type` | Button press/release; `heldMs` only if `button_hold` |
 | `mute_state` | `muted` | Mute toggled (mute is device-sovereign — see `device/CLAUDE.md`) |
 | `volume_state` | `level` | Volume changed; controller persists it as `startupVolume` |
-| `oww_shadow_cross` | score/threshold/age fields | Shadow-mode wake crossing (report only) |
+| `oww_shadow_cross` | `score`, `ageMs` | Shadow-mode wake crossing (report only) |
 | `oww_wake` | `score`, `threshold`, `ageMs`, `capturedMono`; `level`, `peak` when the crossing frame is still buffered; under private listening also `session`, `floor`, `barge` | On-device trigger fired (`owwOnDevice=on`). With `session` it opened a private-listening session whose audio follows as `0x07` ([listening.md](listening.md)); without, it lands in `Device.pending_wake` and the continuous stream carries the audio. `level`/`peak` are the wake word's loudness in dBFS with `micGainDb` removed, over the 2.0s ending at the crossing frame (definition: `controller/em_wakelevel.py`); logged, not acted on |
 | `listen_state` | `state` (`local`/`stream`/`degraded`), `reason?` | What the device is doing with its wake stream. Sent on every change and after every `ack` |
 | `listen_end` | `session`, `reason` | The device closed a session itself (`ack_timeout`, `max_open`, `muted`, `link`, `stopped`) |
@@ -200,7 +207,7 @@ absent optional fields take prior/default behaviour.
 
 | `type` | Payload | Meaning |
 |--------|---------|---------|
-| `ack` | `device_id`, `features[]` | Registration accepted. `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect` |
+| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect` |
 | `refused` | — | Not admitted: link auth refused this device's credentials (a wrong token, or a token it has stopped presenting). Sent before the close; firmware with `pairing` shows the refused ring, which tells the owner to hold the action button to pair. A device also treats a TLS certificate its CA did not sign as refused. Older firmware ignores it |
 | `pending` | `pairing?` | Not admitted: the device is unapproved, or with `pairing:true` its pairing request is recorded and waiting for an admin. Keep redialling within the window; an approval admits the next dial |
 | `leds` | `leds[]`, `listening?` | One LED frame; `listening:true` marks the listening ring so the direction overlay keys off it |
@@ -220,6 +227,7 @@ absent optional fields take prior/default behaviour.
 | `play_cue` | `cue` | Play a cue the device generates itself. Only `"wake"` today, sent when `wakeSound` is on and a wake outside a private-listening session has won arbitration; unknown names are ignored |
 | `music_flush` / `speaker_flush` | — | Flush the music / voice buffer (barge-in uses `speaker_flush`) |
 | `sendspin_token_request` | — | Ask for the Sendspin pairing token, for the dashboard to show on an admin's request; answered with `sendspin_token` |
+| `ping` | `id?` | RTT probe. With an `id` the device answers `pong` with the same `id` and its `mono` clock; without one, a bare `pong` |
 
 **An SSID is 0–32 arbitrary bytes**, so a name alone cannot always address
 one. `ssid` is for display (invalid UTF-8 shown as U+FFFD); `ssid_hex` is the
@@ -232,7 +240,8 @@ or a raw 64-hex PSK. Firmware that predates `ssid_hex` ignores it.
 
 First byte is the frame type; the rest is the payload. **The type codes are
 namespaced by direction** — `0x04`/`0x05` mean different things depending on who
-sent them, and this is deliberate (`device/internal/client/data.go:25`). A
+sent them, and this is deliberate (the frame-type constants at the top of
+`device/internal/client/data.go`). A
 board implementer must not read a single global table.
 
 **Controller → Device (playback)**
@@ -249,7 +258,7 @@ board implementer must not read a single global table.
 
 | Code | Name | Meaning |
 |------|------|---------|
-| `0x01` | mic | Mic PCM chunk (mono `S16_LE`, 16 kHz) |
+| `0x01` | mic | `[0x01][seq u16 BE][PCM]`: mic PCM chunk (mono `S16_LE`, 16 kHz) |
 | `0x04` | VAD-end | Bounded turn: speech was detected, then ended |
 | `0x05` | no-speech-timeout | Bounded turn: no speech ever detected before the timeout |
 | `0x06` | ble adverts | Batch of scanned BLE advertisements — **only if the controller announced `ble_adverts_data`** |
@@ -377,44 +386,55 @@ non-zero/non-nil fields are applied; zero/nil fields are ignored**, so pointer
 types (`*bool`, `*int`) exist where `false`/`0` must be distinguishable from
 "unset." Changes take effect immediately — no restart.
 
-The canonical field set (repo-root `CLAUDE.md`, "Device config push"):
+The canonical key list, with each key's default, type and whether the Echo
+applies it, is [config-keys.md](config-keys.md), generated from the code. The
+stored keys:
 
 ```
 vadThreshold, vadSpeechMs, vadSilenceMs,
 owwThreshold, owwModel, owwSpeexNs, owwOnDevice,
-adcDigitalGain, adcMicpga, micGainDb,
+wakeClipCapture, wakeClipKeep, wakeClipMinScore,
+adcDigitalGain, adcMicpga, micGainDb, wakeMic,
 startupVolume,
 beamAngle, beamformingEnabled,
-aecEnabled, aecDelayMs, aecTailMs, agcEnabled, nsAsr,
+aecEnabled, aecDelayMs, aecTailMs, aecRefSource, agcEnabled, nsAsr,
 bargeInEnabled, bargeInThreshold,
 bleProxyEnabled, bleProxyConnections,
-sendspinEnabled, sendspinUnpaired, sendspinName,
+sendspinEnabled, sendspinUnpaired,
 eqBands, eqLoudness, limiterEnabled, limiterThreshold, limiterRelease,
 bassGuardEnabled, bassGuardDb,
 ledScene, ledListenColor, ledThinkColor,
 meterAttack, meterDecay, meterFloor, meterGamma, meterRef, meterCurve,
-wakeArbitrationMs, duckDb, responseLevel,
+wakeArbitrationMs, duckDb, responseLevel, remoteVolumeArc,
 buttonSingleTapEvent, buttonMultiTapMs,
-owwOnDevice, saveUtterances, streamReply,
+saveUtterances, streamReply,
 wakeSound, wakeSoundLevel, volumeButtonSound,
 consolePassword, consoleTimeoutMin, sshEnabled, sshAuthorizedKeys
 ```
+
+The message also carries fields that are not stored config: `owwMinFrames`,
+`hasBeamforming`, `sendspinName` and `listeningAnim`. The device acts on
+the ring keys (`led*`, `meter*`) only through `listeningAnim`.
 
 `wakeWordEnabled` is sent on its own, not with the stored config: it is
 Home Assistant's per-Echo picker state, pushed on connect and on change to
 firmware announcing `wake_word_off`. A pointer, because false is the value
 that matters.
 
-Not every field is acted on by the device. The output-chain keys (`limiter*`,
-`bassGuard*`), `eq*`, `saveUtterances`, `streamReply`, `wakeArbitrationMs`, and the
-`button*` timing keys are **controller-side** — that processing happens before the audio
-reaches the wire, or is used only for config scoping. `owwOnDevice` is both
-controller-consumed (scoping) and device-acted. `sendspinName` is not a
-stored setting: it is the device's label, added to the push at registration
-and sent alone on a rename, because Music Assistant lists the player by it. A
-new board only needs to
-implement the keys relevant to hardware it actually has; unknown keys are
-ignored, which is the correct degrade.
+Not every field is acted on by the device. `owwSpeexNs`, `nsAsr`,
+`saveUtterances`, `streamReply`, `wakeArbitrationMs`, the `wakeClip*` keys
+and the `button*` timing keys are **controller-side**: the device receives
+and ignores them. The output-chain keys (`eq*`, `limiter*`, `bassGuard*`) are
+applied by the device when both sides announce `output_chain`, and by the
+controller before the audio reaches the wire otherwise. `owwOnDevice` is both
+controller-consumed (scoping) and device-acted. `controllerEndpoints` is
+fleet-only; the device reads it from the `controller.json` file the
+controller's payload sync writes, not from this message.
+`sendspinName` is not a stored setting: it is the device's label, added to
+the push at registration and sent alone on a rename, because Music Assistant
+lists the player by it. A new board only needs to implement the keys
+relevant to hardware it actually has; unknown keys are ignored, which is the
+correct degrade.
 
 ## Link auth & TLS
 
