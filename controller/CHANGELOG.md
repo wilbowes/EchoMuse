@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.27.2
+
+One fix on top of 2.27.1, needed for Home Assistant 2026.12. Pair with firmware v2.19.0 and emOS v0.11, which this controller offers. No database changes.
+
+### Fixed
+
+- **On Home Assistant 2026.12, every voice command ended with "No text recognized".** Home Assistant now applies a microphone volume setting that voice satellites send. EchoMuse didn't send one, so Home Assistant used zero and silenced the audio. EchoMuse now asks for the audio unchanged. Home Assistant 2026.11 is unaffected.
+
+## 2.27.1
+
+One fix on top of 2.27.0. Pair with firmware v2.19.0 and emOS v0.11, which this controller offers. No database changes.
+
+### Fixed
+
+- **The setup wizard stopped at Connect Device with "Cannot read properties of undefined (reading 'iterateKeys')".** It never gave the ADB library a place to keep the browser's key, which only mattered once an Echo asked for one, and Echoes unlocked with a current firebreak do. The wizard now keeps a key in the browser. Rooted FireOS accepts only the key of the computer that unlocked it, so if the wizard says the Echo did not accept the browser's key, start the Echo in TWRP (`firebreak twrp`) and connect again (#1206, #1208). Thanks @JamShady and @davlaw.
+
 ## 2.27.0
 
 The Dot's own voicing, the Echo 2nd gen, volume steps like stock, and half the memory on a small controller. Pair with firmware v2.19.0 and emOS v0.11, which this controller offers.

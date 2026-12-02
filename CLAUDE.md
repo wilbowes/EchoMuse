@@ -165,7 +165,7 @@ own wake word fires, then only until end of speech; "On the controller"
 
 Any device/controller pairing can occur in the field (`tests/test_capabilities.py`):
 
-- **Negotiate by capability, never by version string.** The register message lists them (`internal/client/control.go`, `capabilities()`): `mic`, `speaker`, `leds`, `led_anim`, `buttons`, `oww_shadow`, `oww_trigger`, `button_hold`, `audio_mix`, `aec_hw_ref`, `oww_local_only`, `output_chain`, `wake_cue`, `volume_cue`, `remote_volume_arc`, `response_level`, `stock_sound`, `wake_mic`, `pairing`, `sendspin`, `ble_connect`, `wake_word_off`, `ambient_light` only when the sensor is readable, and `thermal` only when the kernel exposes a thermal zone. A UI control whose feature is missing is **disabled with the reason**. `oww_shadow` (scores) and `oww_trigger` (acts) must stay two; without `audio_mix` keep the pause/resume path. When a capability cannot be proven at registration, report the runtime state separately (`aec_hw_ref` vs `aecRef` on stats) and gate UI on that.
+- **Negotiate by capability, never by version string.** The register message lists them (`internal/client/control.go`, `capabilities()`): `mic`, `speaker`, `leds`, `led_anim`, `buttons`, `oww_shadow`, `oww_trigger`, `button_hold`, `audio_mix`, `aec_hw_ref`, `oww_local_only`, `output_chain`, `wake_cue`, `volume_cue`, `remote_volume_arc`, `response_level`, `stock_sound`, `wake_mic`, `pairing`, `sendspin`, `ble_connect`, `wake_word_off`, `ambient_light` only when the sensor is readable, `thermal` only when the kernel exposes a thermal zone, and `ssh` only when the image carries tinysshd. A UI control whose feature is missing is **disabled with the reason**. `oww_shadow` (scores) and `oww_trigger` (acts) must stay two; without `audio_mix` keep the pause/resume path. When a capability cannot be proven at registration, report the runtime state separately (`aec_hw_ref` vs `aecRef` on stats) and gate UI on that.
 - **Both ways**: the `ack` carries the controller's `features`. Adding a message is safe unnegotiated; MOVING one never is — the new path is silently discarded.
 - **A static boot property rides REGISTER, not the stats tick, and is persisted** — its consumer (`em_reconcile.on_connect`) runs before the first tick. `base_os` (schema v21): absence means Android for payload gating, but must NOT disable a control.
 - The controller sets the device clock via `time_ms` on the `ack`, stepped only past 30s; no NTP on the device.
@@ -179,6 +179,15 @@ default strip deletes `#` heading lines from the notes):
 - **Device** `v*` → `release.yml` → Release with a `server` asset; OTA compares the embedded tag to `firmware_ver` — don't change the scheme. EA is `vX.Y.Z-ea.N`, a prerelease that GA controllers skip by flag and name. Updates compare by version, never string (`version.firmware_update`).
 - **emOS** `emos-v*` → `emos-release.yml` → `init` (aarch64) as its own asset, which must keep that name (`em_releases.fetch_emos`), and `init32` (armv7a) in `emos-payload.zip`; both static. **Only an init is ever published** — an image would redistribute Amazon's kernel. The `emos-v*` prefix keeps it out of `fetch_firmware` and stamps `/etc/os-release`. EA is `emos-vX.Y-ea.N`.
 - **Controller** `controller-v*` → `controller-release.yml` → `ghcr.io/wilbowes/echomuse-controller` (amd64 + arm64). No GitHub Release: the annotation is the only copy of the notes. Newest by parsed version, never list order. The update notice is **advisory only** (`tests/test_deploy.py`).
+
+**A fault that got past our checks gets a test at the level that should have
+caught it**, in the same release, shown to fail without the fix. A save is
+tested on a new database and on ones the released code built
+(`tests/test_released_databases.py`; add a fixture per GA with
+`controller/tools/make_db_fixture.py`): replaying old migrations seeds today's
+defaults, so it is neither. **Before any EA or GA tag, run
+`tools/uat/rig.py up` on the image being tagged**: it applies the baseline,
+which is a fleet save on a new database (`run_controls.py` needs an Echo).
 
 **UAT gates GA, not EA**: full run (`tools/uat`, `docs/uat-results/<GA>.md`)
 on FireOS 5, emOS 32-bit and emOS 64-bit; a point release gets targeted
@@ -270,6 +279,8 @@ cd emos/init && cc -O2 -o /tmp/cmdlinecheck cmdlinecheck.c && /tmp/cmdlinecheck
 cd emos/init && cc -O2 -o /tmp/serialcheck serialcheck.c && /tmp/serialcheck
 cd emos/init && cc -O2 -o /tmp/trialcheck trialcheck.c && /tmp/trialcheck
 cd emos/init && cc -O2 -o /tmp/devcheck devcheck.c && /tmp/devcheck
+cd emos/init && cc -O2 -o /tmp/sshcheck sshcheck.c && /tmp/sshcheck
+cd emos/init && cc -O2 -o /tmp/dhcpcheck dhcpcheck.c && /tmp/dhcpcheck
 sh emos/device/em-wifi-check.sh
 ```
 
@@ -285,7 +296,9 @@ em_controller imports em_api; `em_routes_*` only from em_api and each other;
 base modules never reach upward), `tests/test_size_ratchet.py` (modules over
 1,500 lines or functions over 150 may not grow; `controller/tools/size_ratchet.py
 --update` after a shrink; a raise goes in the same change), and
-`tests/coverage_floor.json` (never lowered; a new module needs a floor).
+`tests/coverage_floor.json` (never lowered; a new module needs a floor; a pure
+move may re-split floors between the modules involved only if their combined
+line coverage does not fall, with both figures in the commit).
 
 **emOS's off-target tools ARE its suite**: each `#include`s `init.c` and drives
 the real functions. Add one wherever a wrong answer is SILENT on hardware. CI

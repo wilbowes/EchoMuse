@@ -85,6 +85,38 @@
 #define DEVROOT "/dev"
 #endif
 
+/* SSH paths, overridable for sshcheck.c; see ssh_main(). */
+#ifndef SSH_DIR
+#define SSH_DIR    "/data/local/etc/echomuse/ssh"
+#endif
+#ifndef SSH_HOME
+#define SSH_HOME   "/run/ssh"
+#endif
+/* The login shell tinysshd is given: SSH_SH with the console's bionic env. */
+#define SSH_LOGIN  SSH_HOME "/login"
+#ifndef SSH_SAFE_TOP
+#define SSH_SAFE_TOP "/"
+#endif
+/* A bare tmpfs is 1777; tinysshd refuses keys under a dir others can write. */
+#define RUN_MOUNT_OPTS "size=4m,mode=0755"
+#ifndef SSH_PASSWD
+#define SSH_PASSWD "/etc/passwd"
+#endif
+#ifndef SSH_BIN
+#define SSH_BIN    "/sbin/tinysshd"
+#endif
+#ifndef SSH_PORT
+#define SSH_PORT   22
+#endif
+#ifndef SSH_SH
+#define SSH_SH     "/system/bin/sh"
+#endif
+#ifndef FW_MARK
+#define FW_MARK    "/run/fw-up"
+#endif
+#define SSH_POLL_S   2
+#define SSH_MAX_CONN 4
+
 /* Where one uevent's node goes and what it is. 0 on success; -1 for a device
  * with no node, or a name we refuse to turn into a path. */
 static int uevent_node(const char *ev, int block, char *path, size_t plen,
@@ -1789,6 +1821,12 @@ static int run_wait(char *const argv[])
 #ifndef UDHCPC_DNS
 #define UDHCPC_DNS   "/run/udhcpc-dns"
 #endif
+/* Made by the hook on bound/renew, removed before each udhcpc start: whether
+ * THIS client got a lease. has_ip() cannot say -- the address of the network
+ * before a WiFi change stays on wlan0 until a new lease replaces it. */
+#ifndef UDHCPC_BOUND
+#define UDHCPC_BOUND "/run/udhcpc-bound"
+#endif
 #ifndef DHCPCD_LEASE_DIR
 #define DHCPCD_LEASE_DIR "/data/misc/dhcp"
 #endif
@@ -2408,6 +2446,61 @@ static const char *wpa_conf(void)
     return NULL;
 }
 
+/* A WiFi change the firmware never confirmed (device/internal/wifi): its
+ * marker, and the old conf it backed up beside the one it wrote (ours; the
+ * second path is where firmware before 2026-11 put it).
+ *
+ * The firmware undoes an unconfirmed change itself, in RecoverIfPending at
+ * start, but it starts only after /run/net-up. A new network that gives no
+ * address therefore stranded the Echo for good: no address, so no firmware,
+ * so no undo (#1163, 2026-11-19). So init puts the old conf back when a boot
+ * has had no network for WIFI_UNDO_TURNS with a change still pending, and
+ * leaves the marker and backup: the firmware, once up, restores the same
+ * bytes again, clears both and reports the failed change to the controller. */
+#define WIFI_PENDING     "/data/local/etc/echomuse/wifi_pending"
+#define WIFI_BAK         EMOS_WPA_CONF ".echomuse-bak"
+#define WIFI_BAK_OLD     ANDROID_WPA_CONF ".echomuse-bak"
+#define WIFI_UNDO_TURNS  36             /* 5s turns: three minutes */
+
+/* Copy the backup over `conf`, owner and mode taken from `cur` (the conf the
+ * supplicant reads now, so it can still read this one), through a temp file
+ * and a rename so a power cut leaves one whole conf or the other. Returns
+ * 1 when restored, 0 when there is nothing to undo, -1 on failure. */
+static int wifi_undo(const char *marker, const char *bak, const char *bak_old,
+                     const char *conf, const char *cur)
+{
+    if (access(marker, F_OK) != 0)
+        return 0;
+    const char *from = access(bak, R_OK) == 0 ? bak
+                     : access(bak_old, R_OK) == 0 ? bak_old : NULL;
+    if (!from)
+        return 0;
+    int in = open(from, O_RDONLY);
+    if (in < 0)
+        return -1;
+    struct stat st, cs;
+    if (fstat(in, &st) != 0 || st.st_size <= 0) { close(in); return -1; }
+    char tmp[256];
+    snprintf(tmp, sizeof tmp, "%s.undo", conf);
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (out < 0) { close(in); return -1; }
+    int rc = copy_range(in, out, st.st_size);
+    if (rc == 0 && cur && stat(cur, &cs) == 0) {
+        if (fchown(out, cs.st_uid, cs.st_gid) != 0 ||
+            fchmod(out, cs.st_mode & 07777) != 0)
+            rc = -1;
+    }
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    close(out);
+    close(in);
+    if (rc != 0 || rename(tmp, conf) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 1;
+}
+
 /* The control socket directory is declared INSIDE the conf, so it cannot be a
  * constant: em-wifi declares /data/emos/sockets and a wizard-provisioned device
  * Android's, and wpa_conf() prefers ours the moment it exists.
@@ -2501,6 +2594,7 @@ static int udhcpc_hook(char *out, size_t sz, const char *bbp)
     return snprintf(out, sz,
              "#!/system/bin/sh\n"
              "[ \"$1\" = bound ] || [ \"$1\" = renew ] || exit 0\n"
+             ": > " UDHCPC_BOUND "\n"
              "%s ifconfig $interface $ip netmask $subnet\n"
              "if [ -n \"$router\" ]; then %s route del default 2>/dev/null;"
              " %s route add default gw ${router%%%% *}; fi\n"
@@ -2533,6 +2627,36 @@ static void sdio_bt_bringup(void)
 }
 
 #define UDHCPC_SCRIPT "/tmp/udhcpc.sh"
+
+/* Whether the next udhcpc asks for its replies broadcast (-B).
+ *
+ * Neither answer works on every network, and both failures are total: the
+ * client sees no OFFER, sends no REQUEST, and the Echo sits associated with
+ * no address for as long as it runs.
+ *
+ *   - #704/#714: a FireOS 6 Dot 2 got no lease until -B was added, so the
+ *     router's unicast replies never reached it.
+ *   - #1163 (two reporters, 2026-11 and 2026-12): with -B, the router logs
+ *     DHCPDISCOVER and DHCPOFFER to 255.255.255.255, and the Echo never sends
+ *     a REQUEST. Some access points (guest networks, broadcast filtering)
+ *     never deliver a broadcast reply. A WiFi change from the dashboard to such
+ *     a network is reverted ("no IP"), so it looks like it did not stick.
+ *
+ * Reproduced off-device with busybox udhcpc and dnsmasq across a veth, dropping
+ * one kind of reply: -B with broadcasts dropped and no -B with unicast to the
+ * client's MAC dropped never bind; every other pairing binds at once.
+ *
+ * So the client takes turns: each start that ended without a lease flips the
+ * mode, and a start after a lease begins from the mode that got it. RFC 2131
+ * 4.1 leaves the flag to the client, and a client that cannot know which its
+ * path delivers can only try both. `fails` is consecutive starts without a
+ * lease; `last` the mode that last bound, or -1 before any. -B first, as
+ * every device bound before this change. */
+static int dhcp_broadcast(int fails, int last)
+{
+    int first = last < 0 ? 1 : !!last;
+    return (fails & 1) ? !first : first;
+}
 
 /* 24 turns of a 5s loop = two minutes. */
 #define WIFI_FAIL_TURNS 24
@@ -2614,9 +2738,18 @@ static void net_main(void)
 
     char *dhcp_fos5[] = { "/system/bin/dhcpcd", "-ABK", "-f",
                           "/system/etc/dhcpcd/dhcpcd.conf", "wlan0", NULL };
-    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-i", "wlan0",
-                          "-s", (char *)UDHCPC_SCRIPT, NULL };
-    char **dhcp = vendor ? dhcp_fos6 : dhcp_fos5;
+    /* -n -t 3 -T 2: give up after three DISCOVERs two seconds apart and
+     * exit, so the loop below restarts it the other way (dhcp_broadcast)
+     * within a turn. The firmware reverts a WiFi change that has no address
+     * 20s after association (ipTimeout in device/internal/wifi), so both modes
+     * must get a try inside that: ~6s + up to one 5s turn + ~6s. -n changes
+     * nothing once bound; a lost lease later exits the same way. The
+     * unicast argv is the same list with -B left out. */
+    char *dhcp_fos6[] = { "/sbin/udhcpc", "-B", "-f", "-n", "-t", "3", "-T", "2",
+                          "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    char *dhcp_fos6_ucast[] = { "/sbin/udhcpc", "-f", "-n", "-t", "3", "-T", "2",
+                                "-i", "wlan0", "-s", (char *)UDHCPC_SCRIPT, NULL };
+    int dhcp_fails = 0, dhcp_last = -1, dhcp_bcast = 1;
     if (!vendor && lease_dir_ready(DHCPCD_LEASE_DIR, AID_DHCP, AID_DHCP) != 0)
         netlog("%s not usable (errno=%d): DNS will come from the gateway\n",
                DHCPCD_LEASE_DIR, errno);
@@ -2656,6 +2789,11 @@ static void net_main(void)
     for (int i = 0; i < 20 && access("/sys/class/net/wlan0", F_OK); i++)
         sleep(1);
     firewall();                 /* before the interface is ever up */
+    /* ssh waits for this: firewall() flushes INPUT, which would drop the
+     * port 22 rule if ssh_main had opened it first. A new inode each time,
+     * so a respawned net's flush tells ssh_main to admit port 22 again. */
+    unlink(FW_MARK);
+    close(open(FW_MARK, O_WRONLY | O_CREAT, 0644));
     r = ifup("wlan0");
     netlog("wlan0 present=%d ifup=%d\n",
          access("/sys/class/net/wlan0", F_OK) == 0, r);
@@ -2714,13 +2852,21 @@ static void net_main(void)
      * exist and are not working, which is a fault worth showing. Waiting with
      * NO conf is not a fault and never turns it red -- see below. */
     int nocarrier = 0, said_fail = 0, said_noconf = 0;
+    int offline = 0, undone = 0;                /* see wifi_undo */
 
     for (;;) {
         pid_t d;
         while ((d = waitpid(-1, &st, WNOHANG)) > 0) {
             if (launcher > 0 && d == launcher) launcher = spawn(launch);
             else if (d == wpa)   wpa = -1;
-            else if (d == dhc)   dhc = -1;
+            else if (d == dhc) {
+                /* Exited on its own: -n and no lease, so the next start
+                 * flips the mode. Our own kills clear dhc first and count
+                 * (or deliberately do not count) themselves. */
+                dhc = -1;
+                if (vendor && access(UDHCPC_BOUND, F_OK) != 0)
+                    dhcp_fails++;
+            }
             else if (d == ntp)   ntp = netup ? spawn(ntpd) : -1;
         }
 
@@ -2764,9 +2910,33 @@ static void net_main(void)
             nocarrier = 0;
         }
 
+        /* No network this boot for three minutes, with a WiFi change still
+         * unconfirmed: back to the network it replaced (wifi_undo). Once. */
+        if (!netup && !undone && ++offline >= WIFI_UNDO_TURNS) {
+            undone = 1;
+            int u = wifi_undo(WIFI_PENDING, WIFI_BAK, WIFI_BAK_OLD,
+                              EMOS_WPA_CONF, conf);
+            if (u != 0)
+                netlog("wifi: unconfirmed change, no network for %ds - "
+                       "previous conf %s\n", WIFI_UNDO_TURNS * 5,
+                       u > 0 ? "restored" : "restore FAILED");
+            if (u > 0) {
+                if (dhc > 0) kill(dhc, SIGTERM);
+                kill(wpa, SIGTERM);              /* respawned on the restored conf */
+                wpa = -1;
+                sleep(5);
+                continue;
+            }
+        }
+
         if (readint("/sys/class/net/wlan0/carrier") != 1) {
-            if (dhc > 0)
+            /* Not a DHCP failure, so not counted: the next udhcpc keeps its
+             * mode. dhcpcd (FireOS 5) is left to be reaped as before. */
+            if (dhc > 0) {
                 kill(dhc, SIGTERM);
+                if (vendor)
+                    dhc = -1;
+            }
             if (nudges++ % 3 == 0)
                 spawn(reassoc);
             bootstep = 10; led_step();           /* 11: associating.
@@ -2788,10 +2958,25 @@ static void net_main(void)
             nudges = 0;
             nocarrier = 0;
             if (dhc < 0) {
+                char **dhcp = dhcp_fos5;
+                if (vendor) {
+                    dhcp_bcast = dhcp_broadcast(dhcp_fails, dhcp_last);
+                    dhcp = dhcp_bcast ? dhcp_fos6 : dhcp_fos6_ucast;
+                    netlog("dhcp: udhcpc, %s replies (try %d)\n",
+                           dhcp_bcast ? "broadcast" : "unicast", dhcp_fails + 1);
+                    unlink(UDHCPC_BOUND);
+                }
                 dhc = spawn(dhcp);
                 dry = 0;
             } else if (has_ip("wlan0")) {
                 dry = 0;
+                if (vendor && (dhcp_fails || dhcp_last != dhcp_bcast)
+                    && access(UDHCPC_BOUND, F_OK) == 0) {
+                    netlog("dhcp: bound with %s replies\n",
+                           dhcp_bcast ? "broadcast" : "unicast");
+                    dhcp_last = dhcp_bcast;
+                    dhcp_fails = 0;
+                }
                 /* First address of this boot: DNS, then the clock.
                  *
                  * ntpd is CLIENT-ONLY and must stay that way — busybox ntpd
@@ -2828,8 +3013,13 @@ static void net_main(void)
                 }
                 update_resolv();
             } else if (++dry >= 4) {
+                /* Backstop for a client that neither binds nor exits. */
                 kill(dhc, SIGTERM);
                 dry = 0;
+                if (vendor) {
+                    dhcp_fails++;
+                    dhc = -1;
+                }
             }
         }
         sleep(5);
@@ -2849,6 +3039,7 @@ static void rdstate(const char *tag)
 static void svc_add(const char *name, char *const *argv, const char *req,
                     const char *after);
 static void supervise(void);
+static void ssh_main(void);
 
 /* Run as anything other than PID 1, this binary is a small tool instead of an
  * init. It is the obvious place for the reboot: it is already static, already
@@ -3089,7 +3280,7 @@ int main(int argc, char **argv)
      * touches the eMMC. 4MB is ample for a 256KB x2 syslog rotation. */
     mkdir("/tmp", 01777);          /* rootfs is a ramdisk: RAM-backed, as on stock */
     mkdir("/run", 0755);
-    mount("tmpfs", "/run", "tmpfs", 0, "size=4m");
+    mount("tmpfs", "/run", "tmpfs", 0, RUN_MOUNT_OPTS);
 
     mkdir("/data/emos", 0755);
 
@@ -3324,6 +3515,10 @@ int main(int argc, char **argv)
      * passed and the ring throbbing happily. Every other service would have
      * said `svc <name> absent` once and stopped. */
     svc_add("console", NULL, "/system/bin/sh", NULL);  /* tty is its stdio */
+    /* SSH, forked in-process like net. Independent of EchoMuse on purpose:
+     * it is the way in when the server will not start. Absent on an image
+     * with no tinysshd, said once. Off until the owner turns it on. */
+    svc_add("ssh", NULL, SSH_BIN, FW_MARK);
 
     supervise();
     return 0;
@@ -3932,6 +4127,315 @@ static void do_shutdown(void)
     reboot(RB_AUTOBOOT);
 }
 
+/* ── SSH (tinysshd), per-Echo opt-in ─────────────────────────────────────────
+ *
+ * Off unless the owner turns it on for this Echo. The firmware writes the flag
+ * and the keys from the controller's config push (config.WriteSSH); everything
+ * else is here, in init, so SSH stays reachable when the EchoMuse server is
+ * not running -- an out-of-band way in, which is the point of having it (Wil,
+ * 2026-11-11). The firmware only REPORTS what is listening.
+ *
+ * init does the accept, because busybox is built with no listening daemons
+ * (build-busybox.sh refuses tcpsvd) and tinysshd serves one connection on
+ * stdin/stdout. Port 22 is opened in the filter only while listening, so an
+ * Echo with SSH off stays outbound-only (see firewall()).
+ *
+ * Re-read every SSH_POLL_S: removing the flag, or the last key, closes the
+ * port, ends live sessions and clears the copied keys within one tick.
+ *
+ * Keys are COPIED to a home on the ramdisk because tinysshd refuses an
+ * authorized_keys whose directories are group-writable or not owned by the
+ * user or root, and /data (system 0771) and /data/local (shell 0751) are
+ * both. The host key stays on /data so its fingerprint survives a reboot.
+ */
+/* SSH_DIR and the rest are defined at the top, beside SYSDEV. */
+
+/* Whether the owner wants SSH: the flag exists and at least one Ed25519 key
+ * line is on record. A flag with no usable key is off -- a listener nobody can
+ * log into is attack surface with no use. */
+static int ssh_wanted(void)
+{
+    if (access(SSH_DIR "/enabled", F_OK) != 0)
+        return 0;
+    FILE *f = fopen(SSH_DIR "/authorized_keys", "r");
+    if (!f)
+        return 0;
+    char line[2048];
+    int ok = 0;
+    while (!ok && fgets(line, sizeof line, f))
+        ok = strncmp(line, "ssh-ed25519 ", 12) == 0;
+    fclose(f);
+    return ok;
+}
+
+/* Write `body` to `path` via a temp file and rename, so tinysshd never reads
+ * a half-written file. Skips the write when the content is already there. */
+static int ssh_put(const char *path, const char *body, size_t n, mode_t mode)
+{
+    char cur[8192];
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t r = read(fd, cur, sizeof cur);
+        close(fd);
+        if (r == (ssize_t)n && memcmp(cur, body, n) == 0)
+            return 0;
+    }
+    char tmp[256];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0)
+        return -1;
+    int bad = write(fd, body, n) != (ssize_t)n;
+    fchmod(fd, mode);
+    close(fd);
+    if (bad || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 1;
+}
+
+/* Copy only the ssh-ed25519 lines, the one key type tinysshd accepts, so
+ * nothing else on record is passed to it. Returns how many were copied. */
+static int ssh_copy_keys(void)
+{
+    char out[8192];
+    size_t n = 0;
+    int keys = 0;
+    FILE *f = fopen(SSH_DIR "/authorized_keys", "r");
+    if (f) {
+        char line[2048];
+        while (fgets(line, sizeof line, f)) {
+            size_t l = strlen(line);
+            if (strncmp(line, "ssh-ed25519 ", 12) != 0 || line[l - 1] != '\n'
+                || n + l >= sizeof out)
+                continue;
+            memcpy(out + n, line, l);
+            n += l;
+            keys++;
+        }
+        fclose(f);
+    }
+    mkdir(SSH_HOME, 0755);
+    chmod(SSH_HOME, 0755);
+    mkdir(SSH_HOME "/.ssh", 0700);
+    chmod(SSH_HOME "/.ssh", 0700);
+    if (ssh_put(SSH_HOME "/.ssh/authorized_keys", out, n, 0600) < 0)
+        return -1;
+    return keys;
+}
+
+/* tinysshd refuses authorized_keys when any directory from the home up to /
+ * is group- or world-writable, sticky or not: with /run a bare 1777 tmpfs it
+ * refused every key (15LE, 2026-11-23). Returns the first such directory, or
+ * NULL when the whole path is safe. */
+static const char *ssh_unsafe_dir(void)
+{
+    static char p[256];
+    snprintf(p, sizeof p, "%s", SSH_HOME);
+    for (;;) {
+        struct stat st;
+        if (stat(p, &st) != 0 || (st.st_mode & 022))
+            return p;
+        if (!strcmp(p, SSH_SAFE_TOP) || !strcmp(p, "/"))
+            return NULL;
+        char *sl = strrchr(p, '/');
+        if (sl == p)
+            p[1] = 0;
+        else
+            *sl = 0;
+    }
+}
+
+/* tinysshd builds the session's environment from scratch, so without this
+ * every /system binary that reads the clock prints bionic's two
+ * `__bionic_open_tzdata_path: ... not set!` lines and falls back to UTC
+ * (15LE, 2026-11-23). Same two variables as the console's envp. */
+static int ssh_login(void)
+{
+    static const char sh[] =
+        "#!" SSH_SH "\n"
+        "ANDROID_ROOT=/system ANDROID_DATA=/data\n"
+        "export ANDROID_ROOT ANDROID_DATA\n"
+        "exec " SSH_SH " \"$@\"\n";
+    return ssh_put(SSH_LOGIN, sh, sizeof sh - 1, 0755) < 0 ? -1 : 0;
+}
+
+/* tinysshd finds root's home and shell with getpwnam(), and Android ships no
+ * /etc/passwd; /etc is the ramdisk's own directory (a symlink farm), so this
+ * file never reaches /system. */
+static int ssh_passwd(void)
+{
+    static const char pw[] = "root:x:0:0:root:" SSH_HOME ":" SSH_LOGIN "\n";
+    struct stat st;
+    if (lstat(SSH_PASSWD, &st) == 0 && S_ISLNK(st.st_mode))
+        unlink(SSH_PASSWD);
+    return ssh_put(SSH_PASSWD, pw, sizeof pw - 1, 0644) < 0 ? -1 : 0;
+}
+
+/* The host key, made once and kept on /data. tinysshd is a multi-call binary
+ * that picks the program from argv[0]. */
+static int ssh_hostkey(void)
+{
+    if (access(SSH_DIR "/hostkeys/ed25519.pk", F_OK) == 0)
+        return 0;
+    char *mk[] = { "tinysshd-makekey", SSH_DIR "/hostkeys", NULL };
+    pid_t p = fork();
+    if (p == 0) {
+        execv(SSH_BIN, mk);
+        _exit(127);
+    }
+    int st = 0;
+    if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st)
+        || WEXITSTATUS(st) != 0)
+        return -1;
+    return access(SSH_DIR "/hostkeys/ed25519.pk", F_OK) == 0 ? 0 : -1;
+}
+
+/* Admit or stop admitting inbound TCP to SSH_PORT. -D is repeated so a rule
+ * added twice (a restart mid-open) is removed whole. */
+static void ssh_firewall(int open_it)
+{
+    char cmd[256];
+    if (open_it)
+        snprintf(cmd, sizeof cmd,
+                 "for T in iptables ip6tables; do $T -C INPUT -p tcp --dport %d"
+                 " -j ACCEPT 2>/dev/null || $T -I INPUT -p tcp --dport %d"
+                 " -j ACCEPT 2>/dev/null; done; true", SSH_PORT, SSH_PORT);
+    else
+        snprintf(cmd, sizeof cmd,
+                 "for T in iptables ip6tables; do i=0; while [ $i -lt 8 ] &&"
+                 " $T -D INPUT -p tcp --dport %d -j ACCEPT 2>/dev/null; do"
+                 " i=$((i+1)); done; done; true", SSH_PORT);
+    char *argv[] = { SSH_SH, "-c", cmd, NULL };
+    run_wait(argv);
+}
+
+static int ssh_listen(void)
+{
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0)
+        return -1;
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = { .sin_family = AF_INET,
+                             .sin_port = htons(SSH_PORT),
+                             .sin_addr.s_addr = htonl(INADDR_ANY) };
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 4) != 0) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
+/* One connection: tinysshd on the socket, in its own session so turning SSH
+ * off can end it and everything under it. stderr is tinysshd's log. */
+static pid_t ssh_serve(int c)
+{
+    pid_t p = fork();
+    if (p != 0)
+        return p;
+    setsid();
+    dup2(c, 0);
+    dup2(c, 1);
+    int n = netlog_open();
+    if (n < 0)
+        n = open("/dev/null", O_RDWR);
+    if (n >= 0)
+        dup2(n, 2);
+    for (int fd = 3; fd < 64; fd++)
+        close(fd);
+    char *argv[] = { "tinysshd", SSH_DIR "/hostkeys", NULL };
+    char *envp[] = { "PATH=/sbin:/system/bin:/system/xbin",
+                     "ANDROID_ROOT=/system", "ANDROID_DATA=/data", NULL };
+    execve(SSH_BIN, argv, envp);
+    _exit(127);
+}
+
+/* FW_MARK's inode: net_main replaces it after every firewall() flush. */
+static ino_t ssh_fw_ino(void)
+{
+    struct stat st;
+    return stat(FW_MARK, &st) == 0 ? st.st_ino : 0;
+}
+
+/* The service: wait for the owner to want SSH, listen while they do, close
+ * everything when they stop. Never returns; init respawns it if it dies. */
+static void ssh_main(void)
+{
+    pid_t conn[SSH_MAX_CONN] = {0};
+    int ls = -1;
+    ino_t fw = 0;
+    for (;;) {
+        int pid;
+        while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
+            for (int i = 0; i < SSH_MAX_CONN; i++)
+                if (conn[i] == pid)
+                    conn[i] = 0;
+
+        int want = ssh_wanted();
+        if (want && ssh_copy_keys() < 1)
+            want = 0;
+        if (want && ls < 0) {
+            const char *bad = ssh_unsafe_dir();
+            if (bad) {
+                netlog("ssh: %s is writable by others, so tinysshd would "
+                       "refuse every key; not listening\n", bad);
+                sleep(30);
+                continue;
+            }
+            if (ssh_login() == 0 && ssh_passwd() == 0 && ssh_hostkey() == 0
+                && (ls = ssh_listen()) >= 0) {
+                fw = ssh_fw_ino();
+                ssh_firewall(1);
+                netlog("ssh: listening on %d\n", SSH_PORT);
+            } else {
+                netlog("ssh: cannot start (errno=%d)\n", errno);
+                sleep(30);
+                continue;
+            }
+        } else if (!want && ls >= 0) {
+            ssh_firewall(0);
+            close(ls);
+            ls = -1;
+            for (int i = 0; i < SSH_MAX_CONN; i++)
+                if (conn[i] > 0)
+                    kill(-conn[i], SIGTERM);
+            netlog("ssh: off\n");
+        }
+        if (!want) {
+            unlink(SSH_HOME "/.ssh/authorized_keys");
+            sleep(SSH_POLL_S);
+            continue;
+        }
+        /* net respawned and flushed INPUT: listening behind a dropped rule
+         * is SSH unreachable exactly when it is the way in. */
+        ino_t now = ssh_fw_ino();
+        if (now != fw) {
+            fw = now;
+            ssh_firewall(1);
+            netlog("ssh: filter flushed, port %d admitted again\n", SSH_PORT);
+        }
+
+        struct pollfd pf = { .fd = ls, .events = POLLIN };
+        if (poll(&pf, 1, SSH_POLL_S * 1000) <= 0)
+            continue;
+        int c = accept(ls, NULL, NULL);
+        if (c < 0)
+            continue;
+        int slot = -1;
+        for (int i = 0; i < SSH_MAX_CONN && slot < 0; i++)
+            if (conn[i] == 0)
+                slot = i;
+        if (slot >= 0) {
+            pid_t p = ssh_serve(c);
+            if (p > 0)
+                conn[slot] = p;
+        }
+        close(c);
+    }
+}
+
 static void supervise(void)
 {
     signal(SIGTERM, on_term);
@@ -3990,6 +4494,10 @@ static void supervise(void)
             else if (!strcmp(s->name, "net")) {
                 pid_t p = fork();
                 if (p == 0) { net_main(); _exit(0); }
+                s->pid = p;
+            } else if (!strcmp(s->name, "ssh")) {
+                pid_t p = fork();
+                if (p == 0) { ssh_main(); _exit(0); }
                 s->pid = p;
             } else
                 s->pid = spawn(s->argv);

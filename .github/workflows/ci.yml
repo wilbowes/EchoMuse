@@ -178,7 +178,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true  # GoTinyAlsa replace directive in device/go.mod
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: device/go.mod
           cache-dependency-path: device/go.sum
@@ -235,7 +235,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: device/go.mod
           cache-dependency-path: device/go.sum
@@ -793,6 +793,8 @@ jobs:
           /tmp/cmdlinecheck
           cc -O2 -o /tmp/serialcheck emos/init/serialcheck.c
           /tmp/serialcheck
+          cc -O2 -o /tmp/wifiundocheck emos/init/wifiundocheck.c
+          /tmp/wifiundocheck
       # DNS comes from the DHCP lease (#1066), by RFC 2131/2132/3396. A wrong
       # parse keeps the address and the controller and loses only names.
       - name: DNS is taken from the lease, by the spec
@@ -802,6 +804,13 @@ jobs:
       # Every node in /dev comes from the kernel's uevents. A node with the
       # wrong numbers opens something else: on the Echo Dot 3 the old table's
       # ttyGS0 was the jack detector, and the USB console sat silent.
+      # The DHCP client takes turns asking for broadcast and unicast replies
+      # (#1163, #714): a network that delivers only one leaves the other mode
+      # associated with no address, silently, and a WiFi change to it reverts.
+      - name: DHCP tries both reply modes and knows when it bound
+        run: |
+          cd emos/init && cc -O2 -o /tmp/dhcpcheck dhcpcheck.c
+          /tmp/dhcpcheck
       - name: Device nodes are made the way the kernel describes them
         run: |
           cc -O2 -o /tmp/devcheck emos/init/devcheck.c
@@ -814,6 +823,14 @@ jobs:
         run: |
           cc -O2 -o /tmp/trialcheck emos/init/trialcheck.c
           /tmp/trialcheck
+      # SSH is init's own service, independent of EchoMuse. Listening with no
+      # key, copying anything but whole ssh-ed25519 lines, or turning it off
+      # and leaving port 22 open or a session running are all silent on the
+      # device. Runs ssh_main for real against a stub tinysshd.
+      - name: SSH listens only while the owner wants it, and closes whole
+        run: |
+          cc -O2 -o /tmp/sshcheck emos/init/sshcheck.c
+          /tmp/sshcheck
       # em-wifi decides from wpa_supplicant's scan flags which networks it
       # offers. Tested SAE before PSK, it refused every WPA2/WPA3 transition-
       # mode network as WPA3 -- the default on current routers -- and sent
@@ -891,7 +908,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: device/go.mod
           cache-dependency-path: device/go.sum
@@ -939,3 +956,12 @@ jobs:
           } | sort -u > /tmp/shell-scripts
           cat /tmp/shell-scripts
           xargs shellcheck --severity=warning < /tmp/shell-scripts
+      # All five Dockerfiles, at the strictest threshold, since nothing was
+      # left once each exception had a written reason (#822). DL3008 is off
+      # in .hadolint.yaml, and the DL4006 exceptions sit on their own lines.
+      # hadolint-py for the same reason as shellcheck-py.
+      - name: Run hadolint
+        run: |
+          pip install hadolint-py==2.15.1.2
+          git ls-files '*Dockerfile*' | tee /dev/stderr \
+            | xargs hadolint --failure-threshold style
