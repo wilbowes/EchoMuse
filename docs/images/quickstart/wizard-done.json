@@ -1,0 +1,16 @@
+{
+  "id": "wizard-done",
+  "title": "Wizard: provisioned",
+  "image": "wizard-done.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Close the wizard",
+      "target": {
+        "button": "Done",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

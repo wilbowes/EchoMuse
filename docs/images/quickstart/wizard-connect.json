@@ -1,0 +1,31 @@
+{
+  "id": "wizard-connect",
+  "title": "Wizard step 1: connect",
+  "image": "wizard-connect.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Eight steps",
+      "target": {
+        "selector": "div:has(> .em-wizard-progress)"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Leave this off",
+      "target": {
+        "text": "Wipe data and cache first"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Start here",
+      "target": {
+        "button": "Connect Device"
+      },
+      "label_drawn": true
+    }
+  ]
+}

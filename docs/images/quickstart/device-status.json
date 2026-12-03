@@ -1,0 +1,35 @@
+{
+  "id": "device-status",
+  "title": "Kitchen's Status tab",
+  "image": "device-status.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "HA connected",
+      "target": {
+        "text": "Voice assistant",
+        "exact": true
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 2,
+      "label": "Online",
+      "target": {
+        "text": "Status",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Encrypted link",
+      "target": {
+        "text": "Link",
+        "nth": 0,
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}
