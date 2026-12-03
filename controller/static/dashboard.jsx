@@ -10188,7 +10188,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Status tab)."
+        desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Activity tab)."
         scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
@@ -10241,7 +10241,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           </div>
           <div>
             <div style={inputStyle}>
-              <Slider label="Sensitivity" sub="wake confidence needed — raise it if ordinary speech wakes the Echo"
+              <Slider label="Sensitivity" sub="wake confidence needed — slide toward Precise if ordinary speech wakes the Echo"
                 value={wakeTrackFor(wakeT)}
                 min={WAKE_T_MIN} max={WAKE_T_MAX} step={WAKE_T_STEP}
                 formatValue={() => wakeT.toFixed(3)}
