@@ -1,0 +1,261 @@
+# Quick start screenshots, for docs/quickstart.md. The writer's list is
+# quickstart-shots.md beside this file; ids are the image names the guide uses.
+#
+# Each shot: which phase of the demo it is taken in (what exists at that
+# point, see README.md), how to get there (steps), what to point at
+# (callouts, numbered in order) and what to crop to. A callout whose target is
+# missing, or matches more than one thing, fails the run with the shot id.
+
+defaults:
+  viewport: {width: 1280, height: 860}
+  crop_padding: 16
+  labels: true      # draw each label beside its number; a label with no clear
+                    # space is left off (the run says so; it stays in the .json)
+
+shots:
+  # ── Stage 2: an empty dashboard ─────────────────────────────────────────
+  - id: dashboard-empty
+    title: The dashboard before any Echo is set up
+    phase: empty
+    viewport: {height: 480}
+    callouts:
+      - button: Settings
+        exact: true
+        label: Settings
+      - text: Provision Device
+        label: Set up an Echo
+
+  # ── Stage 3: the controller address ─────────────────────────────────────
+  - id: settings-controller-address
+    title: Fleet settings — the controller address
+    phase: empty
+    steps:
+      - settings: Config
+      - scroll_to: {text: Controller address, exact: true, nth: 0, gap: 24}
+      - click: Add address
+    crop: dialog
+    # Section 05's title is too far above the address row to share one frame
+    # of the 700px dialog, so the guide names it in text. Save & push to fleet
+    # is at the foot of the form: its own shot, settings-save.
+    callouts:
+      - tab: Config
+        label: Fleet settings
+      - button: Add address
+        label: Add the address
+      - field: IP or hostname
+        label: Check this address
+
+  - id: settings-save
+    title: Fleet settings — saving the controller address
+    phase: empty
+    steps:
+      - settings: Config
+      - scroll_to: {text: Controller address, exact: true, nth: 0, gap: 24}
+      - click: Add address
+      - scroll_to: Save & push to fleet
+    crop: dialog
+    callouts:
+      - button: Save & push to fleet
+        label: Save it
+
+  # ── Stage 4: a browser that cannot use USB ──────────────────────────────
+  - id: wizard-usb-blocked
+    title: "Wizard on an http:// page: USB is blocked"
+    phase: empty
+    insecure: true                  # plain http, so the browser has no WebUSB
+    steps:
+      - wizard: connect_android
+    crop: dialog
+    callouts:
+      - text: USB is blocked
+        label: Page isn't secure
+
+  # ── Stage 5: the wizard ─────────────────────────────────────────────────
+  - id: wizard-connect
+    title: "Wizard step 1: connect"
+    phase: wizard
+    steps:
+      - wizard: connect_android
+    crop: dialog
+    callouts:
+      - selector: "div:has(> .em-wizard-progress)"
+        label: Eight steps
+      - text: Wipe data and cache first
+        label: Leave this off
+      - button: Connect Device
+        label: Start here
+
+  - id: wizard-step-failed
+    title: A step that failed, with its diagnostics
+    phase: wizard-failure           # the fake Echo's lk_a reads back empty
+    steps:
+      - wizard: {step: escrow_boot, when: error}
+    crop: dialog
+    callouts:
+      - text: This step failed
+        label: Why it failed
+      - button: Retry
+        exact: true
+        label: Try again first
+      - button: Download diagnostics
+        label: For a bug report
+
+  - id: wizard-escrow
+    title: "Wizard step 3: the stock boot image, saved"
+    phase: wizard
+    steps:
+      # Held at the instant the step finishes, so its own heading is on screen
+      # with its last line: on its own it moves on in the same frame.
+      - wizard: {step: escrow_boot, when: finishing}
+    crop: dialog
+    callouts:
+      - text: A copy has been downloaded to your computer
+        label: Keep this file
+
+  - id: wizard-install
+    title: "Wizard step 4: install EchoMuse"
+    phase: wizard
+    steps:
+      - wizard: install_em
+    crop: dialog
+    callouts:
+      - button: Install latest from GitHub
+        label: Install EchoMuse
+
+  # Build emOS starts by itself the moment step 4 finishes, so its button is
+  # never on screen in a normal run: this is the step while it runs.
+  - id: wizard-build
+    title: "Wizard step 5: emOS is built (runs by itself)"
+    phase: wizard
+    steps:
+      - wizard: {step: build_emos, when: running}
+    crop: dialog
+    callouts:
+      - text: Working on this step
+        label: Build emOS
+
+  - id: wizard-flash
+    title: "Wizard step 6: flash and verify"
+    phase: wizard
+    steps:
+      - wizard: flash_emos
+    crop: dialog
+    protect:
+      - Writes the built image to     # the one irreversible step: its warning stays readable
+    callouts:
+      - button: Flash emOS
+        label: Writes to the Echo
+
+  - id: wizard-reboot
+    title: "Wizard step 7: reboot and watch the first boot"
+    phase: wizard
+    steps:
+      - wizard: reboot_watch
+    crop: dialog
+    callouts:
+      - text: What you do
+        exact: true
+        label: Read first
+      - button: Reboot and Connect Console
+        label: Reboot into emOS
+      - text: The ring
+        exact: true
+        label: What the ring means
+
+  - id: wizard-wifi
+    title: "Wizard step 8: join WiFi"
+    phase: wizard
+    steps:
+      - wizard: wifi_register
+      - click: Scan for networks
+      - wait_for: {text: HomeNet, exact: true}
+      - click: {text: HomeNet, exact: true}
+      - fill: {field: Password, value: correct horse battery}
+    crop: dialog
+    callouts:
+      - button: Scan for networks
+        label: Scan
+      - selector: 'xpath=//div[@role="button" and .//span[text()="HomeNet"]]/..'
+        label: Pick your network
+      - field: Password
+        label: WiFi password
+      - button: Connect
+        exact: true
+        label: Join
+      - button: Skip (already connected)
+        label: Already on WiFi
+
+  - id: wizard-done
+    title: "Wizard: provisioned"
+    phase: wizard
+    steps:
+      - wizard: {step: wifi_register, when: done}
+    crop: dialog
+    callouts:
+      - button: Done
+        exact: true
+        label: Close the wizard
+
+  # ── Stage 6: approve it ─────────────────────────────────────────────────
+  - id: dashboard-pending
+    title: The new Echo, waiting for approval
+    phase: pending
+    callouts:
+      - text: Pending Approval
+        label: Waiting for you
+      - selector: &pending_card 'xpath=//div[starts-with(normalize-space(text()),"Pending Approval")]/following-sibling::div[1]/*[1]'
+        label: Open it
+
+  - id: approve
+    title: Approving it, with a name
+    phase: pending
+    steps:
+      - click: {selector: *pending_card}
+      - fill: {field: Label, exact: true, value: Kitchen}
+    crop: dialog
+    callouts:
+      - text: Action required
+        label: Needs approval
+      - field: Label
+        exact: true
+        label: Name it
+      - button: Approve & Add to Fleet
+        label: Approve
+
+  # ── Stage 7 and 8: the approved Echo ────────────────────────────────────
+  - id: device-status
+    title: Kitchen's Status tab
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Status
+    crop: dialog
+    callouts:
+      - text: Voice assistant
+        exact: true
+        label: HA connected
+      - text: Status
+        exact: true
+        label: Online
+      - text: Link
+        exact: true
+        nth: 0
+        label: Encrypted link
+
+  - id: device-wake-word
+    title: Kitchen's wake word settings
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Config
+      - scroll_to: {text: Wake word detection, exact: true, nth: 0}
+    crop: dialog
+    # The Hey Jarvis tile is at the top of section 02 and these two at its
+    # foot, too far apart for one frame of the dialog; the guide names the
+    # tile in text.
+    callouts:
+      - text: On this Echo
+        exact: true
+        label: Listens on the Echo
+      - text: "Now: listening privately"
+        label: Private until woken
