@@ -46,25 +46,34 @@ expiry.
 | # | Owner | Visual | Lifetime | Sovereignty | Code |
 |---|---|---|---|---|---|
 | 0 | **Identify** | Violet pulse on all 12 LEDs (150,70,255), 600ms period | 30s from the dashboard's `identify`; a repeat extends it | Device-local timer; overrides **every** layer below, mute included. The mute BUTTON's LED is a separate GPIO and still shows mute | `identify.go` |
-| 1 | **Volume arc** | Cyan, N of 12 proportional | 2s window (`volumeLEDSecs`) | Device-local; physical presses, plus changed remote levels when opted in | `volume.go:145` |
-| 2 | **Mute ring** | Solid red `(180,0,0)` + button LED (gpio444, active-high) | Until unmuted; survives reboot + OTA | **Device-sovereign**, persisted to `/data/local/etc/echomuse/state.json` | `mute.go:132` |
-| 3 | **Link state** | Orange sine pulse (disconnected) / white slow pulse (pending approval) | Until link resolves | Device-local | `cmd/server.go:161,174` |
-| 4 | **Turn / media animation** | `solid` · `spin` · `rotate` · `pulse` · `meter` · `off`, scene-coloured | Until replaced or `ttlSec` expires (30s listening / 135s spinner / per-response for the meter) | Controller-specified, device-rendered | `animator.go:53` |
-| 5 | **Direction overlay** | Base ring colour brightened toward white at the beam angle | While listening ring is up | Device-local, requires `listeningLEDs` | `server.go:269` |
+| 1 | **Volume arc** | Cyan, N of 12 proportional | 2s window (`volumeLEDSecs`) | Device-local; physical presses, plus changed remote levels when opted in | `internal/server/volume.go` (`Set`) |
+| 2 | **Mute ring** | Solid red `(180,0,0)` + button LED (gpio444, active-high) | Until unmuted; survives reboot + OTA | **Device-sovereign**, persisted to `/data/local/etc/echomuse/state.json` | `internal/server/mute.go` (`showMuteLEDs`) |
+| 3 | **Link state** | Orange sine pulse (disconnected) / white slow pulse (pending approval) / orange with odd and even LEDs crossfading (credentials refused) | Until link resolves | Device-local; paints through the mute ring (see below) | `cmd/server.go` (`OnDisconnected`, `OnPending`, `OnRefused`) |
+| 4 | **Turn / media animation** | `solid` · `spin` · `rotate` · `pulse` · `meter` · `off`, scene-coloured | Until replaced or `ttlSec` expires (30s listening / 135s spinner / per-response for the meter) | Controller-specified, device-rendered | `internal/server/animator.go` (`StartAnim`) |
+| 5 | **Direction overlay** | Base ring colour brightened toward white at the beam angle | While listening ring is up | Device-local, requires `listeningLEDs` | `internal/server/server.go` (`SetDirectionLEDs`) |
 | 6 | **Idle** | All off | — | — | — |
 
 ### Suppression rules [today]
 
 Layer 0 sits above all of these. While identify runs, every ring write except its own is dropped at one chokepoint (`gatedRing`, `Server.gatedLED()`), which the volume arc, the mute ring, flashes, the animators and the direction overlay all paint through. Their state still updates underneath (`baseLEDs`, mute, volume level). When identify ends the ring goes back to the volume arc if its window is still open, else the red ring if muted and the link is up, else `baseLEDs`.
 
-Both layer 1 and layer 2 suppress the hardware paint for layers 3–5, while
-still recording into `baseLEDs`:
+Both layer 1 and layer 2 suppress the hardware paint for layers 4–5, while
+still recording into `baseLEDs`. The mute ring does not suppress layer 3:
+with no controller session (`SetLinkDown`) the link pulse paints over it,
+because a red ring on a device with nothing above it says "muted and
+working". The mute button's own LED still shows mute.
 
 ```go
-if s.volume.DisplayActive() || s.mute.IsMuted() {
-    return          // server.go:381 (SetLEDs), server.go:275 (SetDirectionLEDs)
+func suppressPaint(volumeActive, muted, linkDown bool) bool {
+    if volumeActive {
+        return true
+    }
+    return muted && !linkDown      // server.go (SetLEDs)
 }
 ```
+
+`SetDirectionLEDs` skips its paint whenever the arc is up or the Echo is
+muted.
 
 Between layers 1 and 2, the volume arc wins for its window — both paint the
 hardware directly, and the arc paints last. Its expiry timer is mute-aware and
@@ -72,7 +81,7 @@ restores the red ring rather than handing back to the controller:
 
 ```go
 if vc.isMuted != nil && vc.isMuted() {
-    lc.SetLEDs(redRing...)      // volume.go:177
+    lc.SetLEDs(redRing...)      // volume.go, display-expiry timer
 } else if expire != nil {
     expire()                    // → paintBaseLEDs()
 }
@@ -85,7 +94,7 @@ updating `baseLEDs` throughout the suppressed window, so `paintBaseLEDs()`
 paints the *latest* frame, and the next tick (≤80ms) resumes normally.
 
 Replacement is atomic via a generation counter — a stale animation goroutine
-can never paint over its successor (`animator.go:45-48`).
+can never paint over its successor (`animator.go`, `anim.gen`).
 
 ---
 
@@ -104,12 +113,12 @@ availability than the code currently has.
 
 ```go
 func (c *ControlClient) IsConnected() bool {
-    return c.conn != nil        // control.go:131
+    return c.conn != nil        // control.go
 }
 ```
 
 `c.conn` goes nil only when the read loop errors, which is governed by
-`wsPongWait = 45 * time.Second` (`data.go:61`). So for a silently-dead link —
+`wsPongWait = 45 * time.Second` (`data.go`). So for a silently-dead link —
 controller stopped, WiFi blackhole, controller event loop wedged — the device
 reports **connected for up to 45 seconds** after the controller is gone, and
 the orange pulse does not start.
@@ -126,8 +135,9 @@ A second gap: socket liveness cannot see a controller that is connected but
 ### Passive detection has a floor [proposed]
 
 Inbound evidence during idle arrives from the controller's ping loop every
-**30s** (`em_controller.py:1674`). So a passive freshness threshold cannot be
-tighter than ~35s without false positives. **Passive liveness alone cannot
+**5s** (`PING_INTERVAL_SEC`, `em_controller.py`). So a passive freshness
+threshold cannot be tighter than one or two missed pings (~10s) without
+false positives. **Passive liveness alone cannot
 give fast detection.** This is the structural reason the design below is
 built on per-interaction confirmation rather than a connection flag.
 
@@ -177,8 +187,9 @@ State names used below: `IDLE`, `LISTENING`, `THINKING`, `PLAYING`, `MUTED`,
 | A1 | IDLE | LINKED | Send button event | *Nothing until controller replies* — ring lights one RTT later | Starts turn, sends `led_anim` listening | [today] |
 | A2 | IDLE | LINKED | Send button event **+ paint listening ring locally**, arm confirmation deadline | Listening ring **immediately** | Confirms with `led_anim` listening, replacing provisional paint | [proposed] |
 | A3 | IDLE | LINKED, no confirmation before deadline | Withdraw provisional paint, mark link DOWN | **Hard cut** to orange pulse — no fade (§6 Q4) | — | [proposed] |
-| A4 | IDLE | DOWN / SUSPECT | Do not send, do not paint a turn state | Orange pulse continues (unchanged) | — | [proposed] |
-| A5 | LISTENING / THINKING / PLAYING | LINKED | Send button event | Ring clears when controller's cleanup arrives | Cancels turn (`cancel_event` + `speaker_flush`); **local only — HA's pipeline runs to completion, result discarded** (`em_esphome.py:1158`) | [today] |
+| A4 | IDLE | DOWN | Dropped on the device (`LinkDown`): not sent, nothing painted | Orange (or white) pulse continues | — | [today] |
+| A4a | IDLE | SUSPECT | Do not send, do not paint a turn state | Resolve to DOWN: orange pulse | — | [proposed] |
+| A5 | LISTENING / THINKING / PLAYING | LINKED | Send button event | Ring clears when controller's cleanup arrives | Cancels turn (`cancel_event` + `speaker_flush`); **local only — HA's pipeline runs to completion, result discarded** (`em_esphome.cancel_turn`) | [today] |
 | A6 | LISTENING / THINKING / PLAYING | LINKED | Send button event **+ clear ring locally** (press during a turn state is unambiguously *cancel*) | Ring clears **immediately** | Cancels as above | [proposed] |
 | A7 | **MUTED** | tap | Sent with `muted: true`; **controller refuses the turn** (`em_button.decide` → `BLOCKED`) | Red ring unchanged — **silent by design** (see §6 Q1) | Nothing. Mic never opens: `mic_start` is rejected device-side while muted | [today] |
 | A8 | **MUTED** | hold | Sent with `muted: true` | Red ring unchanged | **Fires `long` to HA.** A hold is not speech, so the mute has no opinion about it | [today] |
@@ -192,7 +203,7 @@ State names used below: `IDLE`, `LISTENING`, `THINKING`, `PLAYING`, `MUTED`,
 | M2 | LISTENING / THINKING / PLAYING | As M1 | Solid red immediately; the cancelled turn's LED cleanup arrives *after* and is correctly ignored | Cancels turn + `speaker_flush` | [today] |
 | M3 | MUTED (unmute) | ADC unmute, clear ring, button LED off, persist | Ring black; next controller frame repaints | Notified via `mute_state` | [today] |
 | M4 | VOL-DISPLAY | As M1 — red painted directly | Red wins (painted last); arc expiry is mute-aware and restores red | Notified | [today] |
-| M5 | DISCONNECTED | As M1 — **works with no controller at all** | Solid red replaces orange pulse | None | [today] |
+| M5 | DISCONNECTED | As M1 — **works with no controller at all** | Red is painted once, then the orange pulse paints over it; the button LED shows mute; red returns on reconnect (`RestoreMuteRing`) | None | [today] |
 | M6 | Boot after reboot/OTA while muted | `RestoreMuted()` — ADC + flag pre-connect; ring + button LED once LED init completes | Red, before any controller contact | None | [today] |
 
 Mute is the reference implementation of principle 5, and its behaviour is
@@ -205,7 +216,7 @@ Mute is the reference implementation of principle 5, and its behaviour is
 | V1 | IDLE | `Set(level, showRing=true)` | Cyan arc 2s → black | [today] |
 | V2 | LISTENING / THINKING / PLAYING | As V1 | Cyan arc 2s → hands back to the live animation mid-frame | [today] |
 | V3 | MUTED | As V1 | Cyan arc 2s → **red ring restored** (expiry is mute-aware) | [today] |
-| V4 | DISCONNECTED | As V1 | Cyan arc 2s → orange pulse resumes | [today] |
+| V4 | DISCONNECTED / PENDING | Ignored (`LinkDown`): level unchanged | No arc; the link pulse continues | [today] |
 | V5 | Remote set (controller / HA / Sendspin), setting off | `Set(level, showRing=false)` | No arc — default behaviour | [today] |
 | V6 | Remote set, `remoteVolumeArc` on, effective level changed to non-zero | `Set(level, showRing=true)` | Cyan arc 2s, then normal hand-back | [today] |
 | V7 | Remote set is zero, repeats the current level, or boot-time `SeedVolume` | `Set(level, showRing=false)` | No arc — mute, state sync and restore stay silent | [today] |
@@ -233,7 +244,7 @@ Mute is the reference implementation of principle 5, and its behaviour is
 | L4 | Link silently dead | any | **Nothing for up to 45s** — ring keeps showing the last state | [today] |
 | L5 | Link silently dead | any | Detected on the next interaction (§3) or by inbound-freshness timeout | [proposed] |
 | L6 | **Speaker stream ends** (EOS received *and* audio channel empty) | PLAYING | Controller waits for the Echo's `playback_stats` report and clears the ring then. It used to estimate this from wall-clock and cleared the ring up to 6.1s early on slow links (§5) | [today] |
-| L7 | Speaker stream ends | PLAYING | Device clears / hands back the ring itself, from the signal it already logs (`pcm_speaker.go:309`) | [proposed] |
+| L7 | Speaker stream ends | PLAYING | Device clears / hands back the ring itself, from the signal it already logs (`pcm_speaker.go`) | [proposed] |
 
 ---
 
@@ -295,8 +306,8 @@ no ring is exactly the state that must never exist. The controller releases
 
 The abort reaches the controller in the common case, because the common cause of
 a late reply is a controller that is *slow but alive*. If the link genuinely
-dropped, reconnection already resets the ring (`leds_off` on config push,
-`em_controller.py:1638`) and the controller's own turn fails with the socket.
+dropped, reconnection already resets the ring (`em_leds.leds_off` after
+the config push, `em_controller.py`) and the controller's own turn fails with the socket.
 
 **4. Refuse late arrivals for the abandoned interaction.** Belt-and-braces for
 the race where the abort and a late `led_anim` cross in flight. The device
@@ -306,19 +317,20 @@ turn's ring messages. An `led_anim` carrying an epoch older than the device's
 current one is discarded.
 
 This is the same generation-counter pattern the animator already uses
-(`animator.go:45`), extended across the wire — a stale response can never paint
+(`animator.go`), extended across the wire — a stale response can never paint
 over its successor. Blanket-ignoring `led_anim` for a period would be wrong: it
 would also suppress a legitimate *new* turn from a second press or a wake word.
 
 ### Interaction with the pre-existing button race
 
-There is a latent race in `handle_button_event` that termination semantics would
+There is a latent race in `handle_button_event` (`em_button_events.py`) that termination semantics would
 turn from harmless into user-visible. The start/cancel decision reads
 `device.voice_lock.locked()`, but the spawned task does not acquire the lock
 until several awaits later:
 
 ```python
-if device.voice_lock.locked():   # em_controller.py:1433
+action = em_button.decide(..., turn_active=device.voice_lock.locked(), ...)
+if action == em_button.CANCEL:
     ...cancel...
 else:
     _btn_task = asyncio.create_task(_button_voice_turn())   # acquires the lock later
@@ -363,7 +375,7 @@ Without it, the device would have to paint listening on *every* dot press,
 which flashes the wrong state for one RTT whenever the press was a cancel.
 
 **Option A — infer from the current animation.** The animator stores only
-`{mu, gen}` (`animator.go:45`) — no pattern — so this needs the current pattern
+`{mu, gen}` (`animator.go`) — no pattern — so this needs the current pattern
 recorded alongside the generation. Roughly three lines.
 
 *This equivalence stopped holding on 2026-10-05.* It used to be exact:

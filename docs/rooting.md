@@ -149,7 +149,7 @@ from a device already in that state; it does not run the exploit.
   Keeps Android and adds root: the SELinux cmdline patch, Magisk, and the
   root-grant database. This is the path every device in the field took.
 
-Both leave a failed step with the device still in TWRP and say so. The
+A step that fails in TWRP leaves the device there and says so. The
 difference that matters afterwards:
 
 **A device on emOS has no adb, so the wizard cannot see it until it is back
@@ -290,7 +290,7 @@ The light ring says which case you are in:
 | Filling, then white, then fading | Up and on the network | Nothing — done, about 30 seconds |
 | Two lit segments at the bottom, throbbing | Waiting for the network | Nothing — this is most of the boot |
 | Solid amber | emOS is restoring its own last known-good image | **Leave it.** It reboots itself |
-| Red, stopped | A boot stage failed | Recoverable — go to TWRP and restore |
+| Red, stopped | A boot stage failed, or saved WiFi details gave no connection for two minutes | Recoverable — go to TWRP and restore. For WiFi, set the network from the USB console with `em-wifi` instead |
 | One segment orbiting a full blue ring, for more than a minute | emOS never started | Go to TWRP and restore |
 
 Restore the image from TWRP if the ring ends red and stopped, or as a single

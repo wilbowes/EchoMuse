@@ -50,7 +50,7 @@ install there.
   If a step goes wrong the Echo can end up soft-bricked, and the XDA
   thread for [the Dot](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/) or [the Echo](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/) covers recovering it.
 - **Not for other Echo models, yet.** The Echo Dot 2nd gen and the Echo 2nd
-  gen are supported. The Echo Dot 3rd gen is planned.
+  gen are supported. The Echo Dot 3rd gen is not supported yet.
 - **Not affiliated with Amazon.**
 
 ## What you need

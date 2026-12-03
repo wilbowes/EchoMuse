@@ -267,9 +267,9 @@ Background: [#235](https://github.com/wilbowes/EchoMuse/issues/235).
 
 ### How do I update the controller?
 ```
-docker compose pull && docker compose up -d
+docker compose -f docker-compose.deploy.yml pull && docker compose -f docker-compose.deploy.yml up -d
 ```
-or update the add-on from Home Assistant. **The dashboard's update notice is
+(drop the `-f` option if you built from source), or update the add-on from Home Assistant. **The dashboard's update notice is
 advisory and always will be** — the controller is your container, and a
 process cannot restart itself mid-request and then tell you how it went.
 
@@ -300,10 +300,10 @@ config, activity history and the TLS CA.
 
 ### Can I move the controller to a different IP?
 Yes. Devices find it over mDNS and the TLS certificate deliberately identifies
-it by name, not address, so it can move freely. **Static endpoints for routed
-or tunnelled networks are in progress** —
-[#106](https://github.com/wilbowes/EchoMuse/issues/106) /
-[#166](https://github.com/wilbowes/EchoMuse/issues/166).
+it by name, not address, so it can move freely. Where mDNS cannot reach (a
+routed or tunnelled network), list the address under **Config → Advanced →
+Controller address**; see
+[static controller endpoint](configuration.md#static-controller-endpoint).
 
 ---
 
@@ -405,7 +405,8 @@ received, which makes it the right thing to listen to when transcription is
 wrong.
 
 ### The audio distorts when it's loud.
-Check **Config → Playback**: the limiter and bass guard should be on. If it
+Check **Config → Playback → Advanced**: **Speaker protection** (the bass
+guard and limiter) should be on. If it
 still distorts, report the volume percentage — the number is the diagnostic.
 
 ### The 3.5mm jack is very quiet, or only one channel plays.
@@ -614,10 +615,10 @@ still plaintext**, including mic audio —
 ## Hardware and scope
 
 ### Will this work on an Echo Dot Gen 3 / Show / Studio?
-Only Echo Dot Gen 2 ("biscuit") is supported today. Community ports are in
-progress for the Echo Show 8 ([#358](https://github.com/wilbowes/EchoMuse/pull/358)),
-the Echo Show 5 ([#36](https://github.com/wilbowes/EchoMuse/issues/36)) and
-the Echo 2 ([#687](https://github.com/wilbowes/EchoMuse/pull/687)), and
+The Echo Dot Gen 2 ("biscuit") and the Echo Gen 2 ("radar") are supported
+today. Community ports are in progress for the Echo Show 8
+([#358](https://github.com/wilbowes/EchoMuse/pull/358)) and the Echo Show 5
+([#36](https://github.com/wilbowes/EchoMuse/issues/36)), and
 @shortgame11 has EchoMuse running on an Echo Dot Gen 3 in a fork
 ([#527](https://github.com/wilbowes/EchoMuse/issues/527)).
 Only the original Gen 3 has a known unlock: the refreshed Gen 3, the Echo Dot

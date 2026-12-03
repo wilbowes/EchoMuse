@@ -44,7 +44,7 @@ or push credentials. Where a test is destructive it says so in bold.
   silently does nothing is a bug — report that.
 - **A setting that reads differently on one device than the fleet.** Config is
   scoped per section. Device → Status → `Config` row says `Fleet` or
-  `Local override (n of 6)`.
+  `Local override (n of 7)`.
 
 ### Already known — please don't re-file
 
@@ -140,7 +140,7 @@ completes.
 **Do:** Hold the action (dot) button ~1s. Watch HA → the device's **Action
 Button** event entity.
 **Expect:** A `long` event fires. A short tap starts a voice turn instead
-(unless you enabled "tap is an event").
+(unless you enabled **Tap sends an event**).
 **Flag:** No event entity present on a device whose firmware supports holds;
 or a hold that starts a turn.
 
@@ -465,7 +465,7 @@ amber ring means it is restoring the previous image by itself.
 
 ### K3 · Config scoping
 **Do:** Change one section (say Ring) on one device only.
-**Expect:** Status → Config reads `Local override (1 of 6)`. Change a fleet
+**Expect:** Status → Config reads `Local override (1 of 7)`. Change a fleet
 setting in a *different* section — this device should follow it.
 **Flag:** An override that leaks into other sections, or a device that stops
 tracking the fleet entirely.

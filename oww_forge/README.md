@@ -357,9 +357,11 @@ oww_forge/
   forge_progress.py    per-stage build progress for the web UI
   model_metadata.py    stamps the wake word's name and language into the .onnx
   patch_oww_*.py       apply the two forge_* modules to the pinned openWakeWord
+  patch_xpu.py         points upstream's CUDA-only device code at Intel's XPU
   piper_voices.py      Piper ONNX voices — accents/languages, and the phrase
                        preview; catalogue fetched, never hardcoded
   docker-compose.deploy.yml   pulls the published image instead of building
   config.template.yml  per-wake-word training config template
+  tests/               the forge's own suite, run in its own CI job
   data/                (gitignored) assets, per-word workdirs, finished models
 ```

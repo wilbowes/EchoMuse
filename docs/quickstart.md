@@ -17,7 +17,7 @@ pretending it's easy.
 
 | Thing | Why |
 |---|---|
-| Amazon Echo Dot 2nd gen ("biscuit") | The hardware being repurposed. Second-hand ones are cheap. |
+| Amazon Echo Dot 2nd gen ("biscuit") or Echo 2nd gen ("radar") | The hardware being repurposed. Second-hand ones are cheap. |
 | A computer that's always on (a home server, NAS, Raspberry-Pi-class box or better) | Runs the controller. Docker recommended. |
 | Home Assistant | Does the actual assistant work: speech-to-text, understanding, text-to-speech. You need a working [Assist pipeline](https://www.home-assistant.io/voice_control/) already set up. |
 | A USB cable + a laptop, once | For the one-time unlock/flash of the Dot. |
@@ -175,7 +175,8 @@ add-ons:
    assistants).
 
 The device appears in HA as **`<name> Voice Assistant`** (e.g. "Lounge
-Voice Assistant"), with Model "Echo Dot Gen 2 (biscuit)" — the Bluetooth
+Voice Assistant"), with Model "Echo Dot Gen 2 (biscuit)" or "Echo Gen 2
+(radar)" — the Bluetooth
 proxy, if enabled, shows up separately as `<name> BT Proxy`.
 
 Each device also has a **media player**, an **Action Button** event
@@ -213,7 +214,7 @@ The LED ring tells you what's happening:
 | Light-green segment | Which direction it thinks you're speaking from |
 | Spinning | Thinking (Home Assistant is processing) |
 | Cyan arc | Volume level, shown for 2 seconds after a volume press (even mid-response) |
-| Violet pulse | Identify: you clicked **Identify** on the device's page in the dashboard, to find which Echo a row is. It takes the whole ring for 30 seconds, above everything else: it works while the Echo is muted or busy (the mute button's own light still shows mute). It needs firmware that announces `identify_ring`; on older firmware the button is disabled |
+| Violet pulse | Early Access. Identify: you clicked **Identify** on the device's page in the dashboard, to find which Echo a row is. It takes the whole ring for 30 seconds, above everything else: it works while the Echo is muted or busy (the mute button's own light still shows mute). It needs firmware that announces `identify_ring`; on older firmware the button is disabled |
 | Solid red | Microphones muted. EchoMuse mutes all four microphone chips and refuses to stream audio. It's a software mute: the Dot 2 has no hardware kill switch. Pressing mute mid-conversation also cancels whatever the assistant was doing |
 
 ## Everyday things
@@ -257,7 +258,7 @@ The LED ring tells you what's happening:
    [configuration.md](configuration.md) for exactly what's kept.
 4. The troubleshooting section of [SETUP.md](../SETUP.md) covers the deeper
    stuff.
-5. Still stuck, and want to ask? The dashboard's **Support** tab downloads a
+5. Still stuck, and want to ask? **Settings → Support** in the dashboard downloads a
    single diagnostic file to attach to a GitHub issue — versions, device
    state, recent logs and the delivery statistics that make audio problems
    diagnosable at a distance. It is built as an allowlist: no transcripts, no
