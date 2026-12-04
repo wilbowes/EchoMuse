@@ -306,17 +306,6 @@ func (s *Scorer) SetBargeThreshold(t float32, active func() bool) {
 	s.mu.Unlock()
 }
 
-// PlaybackOneFrameBar is the lowest score at which ONE frame is a wake word
-// while the speaker plays a reply, whatever the wake threshold says. Across
-// 505 near-misses and 30 real detections on a live fleet no genuine wake word
-// scored below 0.502 (em_barge.decide), and under the echo a real one can hold
-// the bar for a single frame (C95 at 3m: 0.53-0.73). A wake threshold set
-// below it, for a quiet room or a model that scores low, must not also lower
-// the bar for one frame of the assistant's own voice: on the office Dot
-// (owwThreshold 0.25 = bargeInThreshold) one frame at that bar was enough to
-// cut a reply nobody had interrupted, at 0.317 (2026-11-20).
-const PlaybackOneFrameBar = 0.5
-
 // SetReplyAudible sets the predicate for "a reply is audible" (the speaker's
 // voice plane, not music). Pass nil to clear it.
 func (s *Scorer) SetReplyAudible(audible func() bool) {
@@ -327,31 +316,31 @@ func (s *Scorer) SetReplyAudible(audible func() bool) {
 
 // barsLocked picks the bars in force for the next frame: bar is what a frame
 // must clear; playback is whether the playback rules apply (two consecutive
-// frames, or one at oneFrame).
+// frames at bar, or one frame at oneFrame; oneFrame 0 = no one-frame rule).
 //
 //   - Speaker playing with bargeInThreshold under the wake threshold: the
-//     barge bar, as always (music included).
-//   - A reply audible: the playback rules WHATEVER the two thresholds are, and
-//     one frame needs PlaybackOneFrameBar at least. When the wake threshold
-//     sat at or under bargeInThreshold the pair rule used to vanish and one
-//     frame of the reply barged.
-//   - Music alone with the wake threshold at or under the barge bar: the
-//     normal wake rules, unchanged.
+//     barge bar, two frames or one at the wake bar, as always (music
+//     included).
+//   - A reply audible with the wake threshold at or under bargeInThreshold:
+//     two consecutive frames at bargeInThreshold, and no one-frame rule, since
+//     the wake bar is no higher than the pair bar and would make the pair
+//     rule moot. Before, the playback rules switched off here and one frame
+//     of the reply barged (office Dot 2026-11-20, both 0.25: 0.317). Not
+//     with minFrames > 1, which already asks for more than two frames.
+//   - Music alone, or idle: the normal wake rules, unchanged.
 //
 // Caller holds mu.
 func (s *Scorer) barsLocked() (bar, oneFrame float32, playback bool) {
-	bar, oneFrame = s.threshold, s.threshold
 	if s.bargeThreshold <= 0 || s.speakerActive == nil || !s.speakerActive() {
-		return bar, oneFrame, false
+		return s.threshold, s.threshold, false
 	}
-	low := s.bargeThreshold < s.threshold
-	if low {
-		bar = s.bargeThreshold
+	if s.bargeThreshold < s.threshold {
+		return s.bargeThreshold, s.threshold, true
 	}
-	if s.replyAudible != nil && s.replyAudible() {
-		return bar, max(s.threshold, PlaybackOneFrameBar), true
+	if s.minFrames <= 1 && s.replyAudible != nil && s.replyAudible() {
+		return s.bargeThreshold, 0, true
 	}
-	return bar, oneFrame, low
+	return s.threshold, s.threshold, false
 }
 
 // Push queues one chunk of 16kHz mono PCM. It never blocks and never fails:
@@ -616,9 +605,9 @@ func (s *Scorer) run() {
 		// One frame at the normal wake bar also crosses at the barge bar: under
 		// the echo a real wake word often holds that bar for a single frame
 		// (C95 at 3m, 2026-11-18), which the reply alone never reached.
-		// While a reply plays, never below PlaybackOneFrameBar (see there).
+		// Only while the wake bar sits above the pair bar (barsLocked).
 		// Not with minFrames > 1, where a wake needs that many frames anyway.
-		high := lowBar && s.minFrames <= 1 && score >= oneFrame
+		high := lowBar && s.minFrames <= 1 && oneFrame > 0 && score >= oneFrame
 		crossed := (high || above && (!lowBar || s.prevAbove) && (lowBar || len(s.runAts) >= need)) &&
 			now.Sub(s.lastCross) >= s.refract
 		// A crossing at the barge bar is dated from the first of its two

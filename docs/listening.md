@@ -216,6 +216,10 @@ The Echo scores against:
   frame at `owwThreshold`**: under the echo a real wake word often holds the
   bar for a single frame, and the reply alone never gets near the wake bar.
   With `OWW_MIN_FRAMES` above 1 the single-frame case does not apply.
+- while a **response** plays and `owwThreshold` is at or under
+  `bargeInThreshold`, still two consecutive frames at `bargeInThreshold`,
+  with no single-frame case: the wake bar is no higher than the pair bar.
+  Music alone keeps the normal wake rules there.
 
 At `owwThreshold` one frame is enough by default. `OWW_MIN_FRAMES` on the
 Echo (1–4, #294) asks for that many consecutive frames instead; the wake is

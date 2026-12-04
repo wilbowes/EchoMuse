@@ -82,23 +82,34 @@ def test_one_frame_at_the_wake_threshold_fires_during_playback():
     assert playback(0.302, prev=0.0).fired is False
 
 
-def test_a_low_wake_threshold_does_not_lower_the_one_frame_bar():
+def test_a_wake_threshold_at_or_under_the_barge_bar_keeps_the_pair_rule():
     """
     Office Dot, 2026-11-20: owwThreshold 0.25 = bargeInThreshold, so one frame
-    at that bar was enough to cut a reply with nobody talking (0.317). One
-    frame needs PLAYBACK_ONE_FRAME_BAR whatever the wake threshold; two in a
-    row at the barge bar still fire.
+    at that bar was enough to cut a reply with nobody talking (0.317). With the
+    wake bar no higher than the barge bar there is no one-frame rule: two in a
+    row at the barge bar, whatever the score of one frame.
     """
-    def low(score, prev=0.0):
+    def at(wake, score, prev=0.0):
         return em_barge.decide(score=score, prev_score=prev, in_playback=True,
-                               barge_threshold=0.25, wake_threshold=0.25)
-    for s in (0.25, 0.317, 0.49):
-        assert low(s).fired is False
-    assert low(em_barge.PLAYBACK_ONE_FRAME_BAR).fired is True
-    assert low(0.317, prev=0.26).fired is True
+                               barge_threshold=0.25, wake_threshold=wake)
+    for wake in (0.25, 0.20):
+        for s in (0.25, 0.317, 0.49, 0.55, 0.9):
+            assert at(wake, s).fired is False
+        assert at(wake, 0.317, prev=0.26).fired is True
+    # Wake under the barge bar: the pair is at the barge bar, not the wake bar.
+    assert at(0.20, 0.219, prev=0.22).fired is False
     # Idle (thinking) keeps the configured wake threshold.
     assert em_barge.decide(score=0.26, prev_score=0.0, in_playback=False,
                            barge_threshold=0.25, wake_threshold=0.25).fired is True
+
+
+def test_one_frame_still_fires_while_the_wake_bar_is_above_the_barge_bar():
+    """Any wake threshold above the barge bar keeps the one-frame rule, 0.5 or not."""
+    d = em_barge.decide(score=0.40, prev_score=0.0, in_playback=True,
+                        barge_threshold=0.25, wake_threshold=0.40)
+    assert d.fired is True and "wake bar" in d.note
+    assert em_barge.decide(score=0.39, prev_score=0.0, in_playback=True,
+                           barge_threshold=0.25, wake_threshold=0.40).fired is False
 
 
 def test_a_genuine_barge_still_fires_at_realistic_scores():
