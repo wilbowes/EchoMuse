@@ -108,3 +108,19 @@ def test_real_recordings_are_only_the_uploads(tree):
     (test / "real_9_2.wav").write_bytes(b"w")
     assert [p.name for p in forge.real_recordings(work)] == ["real_1_0.wav", "real_9_2.wav"]
     assert forge.real_recordings(ww / "nope") == []  # a word with neither dir yet
+
+
+@pytest.mark.parametrize("bad", ["..", ".hidden", "a/b"])
+def test_rename_refuses_a_bad_old_name(tree, bad):
+    # The old name comes from the URL, and the web UI has no login: ".."
+    # would otherwise rename the forge's own parent folders.
+    with pytest.raises(ValueError):
+        forge.rename_wakeword(bad, "fine")
+
+
+def test_every_route_name_goes_through_check_name():
+    # aiohttp keeps "/" out of {name} but not "..", which reaches rmtree.
+    src = (Path(__file__).resolve().parents[1] / "forge_web.py").read_text()
+    reads = src.count('request.match_info["name"]')
+    assert reads == 1, "read {name} only inside _url_name, which runs check_name"
+    assert "return forge.check_name(request.match_info[\"name\"])" in src

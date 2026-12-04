@@ -102,7 +102,7 @@ def check_name(name: str) -> str:
 def rename_wakeword(old: str, new: str) -> None:
     """Move every file that carries the name, and the two config lines that
     record it. Callers make sure no job is using the word."""
-    new = check_name(new)
+    old, new = check_name(old), check_name(new)
     src, dest = WAKEWORDS / old, WAKEWORDS / new
     if not (src / "config.yml").exists():
         raise FileNotFoundError(f"no such wake word: {old}")

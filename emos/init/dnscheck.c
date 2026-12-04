@@ -298,6 +298,18 @@ int main(void)
         expect("lease dir: a file in the way is refused",
                lease_dir_ready(DHCPCD_LEASE_DIR, u, g) != 0, "accepted a file");
         unlink(DHCPCD_LEASE_DIR);
+        /* A symlink to a real directory is refused, not followed: its target
+         * would otherwise be chowned to the dhcp user. */
+        int made = mkdir(DHCPCD_LEASE_DIR ".real", 0700) == 0
+                   && symlink(DHCPCD_LEASE_DIR ".real", DHCPCD_LEASE_DIR) == 0;
+        expect("lease dir: the symlink test could be set up", made, strerror(errno));
+        expect("lease dir: a symlink is refused, not followed",
+               lease_dir_ready(DHCPCD_LEASE_DIR, u, g) != 0, "followed a symlink");
+        stat(DHCPCD_LEASE_DIR ".real", &sb);
+        expect("lease dir: the symlink's target is left alone",
+               (sb.st_mode & 07777) == 0700, "target's mode changed");
+        unlink(DHCPCD_LEASE_DIR);
+        rmdir(DHCPCD_LEASE_DIR ".real");
     }
 
     return failures != 0;
