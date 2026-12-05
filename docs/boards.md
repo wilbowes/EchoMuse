@@ -261,7 +261,7 @@ An MT8167 board with its own layout; no input device or PCM shares the Dot
 
 - **Buttons.** `gpio-keys` carries the action button (`KEY_HELP`) and the
   volume pair, and autorepeats while a key is held; `gpio-privacy`, Amazon's
-  privacy driver, delivers the mute button. The mute LED is the privacy
+  privacy driver, delivers the mute button. The button flips a hardware latch (`state`) and the driver reports one `KEY_MUTE` 200 ms after the last flip, so the firmware sets its mute from `state` rather than toggling per event. The mute LED is the privacy
   driver's own, so the board states no mute LED GPIO: GPIO 444 here is an
   audio pin, and exporting it silences the amplifier until reboot.
 - **Speaker.** `DL1_Playback` into a TAS2770, which has no amp switch. Its

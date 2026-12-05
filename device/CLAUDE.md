@@ -545,6 +545,12 @@ with no known mechanism; do not call it the cause.
     unmuted, can enter privacy but never leave). `led/privacy.go` finds it by
     name; `server/privacy.go` reconciles after every press and at boot, always
     to muted. **Never read `power_button_state`** (blocks the console).
+  - **Dot 3: the mute button flips a hardware latch** (`gpio-privacy`,
+    `state`), reported as ONE `KEY_MUTE` 200 ms after the last change, so two
+    quick presses are two flips and one event. **Our mute follows `state`**
+    (`server/privacy_latch.go`), never a toggle per event; read at NewServer
+    before the mic starts; the periodic check can only ever mute; unreadable
+    `state` = an event may mute, never unmute.
   - **Mute ring is device-sovereign**: controller writes recorded, not painted.
   - **Volume arc** holds 2s against animations, not against an action press
     (`CancelVolumeDisplay()`, no repaint); expiry → `paintBaseLEDs`. Physical
