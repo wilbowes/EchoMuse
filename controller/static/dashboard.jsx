@@ -9756,6 +9756,43 @@ function effectiveConfig(globalConfig, device) {
   return out;
 }
 
+// Which approved Echoes keep their own settings for each section:
+// { sectionId: [label, ...] }. A fleet save never reaches an Echo for a
+// section it overrides, and the fleet page used to give no sign of it.
+function fleetOverrides(devices) {
+  const out = {};
+  (devices || []).forEach(d => {
+    if (!d || !d.approved) return;
+    (d.config_sections || []).forEach(sid => {
+      if (!CONFIG_SECTIONS[sid]) return;
+      (out[sid] = out[sid] || []).push(d.label || d.device_id);
+    });
+  });
+  Object.values(out).forEach(names => names.sort((a, b) => a.localeCompare(b)));
+  return out;
+}
+
+// One clause naming who a fleet change in a section does not reach.
+function overrideText(names) {
+  if (!names || !names.length) return '';
+  if (names.length === 1) return `${names[0]} has its own settings`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} have their own settings`;
+  return `${names.length} Echoes have their own settings`;
+}
+
+// After a fleet save: the Echoes left unchanged, for the sections the save
+// actually changed. [] when every changed section reached everyone.
+function skippedBySave(before, after, overrides) {
+  const changed = new Set();
+  Object.keys({ ...(before || {}), ...(after || {}) }).forEach(k => {
+    const sid = KEY_SECTION[k];
+    if (sid && JSON.stringify((before || {})[k]) !== JSON.stringify((after || {})[k])) changed.add(sid);
+  });
+  const names = new Set();
+  changed.forEach(sid => (overrides[sid] || []).forEach(n => names.add(n)));
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
 // ScopeToggle — per-stage Fleet/Device switch. Shown only on a device's
 // config (the fleet view has nothing to inherit from).
 // The two states are filled SOLID rather than tinted. At the 0.12-0.16 alpha
@@ -9888,7 +9925,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             wakeMicCapable = true,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null }) {
+                            sshPanel = null, overrides = null }) {
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -9920,10 +9957,16 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 
   // Per-stage props: the Fleet/Device switch, and the dimming for a stage
   // that is currently inheriting.
+  // On the fleet page the slot says which Echoes a change here will not
+  // reach, because they keep their own settings for this section.
   const scopeEl = id => scoped
     ? <ScopeToggle local={isLocal(id)} disabled={disabled}
         onChange={local => onScopeChange && onScopeChange(id, local)}/>
-    : null;
+    : overrides?.[id]?.length
+      ? <span title={`Not changed by the fleet: ${overrides[id].join(', ')}`}
+          style={{ fontFamily: STAGE_MONO, fontSize: 'var(--fs-2xs)', letterSpacing: 'var(--tracking-label)',
+                   color: 'var(--muted)' }}>{overrideText(overrides[id])}</span>
+      : null;
   const secStyle = id => (disabled || !isLocal(id))
     ? { opacity: 0.45, pointerEvents: 'none' }
     : {};
@@ -10937,7 +10980,8 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
 function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, isAdmin,
-                        emosFleet = true }) {
+                        emosFleet = true, devices = [] }) {
+  const overrides = fleetOverrides(devices);
   const [tab, setTab]             = useState('fleet');
   const [config, setConfig]       = useState({ ...globalConfig });
   const [dirty, setDirty]         = useState(false);
@@ -11066,12 +11110,16 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
     editedDuringSave.current = false;
     try {
       const res = await API.post('/api/global/config', config);
+      const skipped = skippedBySave(globalConfig, config, overrides);
       onGlobalConfigChange(config);
       setDirty(editedDuringSave.current);
       const n = res.pushed_to?.length ?? 0;
-      setSaveMsg({ ok: true, text: n > 0
+      const base = n > 0
         ? `Saved — pushed live to ${n} device${n === 1 ? '' : 's'} on fleet config`
-        : 'Saved' });
+        : 'Saved';
+      setSaveMsg({ ok: true, text: skipped.length
+        ? `${base}. Not changed on ${skipped.join(', ')}: own settings`
+        : base });
     } catch(e) {
       setSaveMsg({ ok: false, text: e.error || 'Failed to save global config' });
     }
@@ -11126,7 +11174,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                 Default config applied to all devices unless overridden per-device.
               </div>
               <DeviceConfigForm config={config} onChange={setConf} disabled={false}
-                emosFleet={emosFleet}/>
+                emosFleet={emosFleet} overrides={overrides}/>
               {dirty && (
                 <div style={{ display:'flex', gap:'var(--space-5)', marginTop:'var(--space-12)' }}>
                   <Pill accent disabled={saving} onClick={saveGlobalConfig}>{saving ? 'Saving…' : 'Save & push to fleet'}</Pill>
@@ -11840,6 +11888,7 @@ function App() {
              said, which is not the same answer — see em_db.fleet_base_os. */
           emosFleet={!status?.fleet_base_os?.length
                      || status.fleet_base_os.includes('emos')}
+          devices={devices}
           onClose={() => setShowSettings(false)}
           username={role}
           isAdmin={isAdmin}
