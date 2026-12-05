@@ -654,9 +654,11 @@ one, change **Assistant** on the Echo's device page in Home Assistant.
    answer from the Echo.
 
    **If** the ring doesn't light, press the action button (the dot button)
-   and speak your request. If that works, the wake word is the problem: the
-   Echo's **Activity** tab shows near-misses, and
-   [configuration.md](configuration.md) covers sensitivity.
+   and speak your request. If that works, the wake word is the problem. On
+   the Echo's **Config** tab, move **Sensitivity** in **02 Wake word** one
+   step toward **Eager** (switch the section's **Scope** to **Device** to
+   change it for this Echo only), then try again.
+   [configuration.md](configuration.md#sensitivity-precise--eager) covers sensitivity.
 
    **If** the ring lights but nothing answers, check the **Voice assistant**
    row on the **Status** tab says **HA connected**, and that your Assist
