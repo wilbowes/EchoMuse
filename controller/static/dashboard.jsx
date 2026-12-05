@@ -9772,12 +9772,19 @@ function fleetOverrides(devices) {
   return out;
 }
 
+// Who, in a few words: one or two names, then a count, so a fleet where
+// many Echoes keep their own settings never turns into a list.
+function echoesPhrase(names) {
+  if (!names || !names.length) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.length} Echoes`;
+}
+
 // One clause naming who a fleet change in a section does not reach.
 function overrideText(names) {
   if (!names || !names.length) return '';
-  if (names.length === 1) return `${names[0]} has its own settings`;
-  if (names.length === 2) return `${names[0]} and ${names[1]} have their own settings`;
-  return `${names.length} Echoes have their own settings`;
+  return `${echoesPhrase(names)} ${names.length === 1 ? 'has its' : 'have their'} own settings`;
 }
 
 // After a fleet save: the Echoes left unchanged, for the sections the save
@@ -9963,7 +9970,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
     ? <ScopeToggle local={isLocal(id)} disabled={disabled}
         onChange={local => onScopeChange && onScopeChange(id, local)}/>
     : overrides?.[id]?.length
-      ? <span title={`Not changed by the fleet: ${overrides[id].join(', ')}`}
+      ? <span title={`Not changed by the fleet: ${overrides[id].slice(0, 8).join(', ')}${overrides[id].length > 8 ? ` and ${overrides[id].length - 8} more` : ''}`}
           style={{ fontFamily: STAGE_MONO, fontSize: 'var(--fs-2xs)', letterSpacing: 'var(--tracking-label)',
                    color: 'var(--muted)' }}>{overrideText(overrides[id])}</span>
       : null;
@@ -11118,7 +11125,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
         ? `Saved — pushed live to ${n} device${n === 1 ? '' : 's'} on fleet config`
         : 'Saved';
       setSaveMsg({ ok: true, text: skipped.length
-        ? `${base}. Not changed on ${skipped.join(', ')}: own settings`
+        ? `${base}. Not changed on ${echoesPhrase(skipped)}: own settings`
         : base });
     } catch(e) {
       setSaveMsg({ ok: false, text: e.error || 'Failed to save global config' });

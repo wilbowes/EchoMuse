@@ -43,6 +43,7 @@ const CONFIG_SECTIONS = eval(`(${liftConst("CONFIG_SECTIONS")})`);
 const KEY_SECTION = {};
 Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => keys.forEach(k => { KEY_SECTION[k] = sid; }));
 const fleetOverrides = eval(`(${liftFunction("fleetOverrides")})`);
+const echoesPhrase = eval(`(${liftFunction("echoesPhrase")})`);
 const overrideText = eval(`(${liftFunction("overrideText")})`);
 const skippedBySave = eval(`(${liftFunction("skippedBySave")})`);
 
@@ -74,6 +75,18 @@ check("one name", overrideText(["Office"]) === "Office has its own settings");
 check("two names", overrideText(["Kitchen", "Office"]) === "Kitchen and Office have their own settings");
 check("three or more are counted", overrideText(["a", "b", "c"]) === "3 Echoes have their own settings");
 check("none is empty", overrideText([]) === "" && overrideText(undefined) === "");
+check("a big fleet is counted, never listed",
+  overrideText(Array.from({ length: 40 }, (_, i) => `Echo ${i}`)) === "40 Echoes have their own settings");
+
+// The save message uses the same phrase, so it stays one line however many
+// Echoes keep their own settings.
+check("phrase: one, two, many",
+  echoesPhrase(["a"]) === "a" && echoesPhrase(["a", "b"]) === "a and b"
+  && echoesPhrase(["a", "b", "c", "d"]) === "4 Echoes");
+check("the save message names skipped Echoes through echoesPhrase",
+  src.includes("Not changed on ${echoesPhrase(skipped)}"));
+check("the hover list is capped",
+  src.includes("overrides[id].slice(0, 8)"));
 
 const before = { owwThreshold: 0.5, ledListenColor: "#00b400", eqBands: [0, 0] };
 check("a wake word change skips the Echoes overriding wake word",
