@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.28.0-ea.4 (Early Access)
+
+A fresh install can save its fleet settings again, and the Dot 3rd gen's mute light can no longer disagree with its ring. Pair with firmware v2.20.0-ea.4 and emOS emos-v0.12-ea.3, which this controller offers.
+
+**No database changes since 2.28.0-ea.2. Coming from 2.28.0-ea.1 or earlier, this release upgrades the controller's database to v34, and that cannot be undone in place.** A backup of the v33 database, `echomuse.db.pre-v33.bak`, is written beside it first. To go back you must restore that backup, losing anything recorded since; an older controller refuses to start on a v34 database.
+
+### Improved
+
+- **The Echo points its microphones at you sooner.** It now locks onto your direction as soon as you start speaking, instead of waiting for the speech gate to open (#1302).
+- The wake word Sensitivity hint says which way to move the slider, and that near-misses are listed on Activity (#1306).
+
+### Fixed
+
+- **On a new 2.28.0-ea.2 or ea.3 install, saving Fleet Config always failed** with "would_drop_keys" (#1294).
+- **An Echo's settings opened before the fleet settings had loaded could save with missing or wrong values** (#1296).
+- **On the Dot 3rd gen, pressing mute twice quickly could leave the ring and the mute button light showing opposite states** until a reboot, with the Echo not answering its wake word. The mute now follows the button's own latch. Needs firmware v2.20.0-ea.4 (#1300).
+- **Installing wake word files while a dashboard terminal was open on that Echo** re-sent every file and cut the terminal off. The install now waits until the terminal is closed, and says so (#896).
+- **emOS on a FireOS 6 Echo: a WiFi change to a network that gave it no address could leave it offline.** emOS now puts the previous network back by itself after 3 minutes without one, and tries both DHCP reply modes. Needs emOS emos-v0.12-ea.3 (#1163, #1235).
+
+### Known issues
+
+- The end of the wake word can reach speech-to-text in front of the command, as in "Auto, play…" or "Remnant" (#1173).
+- A command spoken straight on from the wake word can lose its first word (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A fleet setting saved while an Echo has its own value for it changes nothing on that Echo, and the fleet page does not say so.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@mvanhorn and @normakm (#1302), @Devily0204 (#1300, from #1224).
+
 ## 2.28.0-ea.3 (Early Access)
 
 Voice commands work on Home Assistant 2026.12, so update before you move to it. Pair with firmware v2.20.0-ea.3 and emOS emos-v0.12-ea.2, which this controller offers. emOS is unchanged.

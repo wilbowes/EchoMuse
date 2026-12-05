@@ -261,8 +261,10 @@ household still talks to real Alexas, don't pick Alexa).
 
 Want your own word? Train a model with `oww_forge/` (see its README), then
 use the **+ Custom model** tile to upload the `.onnx` — it's stored in the
-controller's data volume, appears as a tile next to the stock words, and
-takes effect immediately on selection. The `×` on an unselected custom tile
+controller's data volume and appears as a tile next to the stock words.
+Choosing any tile, stock or custom, changes nothing until you press **Save &
+push to fleet** (Fleet Config) or **Push config** (an Echo's own settings).
+The `×` on an unselected custom tile
 deletes it. The upload is checked first: a file that could not run as
 a wake word model is refused with the reason. That shows the model can run;
 whether it hears its word is for you to test by saying it.

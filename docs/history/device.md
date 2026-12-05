@@ -1998,6 +1998,16 @@ Volume persists through reboots **controller-side**: every device `volume_state`
   0.2 s), so neither LED showed anything; a deliberate press mutes. Wake word
   ignored while muted, answered unmuted. Restart, reboot and power-cut checks
   not yet done.
+- **2026-12-05, the Dot 3's privacy latch survives a warm reboot, on 41C8**
+  (same fix build, over the USB console). Muted, then: firmware restart (kill
+  `server`) came back muted ("restoring persisted muted state"), `mic_start`
+  rejected; a clean reboot came back with `state` still 1, muted restored
+  before registering, `mic_start` rejected, and the button LED red throughout.
+  Unmute cleared ring and button together and the wake word answered. A cold
+  boot (moved to the dock, so USB power cut) from UNMUTED came up 0 and
+  unmuted; a power cut while muted is untested. **`reboot` does nothing on
+  emOS** (Amazon's binary needs Android's property service): a clean reboot
+  from the console is `kill -TERM 1`, which runs init's `do_shutdown`.
 
 ## LED priority system
 
