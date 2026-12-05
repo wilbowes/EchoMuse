@@ -348,10 +348,13 @@ The confidence bar the recogniser must clear.
 - Toward **Eager**: catches you more reliably, but expect the occasional
   ghost activation.
 
-**How to tune it**: the Activity tab counts **near-misses** — moments where the
-score came close but didn't trigger. If you're being ignored and see
-near-misses climbing, move one step toward Eager. If it wakes up when nobody
-spoke, move toward Precise.
+**How to tune it**: if you're being ignored, move one step toward Eager. If
+it wakes up when nobody spoke, hover over that turn on the Activity tab: the
+detail line shows its score against the threshold, and a score just over it
+means one step toward Precise should stop it. With wake word detection on the
+controller, the Activity tab also counts **near-misses** (moments where the
+score came close but didn't trigger); an Echo listening on its own shows
+`—` there, because the controller scores nothing from it.
 
 ### Barge-in
 Lets the wake word **interrupt the assistant mid-turn** — say the wake word
