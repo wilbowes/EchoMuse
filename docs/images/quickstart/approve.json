@@ -1,0 +1,32 @@
+{
+  "id": "approve",
+  "title": "Approving it, with a name",
+  "image": "approve.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Needs approval",
+      "target": {
+        "text": "Action required"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Name it",
+      "target": {
+        "field": "Label",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Approve",
+      "target": {
+        "button": "Approve & Add to Fleet"
+      },
+      "label_drawn": true
+    }
+  ]
+}

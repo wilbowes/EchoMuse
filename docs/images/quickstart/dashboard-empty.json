@@ -1,0 +1,24 @@
+{
+  "id": "dashboard-empty",
+  "title": "The dashboard before any Echo is set up",
+  "image": "dashboard-empty.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Settings",
+      "target": {
+        "button": "Settings",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Set up an Echo",
+      "target": {
+        "text": "Provision Device"
+      },
+      "label_drawn": true
+    }
+  ]
+}

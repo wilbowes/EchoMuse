@@ -1,0 +1,15 @@
+{
+  "id": "wizard-escrow",
+  "title": "Wizard step 3: the stock boot image, saved",
+  "image": "wizard-escrow.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Keep this file",
+      "target": {
+        "text": "A copy has been downloaded to your computer"
+      },
+      "label_drawn": true
+    }
+  ]
+}

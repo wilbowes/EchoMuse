@@ -267,7 +267,8 @@ ten seconds to put the old boot image back.
    not TWRP.
 3. Apply power with the button still held.
 4. Wait for the ring to change — that is the confirmation you are in recovery,
-   and you can let go once you see it.
+   and you can let go once you see it. TWRP's ring is **solid white** on
+   amonet v2.0.0, and **cyan with alternate lights flashing** on amonet v1.1.0.
 
 `adb reboot recovery` is the easy route and it needs a device that is already
 up, which is exactly what you do not have here.

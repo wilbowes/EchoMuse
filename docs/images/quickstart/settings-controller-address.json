@@ -1,0 +1,31 @@
+{
+  "id": "settings-controller-address",
+  "title": "Fleet settings — the controller address",
+  "image": "settings-controller-address.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Fleet settings",
+      "target": {
+        "tab": "Config"
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 2,
+      "label": "Add the address",
+      "target": {
+        "button": "Add address"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Check this address",
+      "target": {
+        "field": "IP or hostname"
+      },
+      "label_drawn": true
+    }
+  ]
+}

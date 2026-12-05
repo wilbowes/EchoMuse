@@ -1,0 +1,15 @@
+{
+  "id": "settings-save",
+  "title": "Fleet settings — saving the controller address",
+  "image": "settings-save.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Save it",
+      "target": {
+        "button": "Save & push to fleet"
+      },
+      "label_drawn": true
+    }
+  ]
+}
