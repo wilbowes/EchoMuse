@@ -33,15 +33,17 @@ what you meant and writes the spoken reply.
   app on your phone, you're ready. If not, set that up first with
   [Home Assistant's voice guide](https://www.home-assistant.io/voice_control/).
 - **A computer with Chrome or Edge.** The wizard talks to the Echo over USB
-  from the browser. Firefox and Safari can't do that, and phones and tablets
-  aren't supported for this. Use the computer you unlocked the Echo with if you can:
+  from the browser using WebUSB, which only Chrome and Edge have. Firefox
+  and Safari can't run the wizard (Firefox added Web Serial, but not
+  WebUSB), and phones and tablets aren't supported for this. Use the computer you unlocked the Echo with if you can:
   the Echo trusts that one already, which saves a step in Stage 5.
 - **A micro-USB cable** from that computer to the Echo. On the Dot, this
   cable is also its power, so it stays plugged in for the whole setup.
-- **A 2.4 GHz WiFi network using WPA2** (WPA2/WPA3 mixed mode is fine, and
-  so is a router that offers 2.4 and 5 GHz under one name). The Echo's radio
-  can't see 5 GHz-only networks at all, so they won't appear in the
-  wizard's list, and it can't join a WPA3-only network. The wizard also
+- **A WiFi network using WPA2, on 2.4 or 5 GHz** (WPA2/WPA3 mixed mode is
+  fine, and so is a router that offers both bands under one name; the Echo
+  picks the stronger). 5 GHz is the better band where it reaches, because
+  the Echo's Bluetooth shares its 2.4 GHz radio. It can't join a WPA3-only
+  network. The wizard also
   can't set up WEP or enterprise (802.1X) networks. You don't need to check
   this in advance: the wizard greys out anything listed that it can't
   join.
@@ -259,8 +261,9 @@ copies all of it if you need to ask for help.
 > second boot slot and tells the Echo to start emOS. Step 3 saves a copy of
 > the original first and downloads it to your computer, and the wizard can
 > put it back in about ten seconds. **Keep that file, from your first run,
-> for good.** Without it, undoing the change needs a copy you don't have. Keep the Echo plugged in from step 1 to the end: on the
-> Dot the cable is its power, and pulling it mid-step reboots it.
+> for good.** Without it, restoring the Echo needs TWRP and a copy of stock
+> FireOS from somewhere else. Keep the Echo plugged in from step 1 to the
+> end: on the Dot the cable is its power, and pulling it mid-step reboots it.
 
 **If a step fails**, the wizard shows **This step failed** (1) with the
 reason and a hint underneath. On most steps there's a **Retry** button (2);
@@ -296,8 +299,8 @@ to look for.
    be undone. A first setup doesn't need it.
 
 3. Select **Connect Device** (3), and in the browser's USB picker choose the
-   Echo. It's listed as **AEOBC** when it has started FireOS, or **Echo**
-   when it's in TWRP.
+   Echo. It's listed as **AEOBC** (an Echo Dot) or **AEORD** (an Echo 2nd
+   gen) when it has started FireOS, or **Echo** when it's in TWRP.
 
    **You should see** the transcript name the Echo's model and firmware, then
    either "Device is rebooting into TWRP" or "Already in TWRP". Step 1 turns
@@ -457,7 +460,8 @@ doesn't restart the Echo a second time.
 >    **cyan with alternate lights flashing** on amonet 1. A **green** ring
 >    means you held the action button (the one with the dot) by mistake;
 >    unplug and hold the right one. If the ring doesn't change after a
->    second try, stop there and ask rather than keep replugging.
+>    couple of tries, stop there and ask on our
+>    [Discord](https://discord.gg/Bb5GfuV7Sa) rather than keep replugging.
 > 3. Select **Reconnect device** and pick **Echo** in the USB picker. This
 >    only reconnects the wizard to the Echo; it changes nothing on it. You
 >    may see a red line saying the step "needs undefined"; that's a known
@@ -664,6 +668,12 @@ When the Echo hears "Hey Jarvis", shows a green ring and speaks Home
 Assistant's answer, EchoMuse is working. Set up more Echoes from Stage 5
 onwards, one at a time. A controller address from Stage 3 already applies
 to all of them.
+
+Hey Jarvis is one of four ready-made wake words (with Alexa, Hey Mycroft
+and Hey Rhasspy), chosen in **02 Wake word**. To use a word of your own,
+train a model with the [wake word forge](../oww_forge/README.md) and add it
+with the **+ Custom model** tile; [configuration.md](configuration.md#wake-word-model)
+has the details.
 
 If something went wrong and you want help, go to **Settings → Support** in
 the dashboard, select **Collect bundle**, then **Download** (the button
