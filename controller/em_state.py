@@ -40,7 +40,7 @@ boards: dict[str, str] = {}
 # Shell session coordination — keyed by device_id.
 #
 # shell_pending:   Future resolved with the device ws when handle_shell receives it.
-# shell_dashboard: dashboard WebSocket set by em_api for interactive sessions.
+# shell_dashboard: em_shellplane.Terminal set by em_routes_shell for interactive sessions.
 shell_pending:   dict[str, asyncio.Future] = {}
 shell_dashboard: dict[str, Any]            = {}
 
