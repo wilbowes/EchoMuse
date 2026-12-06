@@ -287,6 +287,15 @@ sh emos/device/em-wifi-check.sh
 CI runs both suites, `go vet`, a headless-Chromium walk of every dashboard tab
 (`uat/`), and `test_design_tokens.py` for CSS the browser drops silently.
 
+**Any change to a user-facing page (README.md, docs/) gets a rendering check
+before it merges** (Wil, 2026-12-06): `python3 docs/screens/gh_preview.py
+<page>` renders it through GitHub's own Markdown API and screenshots it; look
+at every slice. github.com sizes each table from its own content, so a page
+that reads fine as source can render uneven. Pages follow
+`docs/style-guide.md` (wording and GitHub layout), and
+`tests/test_docs_layout.py` holds the styled pages (`STYLED`) to the rules a
+script can check; add a page to `STYLED` once it has been through the guide.
+
 **A source guard finds code through `tests/_sources.py`** (`MODULES`,
 `find_def`, `code_only`), never by reading one file by name — else moved code
 silently passes the guard.
