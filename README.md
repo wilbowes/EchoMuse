@@ -1,6 +1,8 @@
 # EchoMuse
 
-**Turn an old Amazon Echo Dot (2nd gen) or Echo (2nd gen) into a local voice assistant for Home Assistant.**
+**Got an old Echo Dot (2nd gen) or Echo (2nd gen) in a drawer? EchoMuse
+turns it into a private voice assistant for Home Assistant. No Amazon
+account, no Alexa, no subscription.**
 
 [![CI](https://github.com/wilbowes/EchoMuse/actions/workflows/ci.yml/badge.svg)](https://github.com/wilbowes/EchoMuse/actions/workflows/ci.yml)
 [![Firmware](https://img.shields.io/github/v/release/wilbowes/EchoMuse?filter=v*&label=firmware)](https://github.com/wilbowes/EchoMuse/releases)
@@ -16,190 +18,320 @@
 
 <!-- Demo video goes here. -->
 
-EchoMuse makes a second-hand Echo Dot a voice satellite for
-[Home Assistant](https://www.home-assistant.io/voice_control/): say the wake
-word, ask something, and hear the answer from the Dot. There is no Amazon
-account, no Alexa and no cloud service of ours. The Dot shows up in Home
-Assistant as an ordinary ESPHome voice satellite, so there is nothing extra to
-install there.
+Say "Hey Jarvis, what time is it?" and the answer comes from the Echo on
+your shelf. No Amazon account, no Alexa, and no cloud service of ours in the
+way. The Echo turns up in Home Assistant as an ordinary ESPHome voice
+satellite, so Home Assistant finds it and talks to it with nothing extra to
+install. (ESPHome is the open-source firmware that many Home Assistant
+devices run.)
 
-## At a glance
+What you get:
 
-**What it is**
+- **The wake word runs on the Echo itself** by default, so it sends nothing
+  until it hears you.
+- **Music, timers and announcements**, with the music dipping while the Echo
+  answers.
+- **Several Echoes, one home:** the Echo that hears you loudest answers.
+- **Barge-in:** say the wake word over a reply to cut it short.
+- **Your own wake word**, trained with our Docker trainer, if Hey Jarvis
+  isn't your style.
+- **A Bluetooth proxy** on every Echo, a **proper dashboard**, and **updates
+  over WiFi** that roll back by themselves if a new version doesn't start.
 
-- A replacement for the software on an **Echo Dot 2nd generation (2016)** or
-  an **Echo 2nd generation (2017)**. Their microphones, speaker, LED ring and
-  buttons all work.
-- A **controller** you run on your own network, as a Home Assistant add-on or
-  a Docker container. It detects the wake word, manages your devices and has
-  a web dashboard.
-- A way to reuse hardware that sells second-hand for very little.
+![The EchoMuse dashboard with three Echoes online, beside one Echo's Status tab and its Activity tab showing a day of voice turns](docs/images/readme/hero.png)
 
-**What it isn't**
+**Ready to try it? Unlock your Echo first, then follow the
+[Quick Start](docs/quickstart.md), which takes you from a fresh Home
+Assistant to your first spoken answer.** The
+[Getting started](#getting-started) section lists the steps in order.
 
-- **Not Alexa.** No Alexa skills, shopping, calling, Drop In or Amazon
-  account. The assistant is Home Assistant's Assist, so it can do what your
-  Home Assistant can do.
-- **Not standalone.** You need a working Home Assistant with an
-  [Assist pipeline](https://www.home-assistant.io/voice_control/). Home
-  Assistant does the speech recognition, the understanding and the voice.
-- **Needs an unlocked Echo.** EchoMuse starts from an Echo that is already
-  unlocked. [firebreak](https://github.com/bboe/firebreak) does the unlock
-  from one command, and its author, bboe, helps with it in
-  `#support-device-unlocking` on our [Discord](https://discord.gg/vAPHMDvREG).
-  If a step goes wrong the Echo can end up soft-bricked, and the XDA
-  thread for [the Dot](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/) or [the Echo](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/) covers recovering it.
-- **Not for other Echo models, yet.** The Echo Dot 2nd gen and the Echo 2nd
-  gen are supported. The Echo Dot 3rd gen is not supported yet.
-- **Not affiliated with Amazon.**
+## Is it right for you?
 
-## What you need
+**You'll like EchoMuse if** you run Home Assistant, have a supported Echo
+gathering dust, and are happy to follow a step-by-step guide. You don't need
+to be a developer.
 
-| | |
-|---|---|
-| An Echo Dot 2nd gen or an Echo 2nd gen | The hardware being repurposed. |
-| Home Assistant | With a working Assist pipeline. |
-| An always-on computer | Runs the controller. The Home Assistant machine itself is fine if it runs add-ons. |
-| A computer (macOS, Linux or Windows) and a micro-USB cable, once | To unlock the Echo with firebreak. |
-| Chrome or Edge, once | The setup wizard talks to the Echo over USB from the browser. |
+**What it does.** Everything on the Echo works: microphones, speaker, LED
+ring and buttons. You talk to Home Assistant's **Assist**, its built-in
+voice assistant, so the Echo can do whatever your Home Assistant can:
+lights, timers, questions, music and announcements.
 
-## Getting started
+**What it doesn't do**, so you know going in:
 
-1. **Unlock the Echo** with [firebreak](https://github.com/bboe/firebreak),
-   which runs R0rt1z2's unlocks: [amonet-biscuit](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/) for the Dot and
-   [amonet-radar](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/) for the Echo. On the Dot either target works:
-   `unlock fireos5` leaves it on FireOS 5, `unlock fireos6` (the default) on
-   FireOS 6, and the [rooting guide](docs/rooting.md) explains the choice.
-   The Echo has one, to FireOS 6. **You
-   do this at your own risk.** For help with it, ask bboe in
-   `#support-device-unlocking` on the Discord.
-2. **Start the controller**, as an add-on:
+- **Alexa's extras.** No Alexa skills, shopping, calling, Drop In or Amazon
+  account. Assist does the understanding, so Assist sets the limits.
+- **Run without Home Assistant.** EchoMuse needs Home Assistant with a
+  working Assist pipeline, which does the speech recognition and writes the
+  spoken reply. Both can run fully on your own hardware or through a cloud
+  service you choose.
+- **The unlock.** Your Echo needs unlocking first, and that's a separate
+  job with its own tools. [Unlocking](#unlocking-comes-first) explains who
+  does it.
+- **Other models.** The Dot 2nd gen and Echo 2nd gen are supported, and the
+  Dot 3rd gen is in Early Access testing. The table below shows how to tell
+  them apart.
 
-   [![Add the EchoMuse repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fwilbowes%2FEchoMuse)
+### Which Echo do you have?
 
-   or with Docker:
+| Model | What it looks like | Supported |
+|---|---|---|
+| **Echo Dot 2nd gen (2016)** | A hard plastic puck, black or white, with four buttons on top. The model number, RS03QR, is on the base. | Yes |
+| **Echo 2nd gen (2017)** | A tall cylinder covered in fabric or a wood-look finish, with buttons on top. | Yes |
+| **Echo Dot 3rd gen (2018)** | A rounder puck covered in fabric. The model number, D9N29T, is on the base. | In Early Access testing |
+| **Echo Show, Echo Studio and every other Echo** | | No |
 
-   ```bash
-   mkdir echomuse && cd echomuse
-   curl -O https://raw.githubusercontent.com/wilbowes/EchoMuse/main/controller/docker-compose.deploy.yml
-   curl -o .env https://raw.githubusercontent.com/wilbowes/EchoMuse/main/controller/.env.example
-   docker compose -f docker-compose.deploy.yml up -d
-   ```
-3. **Run the setup wizard** from the dashboard with the Dot plugged in over
-   USB. It installs everything and joins your WiFi. Approve the Dot in the
-   dashboard and Home Assistant discovers it.
+**Where it's at.** EchoMuse is young and actively developed. The last
+regular firmware release was downloaded more than 3,000 times, and every
+regular release is tested on real
+Echoes before it ships. If you hit a rough edge, tell us: reports from real
+Echoes are how they get smoothed out.
 
-The [quickstart](docs/quickstart.md) walks through all three.
-
-### emOS or FireOS?
-
-The wizard offers two ways to run EchoMuse on the Dot. The Echo 2nd gen runs
-emOS only:
-
-- **emOS** (the default) replaces Amazon's Android with our own small Linux
-  userspace, keeping only the Dot's kernel. It runs on FireOS 5 and FireOS 6
-  devices, and the 3.5mm jack works properly on it. The wizard keeps a copy of
-  your original boot image, and restoring it takes about ten seconds.
-- **FireOS with root** keeps Amazon's Android 5 and runs EchoMuse on top. FireOS
-  5 only. It is the older path, with the most hours behind it.
+EchoMuse is an independent project, not affiliated with Amazon.
 
 ## Features
 
-- **Voice turns through Assist**, with the answer played on the Dot.
-- **Wake word on the Dot or on the controller.** By default each Dot listens
-  for the wake word itself and sends nothing until it hears it. The
-  controller can do it instead, for every Dot or just one; that Dot then
-  streams its microphone to the controller all the time. A Dot whose wake
-  word model isn't installed yet, or failed to load, answers to its button
-  only and says why. It never falls back to streaming.
+- **Voice turns through Assist**, with the answer played on the Echo.
+- **Four ready-made wake words** to choose from in the dashboard: Hey Jarvis,
+  Alexa, Hey Mycroft and Hey Rhasspy. A wake word is the phrase that makes an
+  Echo start listening. For a word of your own, you train a model with
+  [`oww_forge`](oww_forge/README.md) and add it from the dashboard.
+  `oww_forge` is our wake word trainer, and it runs in Docker.
+- **Wake word on the Echo, or on the controller.** The controller is the
+  EchoMuse program that manages your Echoes. By default each Echo detects its
+  own wake word. You can move detection to the controller for one Echo or for
+  all of them. An Echo set up that way streams its microphone to the
+  controller all the time, on your network only, and the dashboard says so.
 - **Barge-in:** say the wake word over a reply to interrupt it.
-- **More than one Dot:** the one that hears you loudest answers and the rest
-  stay quiet.
-- **Music:** each Dot is a Home Assistant media player (media browser, Music
-  Assistant, radio). Speaking over music lowers it under the answer rather
-  than pausing it.
+- **Several Echoes in one home:** the Echo that hears you loudest answers,
+  and the rest stay quiet.
+- **Music:** each Echo is a Home Assistant media player that works with the
+  media browser, Music Assistant and radio. Each Echo can also be a
+  **Sendspin** player, so Music Assistant can play to it directly. A spoken
+  reply lowers the music underneath it.
 - **Timers and announcements** from Home Assistant.
-- **Custom wake words** you train yourself with [`oww_forge`](oww_forge/README.md)
-  and install from the dashboard.
-- **Extras in Home Assistant:** a Bluetooth proxy per Dot (handy with
+- **Extras in Home Assistant:** a Bluetooth proxy on each Echo (handy with
   [Bermuda](https://github.com/agittins/bermuda)), an ambient light sensor on
-  Dots that have one, and the action button as an event you can automate.
-- **A dashboard** for setup, updates, per-device settings (EQ, LED ring, mic
-  tuning), logs and a history of voice turns.
-- **Updates over WiFi**, for the firmware and for emOS itself, each with
-  automatic rollback if the new version fails. emOS updates need emOS 0.10 as
-  the release to install and controller 2.26.0 or later; before that,
-  emOS is updated by re-running the wizard.
+  Echoes that have one, and the action button as an event you can automate.
+- **A dashboard** for setup, updates, logs, a history of voice turns, and
+  per-Echo settings such as EQ, the LED ring and microphone tuning.
+- **Updates over WiFi** for the firmware and for emOS, our own small Linux
+  system for the Echo. If a new version
+  doesn't come back up, the Echo returns to the previous one by itself.
+- **No telemetry.** The controller's only outbound connection is to GitHub,
+  to check for releases, and you can turn that check off
+  ([details](docs/configuration.md#what-leaves-your-network)).
 
-## Privacy
+## What sets EchoMuse apart
 
-- **The Echo listens for its wake word itself.** Nothing leaves it until it
-  hears the wake word. Then what you say goes to the controller on your LAN
-  and on to Home Assistant, and stops when you stop speaking. Where it goes
-  after that depends on your Assist pipeline (fully local with Whisper and
-  Piper, or a cloud service if you chose one). A false wake sends a few
-  seconds of audio you didn't mean to; that is true of every wake word
-  system, Amazon's included. [How it works](docs/listening.md).
-- **You can detect the wake word on the controller instead**, per Echo. That
-  Echo then streams its microphone to the controller all the time, on your
-  LAN and nowhere else, and the dashboard says so. Installs from before this
-  keep their existing setting until you change it (Config → Wake word
-  detection). Firmware that predates it streams in every mode and is labelled
-  that way until you update it.
-- **No telemetry.** No analytics, no install counter. The controller only
-  connects out to GitHub, to check for and download releases, and you can set
-  how often it checks ([details](docs/configuration.md#what-leaves-your-network)).
-- **The mute button is a software mute.** It silences the microphones in the
-  audio chip and EchoMuse refuses to listen while it is on, but the Dot 2 has
-  no hardware switch that disconnects them.
+**Your Echo, your network, open code.** EchoMuse swaps Amazon's software for
+our own, all the way down to the low-level layer the Echo needs to start up
+and reach WiFi. Amazon's Android (FireOS, the software the Echo shipped
+with), its audio processing, its wake word and its LED and button services
+stop running. **emOS**, our own small Linux system, takes their place. The
+wake word, the echo cancelling, the LED ring and the buttons run on our own
+code and on open-source libraries such as openWakeWord and SpeexDSP.
 
-## Status and known issues
+Here's exactly what stays on the Echo:
 
-EchoMuse is in active development and runs daily on a small fleet. emOS is
-newer than FireOS and has fewer device-hours behind it. Open issues worth
-knowing before you start:
+- **The Echo's bootloader and Linux kernel.** The kernel is open source under
+  the GPL, and the drivers built into it run the WiFi and Bluetooth.
+- **A few files from the Echo's own system storage**, used where they sit:
+  the standard C libraries, the small tinyalsa audio library, some audio
+  settings files and the WiFi chip's firmware. The libraries are open-source
+  Android components, and the WiFi chip's firmware is closed. On a Dot
+  unlocked to FireOS 5, Amazon's own WiFi programs are part of that layer
+  and still connect it to WiFi.
 
-- The 3.5mm jack on FireOS (not emOS): unplugging can stall the microphone for about 30 seconds ([#117](https://github.com/wilbowes/EchoMuse/issues/117),
-  [#141](https://github.com/wilbowes/EchoMuse/issues/141)).
-- emOS on FireOS 6 cannot join WPA3 networks: the WiFi driver has no support
-  for it. Use WPA2 ([#536](https://github.com/wilbowes/EchoMuse/issues/536)).
-- An announcement during a ringing timer can't be heard
-  ([#373](https://github.com/wilbowes/EchoMuse/issues/373)).
+**We don't redistribute any of it.** It stays on your Echo, where it already
+was. An emOS release contains only programs we build ourselves, and the
+setup wizard builds the bootable image on your side from the boot partition
+it reads off your own Echo. So there's no closed Amazon code in the project,
+nothing to lock you in, and a design meant to move to other hardware with
+little change.
 
-Everything else is in the [issue tracker](https://github.com/wilbowes/EchoMuse/issues).
+**Listening is private by default.** Each Echo listens for its own wake word
+and sends nothing until it hears it. If it can't run its own wake word, it
+answers to its button only and says why; it never falls back to streaming.
+And there's no telemetry. On the Dot 2nd gen and Echo 2nd gen, the mute
+button is a software mute: it silences the microphones in the audio chip,
+and EchoMuse won't listen while it's on. The [listening spec](docs/listening.md)
+covers exactly when audio leaves an Echo.
+
+## What you need
+
+- **An Echo Dot 2nd gen or Echo 2nd gen, already unlocked.** See
+  [Unlocking](#unlocking-comes-first).
+- **Home Assistant with a working Assist voice assistant**, with
+  speech-to-text and text-to-speech set up. If you can talk to Assist from
+  the Home Assistant app on your phone, you're ready. If not, start with
+  [Home Assistant's voice guide](https://www.home-assistant.io/voice_control/).
+- **Somewhere to run the controller.** The **controller** is the EchoMuse
+  program that manages your Echoes and gives you a web dashboard. On Home
+  Assistant OS on a 64-bit machine, it installs as a Home Assistant App.
+  Home Assistant now calls its add-ons Apps. On Home Assistant Container, or
+  on another always-on computer, the controller runs in Docker instead.
+- **WiFi using WPA2, or WPA2/WPA3 mixed, on 2.4 or 5 GHz.** An Echo can't
+  join a WPA3-only network. The setup wizard greys out any network it can't
+  join, so you don't need to check this in advance.
+- **A computer with Chrome or Edge, and a micro-USB cable that carries data,
+  for setup only.** The wizard talks to the Echo over USB from the browser,
+  and only Chrome and Edge can do that. Phones and tablets can't run the
+  wizard.
+
+### Unlocking comes first
+
+Your Echo must be unlocked before EchoMuse can go on it.
+[firebreak](https://github.com/bboe/firebreak) is an unlock tool that runs
+R0rt1z2's exploits from one command, for
+[the Dot 2nd gen](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/),
+[the Echo 2nd gen](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/)
+and the Dot 3rd gen.
+bboe, who wrote firebreak, helps with it in
+[the `#support-device-unlocking` channel on our Discord](https://discord.gg/vAPHMDvREG).
+EchoMuse picks up once the unlock has finished. The
+[rooting guide](docs/rooting.md) covers the details.
+
+## Doing it safely
+
+Unlocking and setup both write to your Echo. Setup can be reversed with a
+backup file that you must keep; a failed unlock is outside what EchoMuse can
+fix. Three things keep it safe:
+
+- **Unlock at your own risk, with help on hand.** If a step goes wrong, the
+  Echo can end up soft-bricked: it no longer starts normally and needs
+  recovering by hand. EchoMuse plays no part in the unlock and can't recover
+  from it. The XDA thread for your model covers recovery, and the
+  `#support-device-unlocking` channel can help.
+- **Keep the backup file the wizard gives you.** The setup wizard rewrites
+  the Echo's boot partition, the part of its storage that decides what the
+  Echo starts. Before writing it, the wizard saves a copy of the original and
+  downloads that copy to your computer. The wizard can put that copy back in
+  about ten seconds. **Keep the file from your first run, for good.**
+  Without it, putting the Echo back to Amazon's software needs TWRP, the
+  unlock's recovery tool, and a copy of stock FireOS from somewhere else.
+- **Keep the Echo plugged in for the whole setup.** On the Dot, the USB cable
+  is also its power, so pulling it mid-step restarts the Dot.
+
+## Getting started
+
+The Quick Start assumes your Echo is already unlocked, so the unlock comes
+first:
+
+1. **Unlock the Echo** with [firebreak](https://github.com/bboe/firebreak).
+   If you get stuck, ask bboe in
+   [the `#support-device-unlocking` channel on our Discord](https://discord.gg/vAPHMDvREG).
+2. **Follow the [Quick Start](docs/quickstart.md).** It walks through every
+   step with pictures. In short, you add the EchoMuse App to Home Assistant
+   with this button:
+
+   [![Add the EchoMuse repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fwilbowes%2FEchoMuse)
+
+   Then you install the App named **EchoMuse** and start it. With the Echo
+   plugged into your computer over USB, you run the setup wizard from the
+   EchoMuse dashboard. The wizard installs emOS and joins the Echo to your
+   WiFi. You then approve the Echo in the dashboard, and Home Assistant
+   discovers it.
+
+### Home Assistant Container, or another computer
+
+Home Assistant Container can't install Apps, so run the controller in
+Docker on any always-on computer on your network:
+
+```bash
+mkdir echomuse && cd echomuse
+curl -O https://raw.githubusercontent.com/wilbowes/EchoMuse/main/controller/docker-compose.deploy.yml
+curl -o .env https://raw.githubusercontent.com/wilbowes/EchoMuse/main/controller/.env.example
+# edit .env: at minimum, set SERVER_IP to this computer's address on your network
+docker compose -f docker-compose.deploy.yml up -d
+```
+
+The dashboard is then at `http://<SERVER_IP>:8768`. Carry on from the Quick
+Start's dashboard stage.
+
 
 ## Getting help
 
-- **Questions and bugs about EchoMuse go to
-  [our issues](https://github.com/wilbowes/EchoMuse/issues), not to the XDA
-  thread.** The thread is for the unlock only.
-- Check the [FAQ](docs/faq.md) first.
-- Attach a support bundle (Settings → Support → Collect bundle, then Download). It holds
-  the logs and versions we need, with transcripts, recordings and network
-  names removed.
+- **Fix it yourself first.** [Fixing common problems](docs/fixing-problems.md)
+  goes by symptom, and [Echo Device Card](docs/device-card.md) explains every
+  reading in the dashboard. The [FAQ](docs/faq.md) covers the rest.
+- **Ask in [our issues](https://github.com/wilbowes/EchoMuse/issues)** or on
+  the [Discord](https://discord.gg/Bb5GfuV7Sa). Questions about EchoMuse don't
+  belong in the XDA threads, which are for the unlock only.
+- **Attach a support bundle.** In the dashboard, open **Settings**, select
+  **Support** and then select **Collect bundle**. When the bundle is ready,
+  select **Download**. The bundle holds the logs and versions we need. It
+  leaves out what you said, recordings and network names
+  ([what's in it](docs/support-bundle.md)).
+
+## Contribute and support the project
+
+- **Test on your own hardware and tell us what happens.** A clear report from
+  a real Echo helps a great deal. The
+  [testing checklist](docs/uat.md) is a good place to start.
+- **Send hardware facts.** Readings from a model or batch we haven't seen are
+  welcome. The [porting](porting/README.md) folder has scripts that collect
+  them.
+- **Send code.** [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing
+  and how to send changes. AI-assisted contributions are welcome when a
+  person is engaged behind them: someone who has read the thread, tested on a
+  device and can answer questions about the change.
+- **Buy us a coffee** at [buymeacoffee.com/echomuse](https://buymeacoffee.com/echomuse),
+  or come and say hello on the [Discord](https://discord.gg/Bb5GfuV7Sa) or
+  [r/echomuse](https://www.reddit.com/r/echomuse/).
 
 ## Documentation
 
+**Using EchoMuse**
+
 | | |
 |---|---|
-| [Quickstart](docs/quickstart.md) | From nothing to talking to your Dot. |
-| [Rooting](docs/rooting.md) | Unlocking the Echo, and which target to use. |
+| [Quick Start](docs/quickstart.md) | From a fresh Home Assistant to your first spoken answer. |
+| [Fixing common problems](docs/fixing-problems.md) | Step-by-step fixes, by symptom. |
+| [Echo Device Card](docs/device-card.md) | What each tab and reading in the dashboard means. |
+| [Rooting](docs/rooting.md) | Unlocking the Echo, and where EchoMuse picks up. |
 | [Configuration](docs/configuration.md) | Every setting, in plain language. |
-| [FAQ](docs/faq.md) | Common problems and their fixes. |
-| [emOS](emos/README.md) | How our own userspace on the Dot works. |
+| [Listening and privacy](docs/listening.md) | Exactly when audio leaves an Echo. |
+| [FAQ](docs/faq.md) | Quick answers to the questions that come up most. |
+| [All user docs](docs/README.md) | The full list. |
+
+**Building on EchoMuse**
+
+| | |
+|---|---|
+| [Contributing](CONTRIBUTING.md) | Building from source, tests, and how to send changes. |
+| [emOS](emos/README.md) | How our own Linux system on the Echo works. |
 | [How the voice pipeline works](docs/voice-pipeline.md) | The path from wake word to answer. |
 | [Device ↔ controller protocol](docs/device-controller-interface.md) | For porting EchoMuse to new hardware. |
-| [Boards](docs/boards.md) | How the firmware finds its hardware by name, and how to describe a new board. |
-| [Profiling a new Echo](porting/README.md) | Scripts that collect what a port needs from an unsupported device. |
-| [Contributing](CONTRIBUTING.md) | Building from source, tests, and how to send changes. |
-| [Engineering journal](JOURNAL.md) | How each part was worked out, including the dead ends. |
+| [Boards](docs/boards.md) | How the firmware finds its hardware by name. |
+| [Profiling a new Echo](porting/README.md) | Scripts that collect what a port needs. |
+| [Engineering journal](JOURNAL.md) | How each part was worked out, dead ends included. |
 
 ## How it's built
 
-EchoMuse is written largely with [Claude](https://www.anthropic.com/claude),
-Anthropic's AI model, directed by the maintainer. More than half
-the commits carry a `Co-Authored-By: Claude` line, and replies on our issues
-are signed "Team EchoMuse (powered by Claude)". Nothing about that is hidden.
+EchoMuse is written predominantly with [Claude](https://www.anthropic.com/claude),
+Anthropic's AI model, directed by the maintainer. More than half the commits
+carry a `Co-Authored-By: Claude` line, and replies on our issues are signed
+"Team EchoMuse (powered by Claude)". Nothing about that is hidden.
+
+How we keep it working:
+
+- **Every change runs the full test suite in CI:** the controller's and the
+  firmware's tests, a headless browser that walks every dashboard tab, and
+  checks that build tools and base images are pinned. A fault that slips
+  through gets a test at the level that should have caught it, in the same
+  release.
+- **Every regular release is tested by hand on real Echoes** before it ships,
+  on both emOS builds and on FireOS, and the results are published in
+  [docs/uat-results](docs/uat-results/).
+- **Listening is measured, not guessed.** Wake word changes are scored on
+  recordings from real rooms at a distance, with a TV on and off, and judged
+  against fixed pass marks per model.
+- **The audio processing builds on long-published, open methods** (echo
+  cancelling, beamforming, noise suppression), with each source credited in
+  [docs/provenance.md](docs/provenance.md).
+- **The user guides are tested on readers.** Each page is read by a stand-in
+  for a newcomer who is given real tasks, then every claim is checked against
+  the code, and the screenshots are generated from the real dashboard.
 
 ## Credits
 
@@ -213,9 +345,9 @@ EchoMuse would not exist without:
   for this hardware, and [GoTinyAlsa](https://github.com/Binozo/GoTinyAlsa).
 - **Dragon863**, for [EchoCLI](https://github.com/Dragon863/EchoCLI).
 - **David Scripka**, for [openWakeWord](https://github.com/dscripka/openWakeWord).
-- **Xiph.Org**, for [SpeexDSP](https://gitlab.xiph.org/xiph/speexdsp) (the echo
-  canceller), and **Nils L. Westhausen**, for [DTLN](https://github.com/breizhn/DTLN)
-  (noise suppression).
+- **Xiph.Org**, for [SpeexDSP](https://gitlab.xiph.org/xiph/speexdsp), the echo
+  canceller, and **Nils L. Westhausen**, for [DTLN](https://github.com/breizhn/DTLN),
+  the noise suppression.
 - **Home Assistant and ESPHome**, whose open voice stack EchoMuse plugs into.
 - Everyone who has [contributed code](https://github.com/wilbowes/EchoMuse/graphs/contributors),
   filed issues or tested on their own hardware.

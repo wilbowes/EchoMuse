@@ -1,7 +1,7 @@
 # Fixing common problems
 
 This page has short procedures for the things that go wrong with an Echo.
-Each one links to [Your Echo's card](device-card.md), which explains what
+Each one links to [Echo Device Card](device-card.md), which explains what
 the readings mean.
 
 Words used on this page:

@@ -1,7 +1,7 @@
 # Guide screenshots
 
-The images in `docs/images/quickstart/` and `docs/images/device-card/` are
-generated, never edited by hand. One command boots the controller from this
+The images in `docs/images/quickstart/`, `docs/images/device-card/` and
+`docs/images/readme/` are generated, never edited by hand. One command boots the controller from this
 tree, plays the guide's story with a fake Echo, drives the dashboard in
 headless Chromium, draws numbered callouts on the page and writes the PNGs
 (2x, light theme). Each guide has a shot list and the writer's brief it was
@@ -11,6 +11,7 @@ made from:
 |---|---|---|---|
 | `docs/quickstart.md` (the default) | `shots.yaml` | `quickstart-shots.md` | `docs/images/quickstart/` |
 | `docs/device-card.md` | `device-card.yaml` | `device-card-shots.md` | `docs/images/device-card/` |
+| `README.md` | `readme.yaml` | (the yaml's header) | `docs/images/readme/` |
 
 ```bash
 /root/.venvs/em312/bin/python docs/screens/capture.py           # the Quick Start, ~2.5 min
@@ -18,6 +19,8 @@ made from:
 ... capture.py --only wizard-flash,device-status                 # some shots
 ... capture.py --theme dark --out /tmp/quickstart-dark            # a dark copy
 ... capture.py --keep                                             # keep the work dir
+... capture.py --shots docs/screens/readme.yaml                  # the README's, ~1.5 min, then:
+python3 docs/screens/compose_readme.py                           # hero.png from those three
 ```
 
 Needs Python with the controller's requirements plus `pyyaml` and
@@ -84,6 +87,25 @@ version on each Echo (read over the device shell on hardware). The
 controller's own update checks are off for this demo, so its 30 s GitHub
 poll cannot replace the seeded release (whose newest GA is older than the
 paired firmware); the page is told checks are on.
+
+A shot list's `demo_options:` changes this demo (`demo_fleet.OPTIONS`; the
+README's set uses the last two): `bluetooth: true` switches Kitchen's
+Bluetooth proxy on through the device config API (its 06 Bluetooth section,
+as Push config sends it), attaches Home Assistant's Bluetooth client to the
+proxy port, subscribed to raw adverts, and has Kitchen scan: advert batches
+on the data plane (frame 0x06) and scanner stats on each stats report, so the
+Status tab's Bluetooth proxy panel reads Scanning / Streaming to HA with 0
+HCI errors. `turns: day` replaces the six turns with seven at fixed clock
+times (07:12 to 19:05 UTC, the browser's zone, the newest the latest such time
+20 minutes or more ago): all answered but one reply a barge-in cut off, no
+underruns. `kitchen_firmware: paired` puts Kitchen on the paired firmware,
+so no update waits.
+
+`compose_readme.py` (Pillow, as `shrink.py`) lays the README's three PNGs out
+whole as `hero.png`: the dashboard (shot 660 px wide, Echoes two by two) in
+the left column, the Status and Activity cards stacked in the right, columns
+equal in width, on the dashboard's page colour with its border and corner
+radius. Run it before `shrink.py`.
 
 Not real: the link quality strip has only the minutes the run lasts (one or
 two green, the rest grey), and the controller's shell probes are refused at
@@ -222,4 +244,4 @@ the dashboard changes.
 
 ## Before committing
 
-Shrink the PNGs: `python3 docs/screens/shrink.py` (Quick Start) or `python3 docs/screens/shrink.py docs/images/device-card` (needs Pillow). A 256-colour palette cuts the set to about a third, and every re-render is a new copy in git history.
+Shrink the PNGs: `python3 docs/screens/shrink.py` (Quick Start) or `python3 docs/screens/shrink.py docs/images/device-card` (or `docs/images/readme`, after `compose_readme.py`) (needs Pillow). A 256-colour palette cuts the set to about a third, and every re-render is a new copy in git history.
