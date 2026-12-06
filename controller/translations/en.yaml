@@ -40,9 +40,10 @@ configuration:
     description: >-
       The .local hostname advertised as the SRV target for all mDNS services
       (controller, ESPHome voice satellites, and Bluetooth proxies). Leave
-      empty to use this host's own hostname, which prevents routers such as
-      Fritz!Box from overwriting the host's local DNS name. Use a single DNS
-      label (letters, numbers, and hyphens, with an optional .local suffix).
+      empty to keep each service's own name. Set it to this host's hostname
+      if your router (for example a Fritz!Box) maps mDNS names to local DNS
+      and the per-service names overwrite the host's own entry. Use a single
+      DNS label (letters, numbers, and hyphens, with an optional .local suffix).
   esphome_project_version:
     name: ESPHome project version
     description: >-

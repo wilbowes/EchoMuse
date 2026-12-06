@@ -178,7 +178,7 @@ API_PORT     = int(os.environ.get("API_PORT", "8768"))
 # to a developer's own machine. See em_hostip.
 SERVER_IP    = em_hostip.server_ip(os.environ.get("SERVER_IP"))
 MDNS_NAME    = os.environ.get("MDNS_NAME", "echomuse")
-MDNS_SERVER  = em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME)
+MDNS_SERVER  = em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), f"{MDNS_NAME}.local.")
 DB_PATH      = os.environ.get("DB_PATH", "echomuse.db")
 
 # Device approval mode — overridden by system_config after db.init()
@@ -963,7 +963,7 @@ def _make_mdns_info(tls_active: bool) -> ServiceInfo:
         addresses=[socket.inet_aton(SERVER_IP)],
         port=SERVER_PORT,
         properties=props,
-        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME),
+        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), f"{MDNS_NAME}.local."),
     )
 
 

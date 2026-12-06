@@ -348,7 +348,7 @@ def _proxy_mac(device_id: str) -> str:
 
 def _make_mdns_info(device_id: str, label: str, port: int,
                     encrypted: bool = False) -> ServiceInfo:
-    from em_esphome import MDNS_NAME, SERVER_IP
+    from em_esphome import SERVER_IP
     import socket
     svc_name = f"echomuse-{device_id[-12:].lower()}-bt"
     extra = {"api_encryption": NOISE_PROTOCOL} if encrypted else {}
@@ -369,7 +369,7 @@ def _make_mdns_info(device_id: str, label: str, port: int,
             "project_name": f"EchoMuse.{_device_model(device_id)}",
             "project_version": _project_version(),
         },
-        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME),
+        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), f"{svc_name}.local."),
     )
 
 

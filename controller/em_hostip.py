@@ -171,90 +171,50 @@ def bind_mdns(make, address: str):
         return make()
 
 
-def _normalize_detected_hostname(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    label = raw.strip().split(".", 1)[0].lower()
-    if not label or label == "localhost" or not _HOST_LABEL_RE.fullmatch(label):
-        return None
-    return label
-
-
-def detect_hostname() -> str | None:
+def resolve_mdns_hostname(configured: str | None) -> str | None:
     """
-    The host's single-label mDNS hostname, or None if unavailable or unusable.
-    Matches Avahi's behaviour by taking the first DNS label before any dot.
-    Never raises — a failure here falls back cleanly in resolve_mdns_hostname.
-    """
-    try:
-        raw = socket.gethostname()
-    except OSError:
-        return None
-    return _normalize_detected_hostname(raw)
-
-
-def resolve_mdns_hostname(
-    configured: str | None,
-    detected: str | None,
-    fallback: str = "echomuse",
-) -> tuple[str, str]:
-    """
-    Decide the mDNS SRV target hostname (`<label>.local.`). Pure, so the
-    policy is testable without a host lookup. Returns (fqdn, source) where
-    source is "configured", "detected", or "fallback"; raises
-    MDNSHostnameError with an actionable message if configured is invalid.
+    The opt-in mDNS SRV target (`<label>.local.`) from MDNS_HOSTNAME, or None
+    when it is unset so each service keeps its own name. Pure, so the policy
+    is testable without the environment. Raises MDNSHostnameError with an
+    actionable message if the configured value is invalid.
     """
     value = (configured or "").strip()
-    if value:
-        lowered = value.lower()
-        if lowered.endswith(".local."):
-            label = lowered[:-len(".local.")]
-        elif lowered.endswith(".local"):
-            label = lowered[:-len(".local")]
-        else:
-            label = lowered
-        if not _HOST_LABEL_RE.fullmatch(label):
-            raise MDNSHostnameError(
-                f"MDNS_HOSTNAME is set to {value!r}, which is not a valid "
-                "mDNS hostname. Set MDNS_HOSTNAME (for the Home Assistant "
-                "add-on: the mDNS hostname option) to a single DNS label "
-                "(letters, digits, and hyphens, 1-63 chars, optional .local "
-                "suffix), or leave it empty to use this host's hostname."
-            )
-        return f"{label}.local.", "configured"
-
-    detected_label = _normalize_detected_hostname(detected)
-    if detected_label:
-        return f"{detected_label}.local.", "detected"
-
-    fb = (fallback or "").strip().lower()
-    if fb.endswith(".local."):
-        fb = fb[:-len(".local.")]
-    elif fb.endswith(".local"):
-        fb = fb[:-len(".local")]
-    if not _HOST_LABEL_RE.fullmatch(fb):
-        fb = "echomuse"
-    return f"{fb}.local.", "fallback"
+    if not value:
+        return None
+    lowered = value.lower()
+    if lowered.endswith(".local."):
+        label = lowered[:-len(".local.")]
+    elif lowered.endswith(".local"):
+        label = lowered[:-len(".local")]
+    else:
+        label = lowered
+    if not _HOST_LABEL_RE.fullmatch(label):
+        raise MDNSHostnameError(
+            f"MDNS_HOSTNAME is set to {value!r}, which is not a valid "
+            "mDNS hostname. Set MDNS_HOSTNAME (for the Home Assistant "
+            "add-on: the mDNS hostname option) to a single DNS label "
+            "(letters, digits, and hyphens, 1-63 chars, optional .local "
+            "suffix), or leave it empty to keep each service's own name."
+        )
+    return f"{label}.local."
 
 
 @lru_cache(maxsize=4)
-def mdns_server(configured: str | None, fallback: str = "echomuse") -> str:
-    """
-    Resolve and log once. Cached so per-device ESPHome and BLE proxy
-    registrations share one SRV target without repeating the log line.
-    """
-    fqdn, source = resolve_mdns_hostname(configured, detect_hostname(), fallback)
-    if source == "detected":
+def _configured_mdns_server(configured: str | None) -> str | None:
+    fqdn = resolve_mdns_hostname(configured)
+    if fqdn is not None:
         log.info(
-            "MDNS_HOSTNAME not set — advertising mDNS SRV target %s "
-            "(from host hostname).",
-            fqdn,
-        )
-    elif source == "fallback":
-        log.warning(
-            "MDNS_HOSTNAME not set and host hostname is unusable — "
-            "falling back to mDNS SRV target %s.",
+            "MDNS_HOSTNAME set: every mDNS service advertises SRV target %s.",
             fqdn,
         )
     return fqdn
 
+
+def mdns_server(configured: str | None, default: str) -> str:
+    """
+    The SRV target for one advertised service: MDNS_HOSTNAME when set (shared
+    by the controller, ESPHome voice satellites and BLE proxies), otherwise
+    the service's own `default` name, unchanged from before. The configured
+    lookup is cached so per-device registrations log it only once.
+    """
+    return _configured_mdns_server(configured) or default
