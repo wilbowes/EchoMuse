@@ -42,16 +42,18 @@ Words used on this page:
 | Update it, or undo an update | [Update an Echo](#update-an-echo-and-recover-if-it-goes-wrong) |
 | Move it to a different WiFi network | [Move an Echo to a new WiFi network](#move-an-echo-to-a-new-wifi-network) |
 | Replace my router or mesh | [Replacing your router](#replacing-your-router-or-mesh) |
-| Fix an amber or red Link tile (the WiFi tile) | [Fix a weak or lossy WiFi link](#fix-a-weak-or-lossy-wifi-link) |
+| Fix an amber or red Link tile | [Fix a weak or lossy WiFi link](#fix-a-weak-or-lossy-wifi-link) |
 | Stop it listening overnight | [Quiet hours](#quiet-hours-stop-an-echo-listening-overnight) |
 | Know when it's recording | [Is it recording?](#is-it-recording) |
 | Work out which Echo is which | [Find which Echo is which](#find-which-echo-is-which) |
 | Ask for help | [Get help with a problem](#get-help-with-a-problem) |
 | Check an Echo is healthy | [Status](device-card.md#status) |
-| Find out why it heard me but didn't answer | [The Voice assistant row on Status](device-card.md#device-panel), then [how the turn ended](device-card.md#activity) |
+| Find out why it heard me but didn't answer | [Voice assistant row](device-card.md#device-panel), then [how the turn ended](device-card.md#activity) |
 | Change a setting on one Echo only | [Scope](device-card.md#scope-fleet-or-device) |
-| Restart it | Unplug it and plug it back in. Never do this during an update. |
 | Remove it | [Delete an Echo](device-card.md#delete-an-echo) |
+
+To restart an Echo, unplug it and plug it back in. Never do this during
+an update.
 
 **After any diagnosis**, put things back the way they were. Turn off
 anything you turned on to investigate, such as the **Save utterances**
@@ -128,7 +130,7 @@ set it back to **Fleet**. Then select the **Push config** button.
      in that section, including the wake word itself, until you set the
      scope back to **Fleet**.
 
-   ![02 Wake word on Kitchen's Config tab, following the fleet](images/device-card/device-config-sensitivity.png)
+   <img src="images/device-card/device-config-sensitivity.png" width="720" alt="02 Wake word on Kitchen's Config tab, following the fleet">
 
    The **Sensitivity** slider (2) is at the top of the right-hand column,
    beside the wake word tiles (1). Its **Precise** end is at the left and
@@ -295,6 +297,7 @@ The Echo's settings and wake word files stay as they were.
 
 **To update emOS**, read this warning first:
 
+> [!CAUTION]
 > **An emOS update writes the Echo's boot partition.** Keep the Echo
 > powered the whole time. Writing the boot partition takes a second or
 > so, and a power cut during that second leaves an Echo that can't start.
@@ -341,17 +344,20 @@ restore, so the warning above still applies.
      check the Status tab. If the Echo still shows as **Offline**,
      [get help](#get-help-with-a-problem).
 - If the Echo works worse after an update, roll back to the previous
-  version.
+  version, as below.
 
-  > **Roll back starts the moment you select it**, with no confirmation.
-  > The Echo restarts on its previous version. Don't unplug it until the
-  > progress box at the foot of the Updates tab says it's running.
+#### Roll back to the previous version
 
-  1. On the **Updates** tab, select the **Roll back to …** button. It
-     shows the version it will go back to.
+> [!WARNING]
+> **Roll back starts the moment you select it**, with no confirmation.
+> The Echo restarts on its previous version. Don't unplug it until the
+> progress box at the foot of the Updates tab says it's running.
 
-     **You should see** the line **Rolling back to v2.18.1…**, then
-     **✓ Running v2.18.1**.
+1. On the **Updates** tab, select the **Roll back to …** button. It
+   shows the version it will go back to.
+
+   **You should see** the line **Rolling back to v2.18.1…**, then
+   **✓ Running v2.18.1**.
 
 ---
 
@@ -372,6 +378,7 @@ That works in either of two cases:
   ports 8767 and 8770. TCP ports are numbered connection points on a
   machine, and the firewall has to allow these two.
 
+> [!CAUTION]
 > **Keep the old network running until the Echo shows Online on the new
 > one.** If the switch fails, the Echo goes back to the old network by
 > itself. If the old network is already gone, the Echo has nowhere to go
@@ -484,6 +491,7 @@ If that puts your Echoes and Home Assistant on different networks, either
 switch the mesh to bridge mode (also called access point mode), or give
 the Echoes a controller address as described above.
 
+> [!CAUTION]
 > **When an Echo can't come back by itself**: in either of these cases,
 > the dashboard can't reach the Echo to fix it:
 >
