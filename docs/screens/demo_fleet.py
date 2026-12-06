@@ -30,7 +30,23 @@ Database writes, where no code path gets there without hardware or time:
   - each Echo's emOS version, and the newest emOS release, both the newest
     GA emos-v* tag (read over the device shell on a real Echo).
 
-All values are invented: obviously fake serials, RFC 5737 addresses.
+A shot list's `demo_options:` changes this (OPTIONS, all off by default):
+  - bluetooth: true: Kitchen's Bluetooth proxy on, pushed as its Config's
+    06 Bluetooth section through the device config API (as Push config
+    sends it), Home Assistant's Bluetooth client attached to the proxy port
+    and subscribed to raw adverts (aioesphomeapi, as HA's ESPHome
+    integration does), and Kitchen scanning: advert batches on the data
+    plane as frame 0x06 (data.go, SendBleAdverts) and its scanner stats
+    (bluetooth.Stats) on every stats report.
+  - turns: day: Kitchen's turns as a day of ordinary use (DAY_TURNS, at
+    fixed clock times, the newest the latest such time 20 minutes or more
+    before the shots): all answered but the reply a barge-in cut off, no
+    underruns, no false wake.
+  - kitchen_firmware: paired: Kitchen on the paired firmware like the
+    others, so no update is waiting (capture.py reads this).
+
+All values are invented: obviously fake serials, RFC 5737 addresses,
+locally administered BLE addresses.
 """
 
 from __future__ import annotations
@@ -42,6 +58,18 @@ import time
 from pathlib import Path
 
 import harness  # controller/scenarios
+
+OPTIONS = {"bluetooth": (True, False), "turns": ("card", "day"), "kitchen_firmware": ("older", "paired")}
+
+
+def check_options(opts: dict) -> str | None:
+    """What is wrong with a shot list's demo_options, or None."""
+    for k, v in (opts or {}).items():
+        if k not in OPTIONS:
+            return f"unknown option {k!r}; known: {sorted(OPTIONS)}"
+        if v not in OPTIONS[k]:
+            return f"{k} must be one of {list(OPTIONS[k])}"
+    return None
 
 ROOT = Path(__file__).resolve().parents[2]
 KITCHEN_IP = "192.0.2.21"
@@ -135,6 +163,45 @@ TURNS = [
     (1 * 3600 + 1210, ("false", 0.52), None, None),
     (380, ("wake", 0.81), "what time is it", "It's twenty to six."),
 ]
+# A day of ordinary use (`turns: day`), oldest first: (clock time on the
+# page, UTC as the browser has it, (kind, score), what was said, the reply).
+# The barge cuts off the reply before it, 9 s in. Scores distinct: _retime
+# matches the controller's wake lines to their turn by score.
+DAY_TURNS = [
+    ("07:12:40", ("wake", 0.81), "what's the weather like today", "Sunny, with a high of 24."),
+    ("07:48:05", ("button", None), "add milk to the shopping list", "Added milk to your shopping list."),
+    ("12:31:20", ("wake", 0.77), "set a timer for ten minutes", "Timer set for ten minutes."),
+    ("17:55:02", ("wake", 0.84), "tell me about the history of bread", "Bread is one of the oldest foods."),
+    ("17:55:11", ("barge", 0.79), "stop", "Okay."),
+    ("18:20:30", ("wake", 0.86), "turn on the lounge lights", "Turned on the lounge lights."),
+    ("19:05:15", ("wake", 0.80), "what time is it", "It's five past seven."),
+]
+DAY_STAGES = {0: (0.45, 0.7), 1: (0.5, 0.6), 2: (0.35, 0.55), 3: (0.5, 0.85), 4: (0.3, 0.4),
+              5: (0.4, 0.65), 6: (0.45, 0.75)}
+
+
+def _day_turns(now: float) -> list:
+    """DAY_TURNS in TURNS' shape (seconds before the shots), the newest at
+    the latest occurrence of its clock time 20 minutes or more ago."""
+    secs = [sum(int(x) * m for x, m in zip(c.split(":"), (3600, 60, 1))) for c, *_ in DAY_TURNS]
+    day = (now - 1200) // 86400 * 86400
+    last = day + secs[-1]
+    if last > now - 1200:
+        last -= 86400
+    return [(now - (last - (secs[-1] - t)), *rest) for t, (_, *rest) in zip(secs, DAY_TURNS)]
+
+
+def _plan(opts: dict) -> dict:
+    """Kitchen's turns, their underruns and HA's stage times, as opts pick.
+    `ago(now)` is each turn's age, asked again by _retime: the day's are
+    clock times, which the minute or so of playing them would move."""
+    if opts.get("turns") == "day":
+        return {"turns": _day_turns(time.time()), "underruns": {}, "stages": DAY_STAGES,
+                "ago": lambda now: [ago for ago, *_ in _day_turns(now)]}
+    return {"turns": TURNS, "underruns": UNDERRUNS, "stages": STAGES,
+            "ago": lambda now: [ago for ago, *_ in TURNS]}
+
+
 # Turn index -> underruns on its playback report. On the newest turn, so its
 # warn line is the Logs tab's top row.
 UNDERRUNS = {5: 2}
@@ -214,7 +281,8 @@ async def _other_echoes(ctl, api, base, session, demo_echo, version, work: Path,
             closers.append(ha.disconnect)
 
 
-async def _turns(ctl, kitchen, ha) -> None:
+async def _turns(ctl, kitchen, ha, plan: dict) -> None:
+    TURNS, UNDERRUNS, STAGES = plan["turns"], plan["underruns"], plan["stages"]  # noqa: N806
     tts = harness.TtsServer()
     await tts.start()
     speech = harness.tone(1.0, harness.MIC_RATE, hz=200)
@@ -263,7 +331,7 @@ async def _turns(ctl, kitchen, ha) -> None:
         await tts.stop()
 
 
-async def _retime(ctl, kitchen) -> dict:
+async def _retime(ctl, kitchen, plan: dict) -> dict:
     """One timeline for Kitchen. Its turns are spread over the afternoon
     (TURNS' "how long before the shots"), and each log line moves with the
     turn it is about, matched by what it says rather than when it landed:
@@ -273,21 +341,22 @@ async def _retime(ctl, kitchen) -> dict:
     before the first turn (first seen, connected, boot) move to
     SETUP_BEFORE_FIRST_TURN before it; this boot a minute before that.
     Returns the timeline, for the run's output."""
+    TURNS, UNDERRUNS = plan["turns"], plan["underruns"]  # noqa: N806
     did = kitchen.device_id
     turns = await harness.wait_for(lambda: len(ctl.turns(did)) >= len(TURNS) and ctl.turns(did),
                                    10, "the turn rows")
     now = time.time()
-    new_ts = [now - ago for ago, _, _, _ in TURNS]
+    new_ts = [now - ago for ago in plan["ago"](now)]
     for t, ts in zip(turns, new_ts):
         ctl.execute("UPDATE turns SET ts = ? WHERE id = ?", ts, t["id"])
     by_score = {f"score={score:.3f}": i for i, (_, (_, score), _, _) in enumerate(TURNS) if score}
     button = next(i for i, (_, (kind, _), _, _) in enumerate(TURNS) if kind == "button")
-    underrun = next(iter(UNDERRUNS))
+    underrun = next(iter(UNDERRUNS), None)
 
     def owner(message: str):
         if message == BUTTON_LOG[1]:
             return button
-        if message == UNDERRUN_LOG[1]:
+        if message == UNDERRUN_LOG[1] and underrun is not None:
             return underrun
         m = re.search(r"score=\d\.\d{3}", message)
         return by_score.get(m.group(0)) if m else None
@@ -313,20 +382,104 @@ async def _retime(ctl, kitchen) -> dict:
             "turns": [fmt(t) for t in new_ts]}
 
 
-async def _stats_ticks(kitchen) -> None:
+# `bluetooth: true`. What Kitchen's scanner hears: a house's worth of BLE
+# devices (locally administered random addresses, 0xC0 top bits as BLE
+# random static ones have), each a flags + manufacturer-data payload.
+BLE_PEERS = [(f"C2:00:5E:10:{0x20 + i:02X}:{0x31 + 7 * i:02X}", -48 - (i * 5) % 41) for i in range(14)]
+BLE_BDADDR = "02:00:5E:10:00:B7"          # the chip's own, diagnostics only
+ble = {"sent": 0, "seen": 0}  # adverts forwarded / heard since the scanner started
+
+
+async def _ble_scanner(kitchen) -> None:
+    """Kitchen's scanner while the proxy is on: a batch every second on the
+    data plane (frame 0x06, {"adverts": [...]}, data.go's SendBleAdverts),
+    each advert {addr, addrType, rssi, data(base64)} (bluetooth.Advert).
+    The scanner coalesces repeats within a batch (scanner.go, batchKey),
+    so it hears more than it sends: seen runs ~1.6x sent."""
+    import base64
+    import json
+    n = 0
+    while True:
+        batch = []
+        for i, (addr, rssi) in enumerate(BLE_PEERS):
+            if (n + i) % 3:                 # not every peer every second
+                continue
+            payload = bytes([2, 1, 6, 5, 0xFF, 0xFF, 0xFF, i, n & 0xFF])
+            batch.append({"addr": addr, "addrType": 1, "rssi": rssi + (n % 3) - 1,
+                          "data": base64.b64encode(payload).decode()})
+        await kitchen._data.send(bytes([0x06]) + json.dumps({"adverts": batch}).encode())
+        ble["sent"] += len(batch)
+        ble["seen"] += len(batch) + (len(batch) * 3) // 5
+        n += 1
+        await asyncio.sleep(1.0)
+
+
+def _ble_stats() -> dict:
+    """bluetooth.Stats as the stats report carries it (`ble`)."""
+    return {"ble": {"scanning": True, "advertsSeen": ble["seen"], "advertsSent": ble["sent"],
+                    "uniqueAddrs": len(BLE_PEERS), "hciErrors": 0, "yields": 0, "yieldedMs": 0,
+                    "restarts": 0, "bdAddr": BLE_BDADDR}}
+
+
+def _kitchen_stats(bluetooth: bool) -> dict:
+    return {"type": "stats", "memUsedMb": 212, "memTotalMb": 487,
+            "storageUsedMb": 96, "storageTotalMb": 1180, "wifiSsid": "HomeNet",
+            "wifiBssid": "02:00:5e:10:00:01", "linkSpeedMbps": 72, **KITCHEN_STATS,
+            **(_ble_stats() if bluetooth else {})}
+
+
+async def _stats_ticks(kitchen, bluetooth: bool) -> None:
     while True:
         await asyncio.sleep(20)
-        await kitchen.send({"type": "stats", "memUsedMb": 212, "memTotalMb": 487,
-                            "storageUsedMb": 96, "storageTotalMb": 1180, "wifiSsid": "HomeNet",
-                            "wifiBssid": "02:00:5e:10:00:01", "linkSpeedMbps": 72, **KITCHEN_STATS})
+        await kitchen.send(_kitchen_stats(bluetooth))
+
+
+async def _bluetooth_on(ctl, kitchen, closers: list) -> None:
+    """Kitchen's proxy up and Home Assistant's Bluetooth client on it."""
+    from aioesphomeapi import APIClient
+    did = kitchen.device_id
+
+    def port():
+        rows = ctl.query("SELECT ble_proxy_port FROM devices WHERE device_id = ?", did)
+        return rows and rows[0]["ble_proxy_port"]
+    p = await harness.wait_for(port, 10, "Kitchen's Bluetooth proxy port")
+    client = APIClient("127.0.0.1", p, None, client_info="Home Assistant (scenario)")
+    for _ in range(50):
+        try:
+            await client.connect(login=True)
+            break
+        except Exception:
+            await asyncio.sleep(0.2)
+    else:
+        raise RuntimeError(f"Home Assistant (fake) could not attach to the Bluetooth proxy on {p}")
+    await client.device_info()
+    await client.list_entities_services()
+    client.subscribe_states(lambda state: None)
+    client.subscribe_bluetooth_le_raw_advertisements(lambda adverts: None)
+
+    async def close():
+        await client.disconnect()
+    closers.append(close)
+    # The scanner's first report is the controller's baseline (#410), then
+    # it hears and sends.
+    await kitchen.send(_kitchen_stats(True))
+    task = asyncio.create_task(_ble_scanner(kitchen))
+
+    async def stop():
+        task.cancel()
+    closers.append(stop)
 
 
 async def seed(ctl, api, base: str, session: str, kitchen, ha, demo_echo, version: str,
-               work: Path) -> list:
-    """Bring the fleet to the device card guide's state. Returns coroutine
-    functions that close what was opened, for capture.py's cleanup."""
+               work: Path, opts: dict | None = None) -> list:
+    """Bring the fleet to the device card guide's state, changed by opts
+    (OPTIONS). Returns coroutine functions that close what was opened, for
+    capture.py's cleanup."""
+    opts = opts or {}
+    bluetooth = bool(opts.get("bluetooth"))
+    plan = _plan(opts)
     closers: list = []
-    ticks = asyncio.create_task(_stats_ticks(kitchen))
+    ticks = asyncio.create_task(_stats_ticks(kitchen, bluetooth))
 
     async def stop_ticks():
         ticks.cancel()
@@ -337,22 +490,30 @@ async def seed(ctl, api, base: str, session: str, kitchen, ha, demo_echo, versio
     # config sends (config_sections plus the full effective config).
     fleet = await api(base, "/api/global/config", session)
     fleet = fleet.get("config", fleet) if isinstance(fleet, dict) else {}
+    # With `bluetooth`, 06 Bluetooth too, its proxy switched on.
+    sections, extra = ["playback"], {}
+    if bluetooth:
+        sections, extra = ["playback", "bluetooth"], {"bleProxyEnabled": True}
     await api(base, f"/api/devices/{kitchen.device_id}/config", session, "POST",
-              {**fleet, "config_sections": ["playback"]})
+              {**fleet, **extra, "config_sections": sections})
+    if bluetooth:
+        await _bluetooth_on(ctl, kitchen, closers)
 
     for level, message in BOOT_LOGS:
         await kitchen.send({"type": "log", "level": level, "message": message})
     if ha is None:
         raise RuntimeError("Kitchen's Activity needs Home Assistant (fake) attached")
     await asyncio.sleep(1.1)
-    await _turns(ctl, kitchen, ha)
+    await _turns(ctl, kitchen, ha, plan)
     ha.pipeline = None
     await asyncio.sleep(1.0)           # push_log persists in an executor
-    timeline = await _retime(ctl, kitchen)
+    timeline = await _retime(ctl, kitchen, plan)
     print(f"Kitchen's timeline (container clock, UTC): {timeline}", flush=True)
 
     emos = newest_emos()
     ctl.execute("UPDATE devices SET firmware_previous = 'v2.18.1' WHERE device_id = ?", kitchen.device_id)
     ctl.execute("UPDATE devices SET emos_version = ?", emos)
     ctl.execute("INSERT OR REPLACE INTO system_config (key, value) VALUES ('latest_emos_version', ?)", emos)
+    if bluetooth:
+        await kitchen.send(_kitchen_stats(True))   # the panel's counts as of the shots
     return closers

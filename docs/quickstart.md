@@ -687,7 +687,7 @@ transcripts, recordings, network names and account names;
 
 ## Where next
 
-- [Your Echo's card](device-card.md): what every tab and reading on an Echo's card means.
+- [Echo Device Card](device-card.md): what every tab and reading on an Echo's card means.
 - [Fixing common problems](fixing-problems.md): step-by-step fixes, from missed wakes to replacing your router.
 - [Configuration](configuration.md): every dashboard setting, including the
   wake word, the ring colours and the EQ.

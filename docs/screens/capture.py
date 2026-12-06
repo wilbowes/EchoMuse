@@ -98,7 +98,8 @@ PHASES = {
 #   device-card: Kitchen on an older GA firmware, with turns and logs, beside
 #                Bedroom and Lounge (demo_fleet.py).
 DEMOS = ("quickstart", "device-card")
-LIST_KEYS = {"defaults", "shots", "out", "demo"}
+# `demo_options:` (device-card only), demo_fleet.OPTIONS: what it adds.
+LIST_KEYS = {"defaults", "shots", "out", "demo", "demo_options"}
 
 TARGET_KEYS = {"text", "button", "field", "tab", "selector"}
 CALLOUT_KEYS = TARGET_KEYS | {"label", "nth", "exact", "box", "side", "beside", "show_label", "n"}
@@ -134,12 +135,17 @@ def load_shots(path: Path, only: set[str] | None) -> tuple[dict, list[dict]]:
         raise ShotError(f"{path.name}: unknown top-level key(s) {sorted(bad)}; known: {sorted(LIST_KEYS)}")
     if doc.get("demo", "quickstart") not in DEMOS:
         raise ShotError(f"{path.name}: demo must be one of {list(DEMOS)}")
+    opts = doc.get("demo_options") or {}
+    if opts and doc.get("demo") != "device-card":
+        raise ShotError(f"{path.name}: demo_options needs demo: device-card")
+    if bad := demo_fleet.check_options(opts):
+        raise ShotError(f"{path.name}: demo_options: {bad}")
     d = doc.get("defaults", {})
     defaults = {"viewport": {"width": 1280, "height": 860, **(d.get("viewport") or {})},
                 "crop_padding": d.get("crop_padding", 16), "labels": d.get("labels", True),
                 # Where the PNGs go (relative to the repo root) and which demo.
                 "out": doc.get("out", "docs/images/quickstart"),
-                "demo": doc.get("demo", "quickstart")}
+                "demo": doc.get("demo", "quickstart"), "demo_options": opts}
     shots, seen = [], set()
     for raw in doc.get("shots", []):
         sid = raw.get("id")
@@ -579,7 +585,8 @@ async def main(args) -> int:
                 creds_dir.mkdir(parents=True, exist_ok=True)
                 (creds_dir / "ca.pem").write_text(c["ca_pem"])
                 (creds_dir / "token").write_text(c["token"])
-            kitchen_ver = older_firmware(device_ver) if demo == "device-card" else device_ver
+            older = demo == "device-card" and defaults["demo_options"].get("kitchen_firmware") != "paired"
+            kitchen_ver = older_firmware(device_ver) if older else device_ver
             extras = demo_fleet.kitchen_extras(serial) if demo == "device-card" else {}
             echo = DemoEcho(ctl, device_id=serial, ip=echo_ip, version=kitchen_ver,
                             **extras, ca=creds_dir / "ca.pem", token=(creds_dir / "token").read_text().strip(),
@@ -601,7 +608,7 @@ async def main(args) -> int:
                 # is what each device's firmware_update is computed against.
                 await api(base, "/api/releases/latest", session)
                 closers = await demo_fleet.seed(ctl, api, base, session, echo, ha, DemoEcho,
-                                                device_ver, work)
+                                                device_ver, work, defaults["demo_options"])
             await asyncio.sleep(1.0)
             await phase("fleet")
     finally:

@@ -1,0 +1,47 @@
+# The README's screenshots: the dashboard, an Echo's Status tab and its
+# Activity over a day. No callouts. The device card demo (demo_fleet.py)
+# with Kitchen on the paired firmware and a day of ordinary turns
+# (demo_options, demo_fleet.OPTIONS). `bluetooth: true` is left off: the
+# proxy panel sits below the fold of the card, which is capped at 700 px
+# (dashboard.jsx, the em-modal height), so Status could only show it
+# scrolled, its top cut off under the tabs.
+# compose_readme.py then lays the three out, whole, as hero.png.
+
+out: docs/images/readme
+demo: device-card
+demo_options:
+  turns: day
+  kitchen_firmware: paired
+
+defaults:
+  viewport: {width: 1280, height: 860}
+  crop_padding: 16
+  labels: false
+
+shots:
+  - id: dashboard
+    title: The dashboard, three Echoes online
+    phase: fleet
+    # Narrow, so the Echoes sit two by two and hero.png's columns balance
+    # better; above the 640 px phone layout. Tall enough for the whole page.
+    viewport: {width: 660, height: 830}
+
+  - id: device-status
+    title: Kitchen's Status tab
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Status
+      - wait_for: {text: wss (TLS), exact: true}
+    crop: dialog
+    crop_padding: 0           # the whole card, none of the backdrop
+
+  - id: device-activity
+    title: Kitchen's Activity tab, a day of turns
+    phase: fleet
+    viewport: {height: 600}
+    steps:
+      - device: Kitchen
+      - tab: Activity
+    crop: dialog
+    crop_padding: 0

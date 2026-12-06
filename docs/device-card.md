@@ -1,4 +1,4 @@
-# Your Echo's card
+# Echo Device Card
 
 Every Echo has a card in the EchoMuse dashboard. This page explains what
 each part of the card shows, and when a reading means you need to act.
