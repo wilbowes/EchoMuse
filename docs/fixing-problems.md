@@ -349,12 +349,12 @@ restore, so the warning above still applies.
 #### Roll back to the previous version
 
 > [!WARNING]
-> **Roll back starts the moment you select it**, with no confirmation.
 > The Echo restarts on its previous version. Don't unplug it until the
 > progress box at the foot of the Updates tab says it's running.
 
 1. On the **Updates** tab, select the **Roll back to …** button. It
-   shows the version it will go back to.
+   shows the version it will go back to. Select **OK** when the
+   dashboard asks you to confirm.
 
    **You should see** the line **Rolling back to v2.18.1…**, then
    **✓ Running v2.18.1**.

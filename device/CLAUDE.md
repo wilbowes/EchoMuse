@@ -535,7 +535,7 @@ with no known mechanism; do not call it the cause.
   - **Action and volume buttons are inert while `linkDown`**, gated in `cmd`,
     not the evdev binding. **MUTE stays live** (hardware; inert would hand back
     a live mic).
-  - **A 5s action hold asks to pair, before that gate** (`client.PairHold` →
+  - **A 7 s action hold (`PairHoldDuration`) asks to pair, before that gate** (`client.PairHold` →
     `StartPairing`); the closing release is swallowed; the 2-min window closes
     early when the credential files change.
   - **Three link rings, kept three**: orange pulse = no controller; orange

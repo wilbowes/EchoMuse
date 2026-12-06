@@ -2518,6 +2518,10 @@ Scan results are the real tension: the flags and frequency ARE the diagnosis
 (`[SAE-CCMP]` is the whole answer to #82) while the names locate someone's
 house, so rows survive with the SSID replaced and the selected network marked.
 
+- **Firefox 151 still cannot run the wizard (2026-12-05).** It has Web Serial
+  but no WebUSB, and the ADB/fastboot steps need WebUSB. Chrome or Edge stay
+  the only supported browsers; recheck when Firefox ships WebUSB.
+
 ## Dashboard device state
 
 `deviceState()` in `dashboard.jsx` ranks pending / offline / muted / speaking /

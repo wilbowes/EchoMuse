@@ -164,9 +164,8 @@ reads one of these:
 - **plain ws** (amber): not encrypted.
 - **Refused:** and a reason (red): the controller is turning the Echo
   away, usually because its key doesn't match. The Echo stays offline
-  until it's paired again. The tooltip says to remove the Echo and approve
-  it again, but [pairing](#pairing) is the gentler route, so try pairing
-  first.
+  until it's paired again. The tooltip says to [pair](#pairing) it first,
+  and to delete it and approve it again only if no pairing prompt appears.
 - **—**: the Echo is offline.
 
 #### Flash wear
@@ -278,8 +277,7 @@ ESPHome is the Home Assistant integration that connects to the Echoes.
 - **Normal:** it reads **wss (TLS)**.
 - **Worry when:** it reads **plain ws**, ends in **no token**, or reads
   **Refused:**.
-- **What to do:** [pair it](#pairing). For **Refused:**, pair it first,
-  whatever the tooltip says.
+- **What to do:** [pair it](#pairing). For **Refused:**, pair it first.
 
 Only if no pairing prompt appears for a **Refused:** Echo,
 [delete](#delete-an-echo) the Echo and approve it again. Deleting may
@@ -368,7 +366,7 @@ also disturbs the Echo's WiFi.
 This tab shows the Echo's voice history. A **turn** is one request, from
 the wake word or button press to the end of the reply. The tab refreshes
 every ten seconds. The panel title shows the wake word and its threshold,
-for example **Voice activity — hey jarvis @ 0.50**. The **threshold** is
+for example **Voice activity — Hey Jarvis @ 0.50**. The **threshold** is
 the score, from 0 to 1, that a sound must reach to count as the wake word.
 
 <img src="images/device-card/device-activity.png" width="720" alt="Kitchen's Activity tab, with six turns">
@@ -549,7 +547,9 @@ The WiFi settings always belong to this Echo alone. The **Current
 connection** area (1) shows the network, address and signal. The
 **Visible networks** list (2) shows the networks the Echo can see after
 you select the **Scan** button. The **Change network** area (3) moves the
-Echo to another network. For the steps, see
+Echo to another network. Areas 2 and 3 show only to an admin; anyone else
+sees a note saying that changing the WiFi needs an admin account. For the
+steps, see
 [Move an Echo to a new WiFi network](fixing-problems.md#move-an-echo-to-a-new-wifi-network).
 
 ### Scope: fleet or device
@@ -803,11 +803,12 @@ If it says **Auto-checks off**, background checks are turned off, but the
 
 #### Update to v2.20.0 (4)
 
-Installs the update. It's greyed out while the Echo is offline.
+Installs the update. While the Echo is offline it's greyed out, with
+**Echo offline — connect it to update.** beside it.
 
 #### Roll back to v2.18.1
 
-Restarts the Echo on the rollback version **at once, without asking**.
+Asks you to confirm, then restarts the Echo on the rollback version.
 
 #### What's in v2.20.0
 
@@ -905,8 +906,8 @@ the **Firmware** row on Status, and try the update again.
 ## Logs
 
 This tab shows the 50 most recent entries for this Echo, newest first.
-The heading says **Device logs**, but the tab also holds the controller's
-notes about the Echo (updates, wake word files, console sessions). The tab
+The heading is **Device and controller logs**: the tab holds the Echo's own
+lines and the controller's notes about the Echo (updates, wake word files, console sessions). The tab
 loads when you open it; to refresh it, switch to another tab and back.
 The controller keeps older entries, but this tab can't show them.
 
