@@ -1,0 +1,25 @@
+{
+  "id": "device-config-scope",
+  "title": "Kitchen's Config tab, Playback on Device",
+  "image": "device-config-scope.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Own settings",
+      "target": {
+        "text": "Local override (1 of 7)"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Scope",
+      "target": {
+        "button": "Device",
+        "nth": 0,
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

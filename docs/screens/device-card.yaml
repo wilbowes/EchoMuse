@@ -1,0 +1,281 @@
+# Device card screenshots, for docs/device-card.md. The writer's list is
+# device-card-shots.md beside this file; ids are the image names the guide
+# uses, callout numbers the numbers in its text. Same format as shots.yaml
+# (see README.md). The demo state is demo_fleet.py's: Kitchen with history,
+# Playback scoped to Device and an update waiting, beside Bedroom and Lounge.
+#
+# Case: tab names, LCD labels and log levels are uppercased by CSS; the DOM
+# text, which targets match, is the source case (`Underruns`, `warn`).
+
+out: docs/images/device-card
+demo: device-card
+
+defaults:
+  # The card is at most 900 px wide whatever the viewport, so a wider one
+  # does not uncut the header's "Update…" (dashboard.jsx, the em-modal width).
+  viewport: {width: 1280, height: 860}
+  crop_padding: 16
+  labels: true
+
+shots:
+  - id: dashboard-devices
+    title: The dashboard, three Echoes
+    phase: fleet
+    viewport: {height: 720}
+    callouts:
+      - selector: 'xpath=//div[@role="button"][.//div[normalize-space(text())="Kitchen"]]'
+        label: Open it
+      - button: Settings
+        exact: true
+        label: Settings
+
+  - id: device-card-open
+    title: The top of Kitchen's card
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Status
+    crop: {selector: .em-modal-head}
+    callouts:
+      - selector: .em-modal-head svg
+        nth: 0
+        label: State colour
+      - selector: '.em-modal-head [title$="click to rename"]'
+        label: Rename
+      - text: "192.0.2.21 · G090DEMO0000X0AB"
+        label: Address, serial, versions
+      - selector: .em-modal-head .em-on-dark
+        label: What it's doing
+      - button: Identify
+        exact: true
+        label: Find it
+      - selector: '.em-modal-head button[title="Delete device"]'
+        label: Delete
+      - selector: '.em-modal-head button[title="Close"]'
+        label: Close
+      - selector: .em-modal .em-tabs
+        label: Six tabs
+
+  - id: device-status
+    title: Kitchen's Status tab
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Status
+    crop: dialog
+    callouts:
+      - text: Voice assistant
+        exact: true
+        beside: true          # on its own row, not the WiFi row above
+        label: HA
+      - text: Status
+        exact: true
+        side: right           # number and label on the Status row itself
+        beside: true
+        label: Reachable
+      - text: wss (TLS)
+        exact: true
+        label: Encrypted
+      - text: Config
+        exact: true
+        label: Own settings
+      - text: Resources
+        exact: true
+        side: right           # its number at the heading's far end, inside its own panel
+        label: Resources
+      - text: Link
+        exact: true
+        nth: 1
+        show_label: false     # no spot beside its number that isn't over LATENCY
+        label: Signal and loss
+      - text: Latency
+        exact: true
+        beside: true          # cramped tiles: level with its number or not at all
+        label: Round trip
+      - text: Temp
+        exact: true
+        beside: true          # cramped tiles: level with its number or not at all
+        label: Temperature
+      - text: Link quality
+        label: Per minute
+
+  - id: device-activity
+    title: Kitchen's Activity tab, the false wake hovered
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Activity
+      - hover: {text: no speech, exact: true}
+    crop: dialog
+    callouts:
+      - text: State
+        exact: true
+        label: Now
+      - text: Turns (last 50)
+        exact: true
+        label: History
+      - text: Success
+        exact: true
+        label: Answered
+      - text: Median reply
+        exact: true
+        label: Reply time
+      - text: Near-misses
+        exact: true
+        label: Close calls
+      - text: Underruns
+        exact: true
+        label: Skips
+      - selector: 'div[style*="max-height: 230px"] > div'
+        nth: 0
+        label: One turn
+      - text: no speech
+        exact: true
+        label: How it ended
+
+  # The Config tab as it opens: this Echo's own WiFi comes first, above the
+  # scoping summary and the sections (device-config-scope scrolls past it).
+  - id: device-config-wifi
+    title: Kitchen's Config tab as it opens, its WiFi first
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Config
+    crop: dialog
+    callouts:
+      - text: Current connection
+        exact: true
+        label: This Echo's WiFi
+      - text: Visible networks
+        exact: true
+        label: Scan
+      - text: Change network
+        exact: true
+        label: Switch network
+
+  # 02 Wake word follows the fleet by default, so it is dimmed: shown as it is.
+  - id: device-config-sensitivity
+    title: Kitchen's Config tab, 02 Wake word
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Config
+      - scroll_to: {text: Wake word, exact: true, nth: 0, gap: 24}
+    crop: dialog
+    callouts:
+      - selector: 'xpath=//div[@role="button"][.//text()[normalize-space()="Hey Jarvis"]]/..'
+        label: Wake word
+      - selector: 'xpath=//span[normalize-space()="Sensitivity"]/ancestor::div[contains(@class,"em-field")][1]'
+        label: Sensitivity
+
+  - id: device-config-scope
+    title: Kitchen's Config tab, Playback on Device
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Config
+      - scroll_to: {text: Local override, gap: 24}
+    crop: dialog
+    callouts:
+      - text: Local override (1 of 7)
+        label: Own settings
+      - button: Device
+        exact: true
+        nth: 0
+        label: Scope
+
+  - id: device-config-push
+    title: Kitchen's Config tab, a change waiting to be pushed
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Config
+      - click: Medium (+6 dB)
+      - scroll_to: Push config
+    crop: dialog
+    callouts:
+      - button: Push config
+        exact: true
+        n: 3
+        label: Apply it
+
+  - id: device-logs
+    title: Kitchen's Logs tab
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Logs
+      - wait_for: {text: warn, exact: true, nth: 0}
+    crop: dialog
+    callouts:
+      - selector: 'xpath=//div[normalize-space(text())="Device logs"]/following-sibling::div[1]/span[1]'
+        label: Time, no date
+      - text: warn
+        exact: true
+        nth: 0
+        label: Level
+      # The last row: below it is empty, so the number cannot sit beside
+      # another row.
+      - text: controller
+        exact: true
+        nth: 1
+        label: Source
+      - selector: 'xpath=//div[normalize-space(text())="Device logs"]/following-sibling::div[1]/span[4]'
+        label: Message
+
+  # After the Logs shot: its "Shell session opened/closed" lines would push
+  # the warn row down, where its number could only sit beside another row.
+  - id: device-console
+    title: Kitchen's Console tab
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Console
+      - wait_for: {text: "root@emos:/ #"}
+    crop: dialog
+    callouts:
+      - selector: .em-modal .xterm
+        label: Root shell
+      - selector: '.xterm-rows > div:nth-child(2)'
+        label: Prompt
+
+  - id: device-updates
+    title: Kitchen's Updates tab, a newer firmware available
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Updates
+      - wait_for: {text: Update to v2.20.0}
+    crop: dialog
+    callouts:
+      - text: On device
+        exact: true
+        nth: 0
+        label: On the Echo
+      - text: Available
+        exact: true
+        nth: 0
+        label: Newest
+      - text: Update v2.20.0 available
+        label: Update waiting
+      - button: Update to v2.20.0
+        label: Update it
+
+  # The foot of the Updates tab: the wake word files the Echo needs to listen
+  # on itself, which install apart from the firmware.
+  - id: device-updates-wakeword
+    title: Kitchen's Updates tab, the on-device wake word files
+    phase: fleet
+    steps:
+      - device: Kitchen
+      - tab: Updates
+      - wait_for: {text: MB free}
+      - scroll_to: {text: On-device wake word, exact: true, gap: 24}
+    crop: dialog
+    callouts:
+      - text: On-device wake word
+        exact: true
+        label: Wake word files
+      - text: MB free
+        side: right
+        label: Room left

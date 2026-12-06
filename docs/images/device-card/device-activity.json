@@ -1,0 +1,79 @@
+{
+  "id": "device-activity",
+  "title": "Kitchen's Activity tab, the false wake hovered",
+  "image": "device-activity.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Now",
+      "target": {
+        "text": "State",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "History",
+      "target": {
+        "text": "Turns (last 50)",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Answered",
+      "target": {
+        "text": "Success",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "Reply time",
+      "target": {
+        "text": "Median reply",
+        "exact": true
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 5,
+      "label": "Close calls",
+      "target": {
+        "text": "Near-misses",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 6,
+      "label": "Skips",
+      "target": {
+        "text": "Underruns",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 7,
+      "label": "One turn",
+      "target": {
+        "selector": "div[style*=\"max-height: 230px\"] > div",
+        "nth": 0
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 8,
+      "label": "How it ended",
+      "target": {
+        "text": "no speech",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

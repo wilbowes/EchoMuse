@@ -40,8 +40,9 @@ what you meant and writes the spoken reply.
 - **A micro-USB cable** from that computer to the Echo. On the Dot, this
   cable is also its power, so it stays plugged in for the whole setup.
 - **A WiFi network using WPA2, on 2.4 or 5 GHz** (WPA2/WPA3 mixed mode is
-  fine, and so is a router that offers both bands under one name; the Echo
-  picks the stronger). 5 GHz is the better band where it reaches, because
+  fine, and so is a router that offers both bands under one name, though
+  the Echo then picks a band itself and can stay on 2.4 GHz). 5 GHz is the
+  better band where it reaches, because
   the Echo's Bluetooth shares its 2.4 GHz radio. It can't join a WPA3-only
   network. The wizard also
   can't set up WEP or enterprise (802.1X) networks. You don't need to check
@@ -686,6 +687,8 @@ transcripts, recordings, network names and account names;
 
 ## Where next
 
+- [Your Echo's card](device-card.md): what every tab and reading on an Echo's card means.
+- [Fixing common problems](fixing-problems.md): step-by-step fixes, from missed wakes to replacing your router.
 - [Configuration](configuration.md): every dashboard setting, including the
   wake word, the ring colours and the EQ.
 - [Listening and privacy](listening.md): where the wake word runs and what

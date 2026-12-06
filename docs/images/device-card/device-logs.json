@@ -1,0 +1,43 @@
+{
+  "id": "device-logs",
+  "title": "Kitchen's Logs tab",
+  "image": "device-logs.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Time, no date",
+      "target": {
+        "selector": "xpath=//div[normalize-space(text())=\"Device logs\"]/following-sibling::div[1]/span[1]"
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 2,
+      "label": "Level",
+      "target": {
+        "text": "warn",
+        "nth": 0,
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Source",
+      "target": {
+        "text": "controller",
+        "nth": 1,
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "Message",
+      "target": {
+        "selector": "xpath=//div[normalize-space(text())=\"Device logs\"]/following-sibling::div[1]/span[4]"
+      },
+      "label_drawn": true
+    }
+  ]
+}
