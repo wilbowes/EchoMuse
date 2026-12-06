@@ -187,7 +187,7 @@ R0rt1z2's exploits from one command, for
 [the Echo 2nd gen](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/)
 and the Dot 3rd gen.
 bboe, who wrote firebreak, helps with it in
-[the `#support-device-unlocking` channel on our Discord](https://discord.gg/vAPHMDvREG).
+[#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord.
 EchoMuse picks up once the unlock has finished. The
 [rooting guide](docs/rooting.md) covers the details.
 
@@ -219,7 +219,7 @@ first:
 
 1. **Unlock the Echo** with [firebreak](https://github.com/bboe/firebreak).
    If you get stuck, ask bboe in
-   [the `#support-device-unlocking` channel on our Discord](https://discord.gg/vAPHMDvREG).
+   [#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord.
 2. **Follow the [Quick Start](docs/quickstart.md).** It walks through every
    step with pictures. In short, you add the EchoMuse App to Home Assistant
    with this button:
