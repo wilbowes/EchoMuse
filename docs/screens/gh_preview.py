@@ -6,7 +6,7 @@ so alerts, <details> and tables come out as on github.com; the soft line
 breaks gfm mode adds are removed, as a file view shows none), is wrapped
 in github-markdown-css at GitHub's 980 px content width, and is screenshotted
 by the same digest-pinned Playwright image the screenshot pipeline uses. Images
-resolve against the page's own directory, so new screenshots show before they
+resolve against the page's own directory (any page in the repo, README included), so new screenshots show before they
 are pushed.
 
     python3 docs/screens/gh_preview.py docs/device-card.md docs/fixing-problems.md
@@ -51,7 +51,7 @@ def render(md: pathlib.Path) -> str:
     # Undo that outside <pre>; our pages use no deliberate hard breaks.
     parts = re.split(r"(<pre.*?</pre>)", body, flags=re.S)
     body = "".join(p if p.startswith("<pre") else p.replace("<br>\n", "\n") for p in parts)
-    return (f"<!doctype html><meta charset=utf-8><base href='file:///docs/{md.parent.relative_to(ROOT / 'docs')}/'>"
+    return (f"<!doctype html><meta charset=utf-8><base href='file:///repo/{md.parent.relative_to(ROOT)}/'>"
             f"<title>{html.escape(md.name)}</title><style>{css()}"
             "body{margin:0;background:#fff}article{box-sizing:border-box;width:1012px;padding:16px}"
             "</style><article class='markdown-body'>" + body + "</article>")
@@ -70,7 +70,7 @@ def main() -> None:
         (args.out / f"{name}.html").write_text(render(md))
         drv = CACHE / "driver"
         subprocess.run(["docker", "run", "--rm", "-v", f"{drv}:/drv", "-v", f"{args.out}:/out",
-                        "-v", f"{ROOT / 'docs'}:/docs:ro", PLAYWRIGHT_IMAGE, "sh", "-c",
+                        "-v", f"{ROOT}:/repo:ro", PLAYWRIGHT_IMAGE, "sh", "-c",
                         f"cd /drv && ( [ -d node_modules/playwright ] || npm install --no-save --silent "
                         f"{PLAYWRIGHT_DRIVER} ) && node /out/shot.mjs /out/{name}.html /out/{name}.png"],
                        check=True)
