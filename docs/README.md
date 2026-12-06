@@ -16,6 +16,9 @@ walkthroughs welcome.
 | [User Acceptance Testing](uat.md) | A checklist for confirming EchoMuse does what it claims on your hardware, and how to report what doesn't. Includes the known faults not worth re-filing. |
 | [Moving to the Home Assistant add-on](migrate-to-addon.md) | Migrating an existing Docker install to the add-on without losing your devices, settings or Home Assistant entities. Read the part about `tls/` before you start. |
 
+Writing or editing one of these pages? [style-guide.md](style-guide.md) has the
+rules for wording and GitHub layout, and how to check a page before it merges.
+
 Deeper technical references live elsewhere:
 
 - [support-bundle.md](support-bundle.md) — what a support bundle contains,

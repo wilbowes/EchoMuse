@@ -197,20 +197,25 @@ Unlocking and setup both write to your Echo. Setup can be reversed with a
 backup file that you must keep; a failed unlock is outside what EchoMuse can
 fix. Three things keep it safe:
 
-- **Unlock at your own risk, with help on hand.** If a step goes wrong, the
-  Echo can end up soft-bricked: it no longer starts normally and needs
-  recovering by hand. EchoMuse plays no part in the unlock and can't recover
-  from it. The XDA thread for your model covers recovery, and the
-  `#support-device-unlocking` channel can help.
-- **Keep the backup file the wizard gives you.** The setup wizard rewrites
-  the Echo's boot partition, the part of its storage that decides what the
-  Echo starts. Before writing it, the wizard saves a copy of the original and
-  downloads that copy to your computer. The wizard can put that copy back in
-  about ten seconds. **Keep the file from your first run, for good.**
-  Without it, putting the Echo back to Amazon's software needs TWRP, the
-  unlock's recovery tool, and a copy of stock FireOS from somewhere else.
-- **Keep the Echo plugged in for the whole setup.** On the Dot, the USB cable
-  is also its power, so pulling it mid-step restarts the Dot.
+> [!CAUTION]
+> **Unlock at your own risk, with help on hand.** If a step goes wrong, the
+> Echo can end up soft-bricked: it no longer starts normally and needs
+> recovering by hand. EchoMuse plays no part in the unlock and can't recover
+> from it. The XDA thread for your model covers recovery, and the
+> `#support-device-unlocking` channel can help.
+
+> [!IMPORTANT]
+> **Keep the backup file the wizard gives you.** The setup wizard rewrites
+> the Echo's boot partition, the part of its storage that decides what the
+> Echo starts. Before writing it, the wizard saves a copy of the original and
+> downloads that copy to your computer. The wizard can put that copy back in
+> about ten seconds. **Keep the file from your first run, for good.**
+> Without it, putting the Echo back to Amazon's software needs TWRP, the
+> unlock's recovery tool, and a copy of stock FireOS from somewhere else.
+
+> [!TIP]
+> **Keep the Echo plugged in for the whole setup.** On the Dot, the USB cable
+> is also its power, so pulling it mid-step restarts the Dot.
 
 ## Getting started
 
@@ -283,7 +288,7 @@ Start's dashboard stage.
 
 **Using EchoMuse**
 
-| | |
+| Page | What it covers |
 |---|---|
 | [Quick Start](docs/quickstart.md) | From a fresh Home Assistant to your first spoken answer. |
 | [Fixing common problems](docs/fixing-problems.md) | Step-by-step fixes, by symptom. |
@@ -296,7 +301,7 @@ Start's dashboard stage.
 
 **Building on EchoMuse**
 
-| | |
+| Page | What it covers |
 |---|---|
 | [Contributing](CONTRIBUTING.md) | Building from source, tests, and how to send changes. |
 | [emOS](emos/README.md) | How our own Linux system on the Echo works. |
