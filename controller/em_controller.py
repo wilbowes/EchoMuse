@@ -178,6 +178,7 @@ API_PORT     = int(os.environ.get("API_PORT", "8768"))
 # to a developer's own machine. See em_hostip.
 SERVER_IP    = em_hostip.server_ip(os.environ.get("SERVER_IP"))
 MDNS_NAME    = os.environ.get("MDNS_NAME", "echomuse")
+MDNS_SERVER  = em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME)
 DB_PATH      = os.environ.get("DB_PATH", "echomuse.db")
 
 # Device approval mode — overridden by system_config after db.init()
@@ -962,7 +963,7 @@ def _make_mdns_info(tls_active: bool) -> ServiceInfo:
         addresses=[socket.inet_aton(SERVER_IP)],
         port=SERVER_PORT,
         properties=props,
-        server=f"{MDNS_NAME}.local.",
+        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME),
     )
 
 
@@ -1086,7 +1087,7 @@ async def main():
     await azc.async_register_service(info, allow_name_change=True)
     log.info(
         f"mDNS advertising {MDNS_NAME}._emcontroller._tcp.local "
-        f"→ {SERVER_IP}:{SERVER_PORT}"
+        f"→ {SERVER_IP}:{SERVER_PORT} (host {info.server})"
         + (f" (tls_port={SERVER_TLS_PORT})" if tls_ctx else "")
     )
     mdns_task = asyncio.create_task(_mdns_refresh_loop(azc, info))

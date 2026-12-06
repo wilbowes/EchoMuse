@@ -35,6 +35,14 @@ configuration:
       The name advertised on your local network as
       <name>._emcontroller._tcp.local. Use lowercase letters, numbers, and
       hyphens.
+  mdns_hostname:
+    name: mDNS hostname
+    description: >-
+      The .local hostname advertised as the SRV target for all mDNS services
+      (controller, ESPHome voice satellites, and Bluetooth proxies). Leave
+      empty to use this host's own hostname, which prevents routers such as
+      Fritz!Box from overwriting the host's local DNS name. Use a single DNS
+      label (letters, numbers, and hyphens, with an optional .local suffix).
   esphome_project_version:
     name: ESPHome project version
     description: >-

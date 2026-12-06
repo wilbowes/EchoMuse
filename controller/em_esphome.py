@@ -3182,7 +3182,7 @@ def _make_device_mdns_info(device_id: str, label: str, port: int,
             "project_name": f"EchoMuse.{device_model(device_id)}",
             "project_version": ESPHOME_PROJECT_VERSION,
         },
-        server=f"{svc_name}.local.",
+        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), MDNS_NAME),
     )
 
 

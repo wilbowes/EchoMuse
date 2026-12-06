@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from functools import lru_cache
 
@@ -38,9 +39,17 @@ log = logging.getLogger("echomuse.hostip")
 # RFC 5737 TEST-NET-1. Never routed; no packet is sent. See module docstring.
 _ROUTE_PROBE = ("192.0.2.1", 9)
 
+# RFC 1123 single DNS host label (1–63 ASCII letters, digits, hyphens; no
+# leading or trailing hyphen).
+_HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
 
 class ServerIPError(RuntimeError):
     """SERVER_IP could not be resolved. Carries the operator-facing fix."""
+
+
+class MDNSHostnameError(RuntimeError):
+    """MDNS_HOSTNAME is invalid. Carries the operator-facing fix."""
 
 
 def detect() -> str | None:
@@ -160,4 +169,92 @@ def bind_mdns(make, address: str):
             f"SERVER_IP {address} is not an address on this host ({e}) — "
             f"advertising mDNS on every interface instead")
         return make()
+
+
+def _normalize_detected_hostname(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    label = raw.strip().split(".", 1)[0].lower()
+    if not label or label == "localhost" or not _HOST_LABEL_RE.fullmatch(label):
+        return None
+    return label
+
+
+def detect_hostname() -> str | None:
+    """
+    The host's single-label mDNS hostname, or None if unavailable or unusable.
+    Matches Avahi's behaviour by taking the first DNS label before any dot.
+    Never raises — a failure here falls back cleanly in resolve_mdns_hostname.
+    """
+    try:
+        raw = socket.gethostname()
+    except OSError:
+        return None
+    return _normalize_detected_hostname(raw)
+
+
+def resolve_mdns_hostname(
+    configured: str | None,
+    detected: str | None,
+    fallback: str = "echomuse",
+) -> tuple[str, str]:
+    """
+    Decide the mDNS SRV target hostname (`<label>.local.`). Pure, so the
+    policy is testable without a host lookup. Returns (fqdn, source) where
+    source is "configured", "detected", or "fallback"; raises
+    MDNSHostnameError with an actionable message if configured is invalid.
+    """
+    value = (configured or "").strip()
+    if value:
+        lowered = value.lower()
+        if lowered.endswith(".local."):
+            label = lowered[:-len(".local.")]
+        elif lowered.endswith(".local"):
+            label = lowered[:-len(".local")]
+        else:
+            label = lowered
+        if not _HOST_LABEL_RE.fullmatch(label):
+            raise MDNSHostnameError(
+                f"MDNS_HOSTNAME is set to {value!r}, which is not a valid "
+                "mDNS hostname. Set MDNS_HOSTNAME (for the Home Assistant "
+                "add-on: the mDNS hostname option) to a single DNS label "
+                "(letters, digits, and hyphens, 1-63 chars, optional .local "
+                "suffix), or leave it empty to use this host's hostname."
+            )
+        return f"{label}.local.", "configured"
+
+    detected_label = _normalize_detected_hostname(detected)
+    if detected_label:
+        return f"{detected_label}.local.", "detected"
+
+    fb = (fallback or "").strip().lower()
+    if fb.endswith(".local."):
+        fb = fb[:-len(".local.")]
+    elif fb.endswith(".local"):
+        fb = fb[:-len(".local")]
+    if not _HOST_LABEL_RE.fullmatch(fb):
+        fb = "echomuse"
+    return f"{fb}.local.", "fallback"
+
+
+@lru_cache(maxsize=4)
+def mdns_server(configured: str | None, fallback: str = "echomuse") -> str:
+    """
+    Resolve and log once. Cached so per-device ESPHome and BLE proxy
+    registrations share one SRV target without repeating the log line.
+    """
+    fqdn, source = resolve_mdns_hostname(configured, detect_hostname(), fallback)
+    if source == "detected":
+        log.info(
+            "MDNS_HOSTNAME not set — advertising mDNS SRV target %s "
+            "(from host hostname).",
+            fqdn,
+        )
+    elif source == "fallback":
+        log.warning(
+            "MDNS_HOSTNAME not set and host hostname is unusable — "
+            "falling back to mDNS SRV target %s.",
+            fqdn,
+        )
+    return fqdn
 
