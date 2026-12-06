@@ -1,0 +1,23 @@
+{
+  "id": "device-console",
+  "title": "Kitchen's Console tab",
+  "image": "device-console.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Root shell",
+      "target": {
+        "selector": ".em-modal .xterm"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Prompt",
+      "target": {
+        "selector": ".xterm-rows > div:nth-child(2)"
+      },
+      "label_drawn": false
+    }
+  ]
+}

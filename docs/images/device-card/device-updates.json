@@ -1,0 +1,43 @@
+{
+  "id": "device-updates",
+  "title": "Kitchen's Updates tab, a newer firmware available",
+  "image": "device-updates.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "On the Echo",
+      "target": {
+        "text": "On device",
+        "nth": 0,
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Newest",
+      "target": {
+        "text": "Available",
+        "nth": 0,
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Update waiting",
+      "target": {
+        "text": "Update v2.20.0 available"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "Update it",
+      "target": {
+        "button": "Update to v2.20.0"
+      },
+      "label_drawn": true
+    }
+  ]
+}

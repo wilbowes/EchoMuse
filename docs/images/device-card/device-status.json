@@ -1,0 +1,88 @@
+{
+  "id": "device-status",
+  "title": "Kitchen's Status tab",
+  "image": "device-status.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "HA",
+      "target": {
+        "text": "Voice assistant",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Reachable",
+      "target": {
+        "text": "Status",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Encrypted",
+      "target": {
+        "text": "wss (TLS)",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "Own settings",
+      "target": {
+        "text": "Config",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 5,
+      "label": "Resources",
+      "target": {
+        "text": "Resources",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 6,
+      "label": "Signal and loss",
+      "target": {
+        "text": "Link",
+        "nth": 1,
+        "exact": true
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 7,
+      "label": "Round trip",
+      "target": {
+        "text": "Latency",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 8,
+      "label": "Temperature",
+      "target": {
+        "text": "Temp",
+        "exact": true
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 9,
+      "label": "Per minute",
+      "target": {
+        "text": "Link quality"
+      },
+      "label_drawn": true
+    }
+  ]
+}

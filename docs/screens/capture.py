@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-Quick start screenshots, regenerated from code: boots the controller from this
-tree with a demo fleet, drives the dashboard in headless Chromium and writes
-PNGs with numbered callouts to docs/images/quickstart/.
+Guide screenshots, regenerated from code: boots the controller from this tree
+with a demo fleet, drives the dashboard in headless Chromium and writes PNGs
+with numbered callouts. The shot list names its guide's output directory
+(`out:`) and demo state (`demo:`); the default list is the Quick Start's,
+written to docs/images/quickstart/.
 
     /root/.venvs/em312/bin/python docs/screens/capture.py            # every shot
+    ... capture.py --shots docs/screens/device-card.yaml               # another guide
     ... capture.py --only fleet-pending,device-config                  # some
     ... capture.py --theme dark --out /tmp/dark                        # dark copy
     ... capture.py --keep                                              # keep the work dir
@@ -23,11 +26,12 @@ How it runs, in order:
   2. The controller (harness.Controller) on a fresh database, approval strict,
      release cache seeded so nothing waits on GitHub.
   3. Phase "setup": shots of the first-run page, before an admin exists.
-  4. /api/setup with the bootstrap token from the log, then the demo fleet:
-     "Office" approved and connected, a second Echo pending, a controller
-     address in the fleet config (all demo values, see DEMO below).
-  5. Phase "dashboard": everything else, including the wizard against the
-     fake Echo (fake_echo/).
+  4. /api/setup with the bootstrap token from the log, then the phases in
+     PHASES order, the state moving on between them: the wizard against the
+     fake Echo (fake_echo/), Kitchen pending, then approved and connected
+     (all demo values, see DEMO below). A phase with no shots is skipped.
+  5. With `demo: device-card`, demo_fleet.py adds Bedroom, Lounge and
+     Kitchen's history before the fleet phase.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import os
 import re
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -56,6 +61,7 @@ sys.path.insert(0, str(ROOT / "controller/scenarios"))
 sys.path.insert(0, str(HERE))
 
 import harness  # noqa: E402  (controller/scenarios)
+import demo_fleet  # noqa: E402
 from fake_echo.device import Bridge, emos_build, server_binary  # noqa: E402
 
 # The same image and digest as .github/workflows/ci.yml's
@@ -87,12 +93,19 @@ PHASES = {
     "fleet":          "that Echo approved as Kitchen, connected over TLS, Home Assistant attached",
 }
 
+# A shot list's `demo:`, the state its fleet phase is brought to.
+#   quickstart:  Kitchen alone, on the firmware main pairs with.
+#   device-card: Kitchen on an older GA firmware, with turns and logs, beside
+#                Bedroom and Lounge (demo_fleet.py).
+DEMOS = ("quickstart", "device-card")
+LIST_KEYS = {"defaults", "shots", "out", "demo"}
+
 TARGET_KEYS = {"text", "button", "field", "tab", "selector"}
-CALLOUT_KEYS = TARGET_KEYS | {"label", "nth", "exact", "box", "side", "show_label", "n"}
+CALLOUT_KEYS = TARGET_KEYS | {"label", "nth", "exact", "box", "side", "beside", "show_label", "n"}
 SHOT_KEYS = {"id", "title", "phase", "steps", "callouts", "crop", "crop_padding",
              "viewport", "labels", "protect", "insecure", "notes"}
 STEP_VERBS = {"device", "settings", "tab", "click", "fill", "scroll_to", "scroll_top",
-              "wait_for", "pause", "close", "wizard"}
+              "wait_for", "hover", "pause", "close", "wizard"}
 
 
 def _target(sid: str, what: str, c: dict) -> dict:
@@ -117,9 +130,16 @@ def load_shots(path: Path, only: set[str] | None) -> tuple[dict, list[dict]]:
     """Read and check the shot list, so a typo fails here, naming the shot,
     before anything boots."""
     doc = yaml.safe_load(path.read_text())
+    if bad := set(doc) - LIST_KEYS:
+        raise ShotError(f"{path.name}: unknown top-level key(s) {sorted(bad)}; known: {sorted(LIST_KEYS)}")
+    if doc.get("demo", "quickstart") not in DEMOS:
+        raise ShotError(f"{path.name}: demo must be one of {list(DEMOS)}")
     d = doc.get("defaults", {})
     defaults = {"viewport": {"width": 1280, "height": 860, **(d.get("viewport") or {})},
-                "crop_padding": d.get("crop_padding", 16), "labels": d.get("labels", True)}
+                "crop_padding": d.get("crop_padding", 16), "labels": d.get("labels", True),
+                # Where the PNGs go (relative to the repo root) and which demo.
+                "out": doc.get("out", "docs/images/quickstart"),
+                "demo": doc.get("demo", "quickstart")}
     shots, seen = [], set()
     for raw in doc.get("shots", []):
         sid = raw.get("id")
@@ -145,6 +165,7 @@ def load_shots(path: Path, only: set[str] | None) -> tuple[dict, list[dict]]:
             target = _target(sid, f"callout {i}", c)
             callouts.append({"label": str(c["label"]), "target": target, "n": c.get("n", i),
                              "box": c.get("box", True), "side": c.get("side", "left"),
+                             "beside": bool(c.get("beside", False)),
                              "show_label": c.get("show_label", raw.get("labels", defaults["labels"]))})
         phase = raw.get("phase", "fleet")
         if phase not in PHASES:
@@ -218,17 +239,41 @@ class DemoEcho(harness.FakeEcho):
     """harness.FakeEcho as a provisioned Echo: registers from a demo address,
     can be held as pending (one register, answered `pending`, as the firmware
     sees it), and dials the TLS port with the CA and token the wizard
-    installed, as the firmware does once /data/local/etc/echomuse has them."""
+    installed, as the firmware does once /data/local/etc/echomuse has them.
+    The rest is for demo_fleet.py's Echoes (all off by default):
+      console    a dashboard terminal (shell_open, pty) gets `console` as its
+                 prompt and nothing more: an idle console, no shell behind
+                 it. A programmatic shell (the controller's own probes) in
+                 em_shell.run's framing, `cmd ; echo '<sentinel>'`, gets
+                 shell_answer(cmd)'s text, or nothing, then the sentinel; in
+                 any other framing it is hung up on. Either way the probes
+                 finish at once rather than hold the device's shell lock,
+                 which a terminal waits on.
+      rtt_ms     how long a pong takes, for the Latency tile.
+      playback_s how long a reply "plays" before the Echo reports it done
+                 (playback_stats), so a barge can land during it.
+      underruns  the underrun count on the next playback report only.
+      mic_speech what the Echo streams after a button press (mic_start with
+                 lock_mic), then silence until mic_stop.
+    """
     ip: str = "192.0.2.23"
     ca: Path | None = None
     token: str | None = None
     tls_port: int = 0
+    stats: dict | None = None       # overrides for the stats report below
+    register_extra: dict | None = None
+    console: str = ""
+    shell_answer: object = None     # cmd -> output text, for programmatic shells
+    rtt_ms: int = 0
+    playback_s: float = 0.0
+    underruns: int = 0
+    mic_speech: bytes = b""
 
     def _register(self) -> str:
         return json.dumps({
             "type": "register", "device_id": self.device_id, "ip": self.ip,
             "version": self.version, "capabilities": self.capabilities,
-            "board": "biscuit", "base_os": "emos"})
+            "board": "biscuit", "base_os": "emos", **(self.register_extra or {})})
 
     def _dial(self, path: str):
         import ssl
@@ -239,6 +284,71 @@ class DemoEcho(harness.FakeEcho):
                                       server_hostname="echomuse-controller", max_size=None,
                                       additional_headers={"X-EM-Token": self.token})
         return websockets.connect(f"ws://127.0.0.1:{self.controller.port}{path}", max_size=None)
+
+    async def _read_control(self) -> None:
+        # harness.FakeEcho's loop, plus the extras above.
+        async for raw in self._ctl:
+            msg = json.loads(raw)
+            self.control.append(msg)
+            kind = msg.get("type")
+            if kind == "shell_open" and self.console:
+                self._tasks.append(asyncio.create_task(self._shell(bool(msg.get("pty")))))
+            if kind == "mic_start" and msg.get("lock_mic") and self.mic_speech:
+                self._mic = asyncio.create_task(self._stream_mic())
+                self._tasks.append(self._mic)
+            if kind == "mic_stop" and getattr(self, "_mic", None):
+                self._mic.cancel()
+            if kind == "ping":
+                reply = {"type": "pong"}
+                if "id" in msg:
+                    reply.update(id=msg["id"], mono=int(time.monotonic() * 1000))
+                self._tasks.append(asyncio.create_task(self._send_later(reply, self.rtt_ms / 1000)))
+
+    async def _send_later(self, msg: dict, delay: float) -> None:
+        await asyncio.sleep(delay)
+        await self.send(msg)
+
+    async def _shell(self, pty: bool) -> None:
+        # As runShellSession: dial /shell/{id} (?pty=1 for a terminal).
+        try:
+            async with self._dial(f"/shell/{self.device_id}" + ("?pty=1" if pty else "")) as ws:
+                if pty:
+                    await ws.send(f"{self.console}".encode())
+                async for raw in ws:
+                    if pty:
+                        continue
+                    cmd = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
+                    m = re.search(r"\s*;\s*echo '([^']+)'\s*$", cmd)
+                    if not m:
+                        return      # another framing (emOS steps wait a minute for theirs): hang up
+
+                    out = self.shell_answer(cmd[:m.start()]) if self.shell_answer else ""
+                    await ws.send(((out + "\n") if out else "") + m.group(1) + "\n")
+        except Exception:
+            pass
+
+    async def _stream_mic(self) -> None:
+        # A button turn's mic stream: 0x01 frames, [type][seq16][pcm].
+        seq, speech = 0, self.mic_speech
+        frames = [speech[i:i + harness.FRAME_BYTES] for i in range(0, len(speech), harness.FRAME_BYTES)]
+        while True:
+            pcm = frames[seq] if seq < len(frames) else bytes(harness.FRAME_BYTES)
+            await self._data.send(bytes([0x01]) + struct.pack(">H", seq & 0xFFFF) + pcm)
+            seq += 1
+            await asyncio.sleep(harness.FRAME_S)
+
+    async def _read_data(self, ws) -> None:
+        # harness.FakeEcho's, with playback_s and underruns.
+        async for raw in ws:
+            if not isinstance(raw, bytes) or not raw:
+                continue
+            if raw[0] == 0x02:
+                self.voice += raw[1:]
+            elif raw[0] == 0x03:
+                self.voice_eos += 1
+                report = {"type": "playback_stats", "periods": 1, "underruns": self.underruns, "stats": {}}
+                self.underruns = 0
+                self._tasks.append(asyncio.create_task(self._send_later(report, self.playback_s)))
 
     async def register_pending(self) -> None:
         async with self._dial("/control") as ws:
@@ -265,7 +375,8 @@ class DemoEcho(harness.FakeEcho):
                          "storageUsedMb": 96, "storageTotalMb": 1180,
                          "wifiRssi": -52, "wifiSsid": "HomeNet", "wifiFreqMhz": 5180,
                          "wifiBssid": "02:00:5e:10:00:01", "linkSpeedMbps": 72,
-                         "cpuTempC": 41, "maxTempC": 43, "coresOnline": 4, "coresTotal": 4})
+                         "cpuTempC": 41, "maxTempC": 43, "coresOnline": 4, "coresTotal": 4,
+                         **(self.stats or {})})
 
 
 async def api(base: str, path: str, token: str | None = None, method: str = "GET", body=None):
@@ -341,6 +452,17 @@ def paired_firmware() -> str:
     return m.group(1) if m else latest_tag("v*", "v0.0.0")
 
 
+def older_firmware(paired: str) -> str:
+    """The newest GA v* tag before the paired firmware (v2.19.0 beside
+    v2.20.0 today): what an Echo with an update waiting runs."""
+    key = lambda t: tuple(int(x) for x in re.findall(r"\d+", t))  # noqa: E731
+    tags = subprocess.run(["git", "tag", "-l", "v*"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    older = [t for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t) and key(t) < key(paired)]
+    if not older:
+        raise SystemExit(f"no GA v* tag older than {paired} to show as Kitchen's firmware")
+    return max(older, key=key)
+
+
 def default_controller_version() -> str:
     """What main is about to release: controller-ea/config.yaml's version
     without its -ea.N (2.28.0-ea.3 -> v2.28.0). The guide describes main, and
@@ -352,7 +474,8 @@ def default_controller_version() -> str:
 async def main(args) -> int:
     t0 = time.monotonic()
     defaults, shots = load_shots(Path(args.shots), set(args.only.split(",")) if args.only else None)
-    out = Path(args.out).resolve()
+    demo = defaults["demo"]
+    out = Path(args.out or ROOT / defaults["out"]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="em-screens-", dir=args.workdir))
     (work / "debug").mkdir()
@@ -369,11 +492,16 @@ async def main(args) -> int:
         env["EM_ESPHOME_PORT_BASE"] = str(DEMO["esphome_base"])
     else:
         log(f"note: ports {DEMO['esphome_base']}+ are taken here; the ESPHome port shown will differ")
+    if demo == "device-card":
+        env.update(demo_fleet.controller_env(work))
     (work / "controller").mkdir()
     ctl = harness.Controller(work / "controller", DEVICE_APPROVAL="strict", **env)
     serial, label, echo_ip = DEMO["echo"]
+    if demo == "device-card":
+        echo_ip = demo_fleet.KITCHEN_IP
     echo: DemoEcho | None = None
     ha = None
+    closers: list = []
     bridge = None
     ok = True
     pending_registered = False
@@ -382,6 +510,13 @@ async def main(args) -> int:
         # harness.start admits every Echo; the guide's flow is approval.
         ctl.execute("UPDATE system_config SET value = 'strict' WHERE key = 'device_approval'")
         seed_release_cache(ctl.db_path, device_ver)
+        if demo == "device-card":
+            # The controller's own release poll (30 s after start) would ask
+            # GitHub, whose newest GA is older than the paired firmware, and
+            # Kitchen's "update available" depends on the controller's answer
+            # rather than the page's. Checks off: the seeded cache stands.
+            ctl.execute("INSERT OR REPLACE INTO system_config (key, value) "
+                        "VALUES ('update_check_interval', '0')")
         base = f"http://127.0.0.1:{ctl.api_port}"
         boot = bootstrap_token(ctl.log())
 
@@ -403,6 +538,9 @@ async def main(args) -> int:
                "wizardSerial": serial, "host": args.host,
                "ingressPath": DEMO["ingress_path"], "controllerIp": DEMO["controller_ip"],
                "firmwareVersion": device_ver,
+               # The page is told update checks are on, as they are by
+               # default; only this run turned them off (above).
+               "updateChecksOn": demo == "device-card",
                "assets": {"server": "/work/assets/server", "serverVersion": device_ver,
                           "emos": "/work/assets/emos.img", "emosMd5": emos["md5"],
                           "emosInfo": emos["info"]}}
@@ -441,8 +579,10 @@ async def main(args) -> int:
                 creds_dir.mkdir(parents=True, exist_ok=True)
                 (creds_dir / "ca.pem").write_text(c["ca_pem"])
                 (creds_dir / "token").write_text(c["token"])
-            echo = DemoEcho(ctl, device_id=serial, ip=echo_ip, version=device_ver,
-                            ca=creds_dir / "ca.pem", token=(creds_dir / "token").read_text().strip(),
+            kitchen_ver = older_firmware(device_ver) if demo == "device-card" else device_ver
+            extras = demo_fleet.kitchen_extras(serial) if demo == "device-card" else {}
+            echo = DemoEcho(ctl, device_id=serial, ip=echo_ip, version=kitchen_ver,
+                            **extras, ca=creds_dir / "ca.pem", token=(creds_dir / "token").read_text().strip(),
                             tls_port=int(ctl.env["SERVER_TLS_PORT"]))
             await echo.connect()
             port = await harness.wait_for(lambda: ctl.esphome_port(serial), 10, "an ESPHome port")
@@ -456,9 +596,20 @@ async def main(args) -> int:
             else:
                 log(f"note: Home Assistant (fake) could not attach on {port}")
                 ha = None
+            if demo == "device-card":
+                # Loads the seeded release into the controller's memory, which
+                # is what each device's firmware_update is computed against.
+                await api(base, "/api/releases/latest", session)
+                closers = await demo_fleet.seed(ctl, api, base, session, echo, ha, DemoEcho,
+                                                device_ver, work)
             await asyncio.sleep(1.0)
             await phase("fleet")
     finally:
+        for close in reversed(closers):
+            try:
+                await close()
+            except Exception:
+                pass
         if ha:
             await ha.disconnect()
         if echo:
@@ -481,7 +632,8 @@ async def main(args) -> int:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shots", default=str(HERE / "shots.yaml"))
-    ap.add_argument("--out", default=str(ROOT / "docs/images/quickstart"))
+    ap.add_argument("--out", help="where the PNGs go (default: the shot list's `out:`, "
+                                   "else docs/images/quickstart)")
     ap.add_argument("--only", help="comma-separated shot ids")
     ap.add_argument("--theme", choices=("light", "dark"), default="light")
     ap.add_argument("--scale", type=float, default=2, help="device scale factor (default 2)")

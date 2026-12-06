@@ -71,7 +71,14 @@ const entryFor = shot => !HA ? `${cfg.base}/`
 const toController = url => cfg.base + (url.pathname.slice(cfg.ingressPath.length) || '/') + url.search;
 
 if (HA) {
-  await ctx.route(u => u.hostname === HA_HOST, async route => {
+  await ctx.route(u => u.hostname === HA_HOST, route => answer(route).catch(e => {
+    // A request still in flight when its shot's page closes (the Updates
+    // tab's asset check, which waits on the Echo's shell) fails here. Said,
+    // not thrown: thrown, it ends the whole run.
+    console.log(`  note: ${route.request().method()} ${new URL(route.request().url()).pathname}: ${String(e.message || e).split('\n')[0]}`);
+    return route.abort().catch(() => {});
+  }));
+  async function answer(route) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.pathname.startsWith('/__fake_echo/')) {
@@ -89,6 +96,7 @@ if (HA) {
     if (/\/api\/system\/status$/.test(url.pathname)) {
       const j = JSON.parse((await resp.text()).replaceAll('127.0.0.1', cfg.controllerIp));
       if (j.link) Object.assign(j.link, { port: 8767, tls_port: j.link.tls_port ? 8770 : 0 });
+      if (cfg.updateChecksOn) j.update_checks_enabled = true;
       return route.fulfill({ response: resp, body: JSON.stringify(j) });
     }
     // The Echo firmware release the controller would offer (the Latest
@@ -104,7 +112,7 @@ if (HA) {
       return route.fulfill({ response: resp, body: JSON.stringify(j) });
     }
     return route.fulfill({ response: resp });
-  });
+  }
   await ctx.routeWebSocket(u => u.hostname === HA_HOST, ws => {
     const url = new URL(ws.url());
     const sock = new WebSocket(toController(url).replace(/^http/, 'ws'));
@@ -261,6 +269,11 @@ const STEPS = {
   },
   async wait_for(page, what) {
     await waitLocate(page, typeof what === 'string' ? { text: what } : what, 30_000);
+  },
+  // Leaves the pointer there, so hover-only detail is in the shot.
+  async hover(page, what) {
+    await (await waitLocate(page, typeof what === 'string' ? { text: what } : what)).hover();
+    await page.waitForTimeout(300);
   },
   async pause(page, ms) { await page.waitForTimeout(ms); },
   async close(page) { await closeModal(page); },
@@ -464,7 +477,7 @@ async function drawCallouts(page, shot, bounds) {
         + `(scrolled away, cut off by the crop, or behind something) — add or change a scroll_to step`);
     }
     boxes.push({ ...r, n: c.n ?? i + 1, label: c.show_label === false ? '' : c.label,
-                 box: c.box !== false, side: c.side || 'left' });
+                 box: c.box !== false, side: c.side || 'left', beside: !!c.beside });
   }
   const protect = [];
   for (const [i, t] of (shot.protect || []).entries()) {
@@ -539,15 +552,54 @@ async function drawCallouts(page, shot, bounds) {
         root.appendChild(o);
       }
       extent.push({ x, y, r: x + w, b: y + h });
-      // The marker: on the box's edge or just outside it.
-      const L = [[x - R - 3, y + h / 2], [x, y], [x, y + h], [x + R, y - R - 3], [x + R, y + h + R + 3]];
-      const Rt = [[x + w + R + 3, y + h / 2], [x + w, y], [x + w, y + h], [x + w - R, y - R - 3], [x + w - R, y + h + R + 3]];
-      const spots = (b.side === 'right' ? [...Rt, ...L] : [...L, ...Rt])
-        .map(([cx, cy]) => ({ cx, cy, x: cx - R, y: cy - R, r: cx + R, b: cy + R })).filter(inside);
+      // The marker: on the box's edge or just outside it, nearer this target
+      // than any other.
+      const L = [[x - R - 3, y + h / 2], [x, y], [x, y + h], [x + R, y - R - 3], [x + R, y + h + R + 3],
+                 [x - R - 3, y - R - 3], [x - R - 3, y + h + R + 3]];
+      const Rt = [[x + w + R + 3, y + h / 2], [x + w, y], [x + w, y + h], [x + w - R, y - R - 3], [x + w - R, y + h + R + 3],
+                  [x + w + R + 3, y - R - 3], [x + w + R + 3, y + h + R + 3]];
+      const Mid = [[x + w / 2, y - R - 3], [x + w / 2, y + h + R + 3]];
+      const gap = (a, t) => Math.hypot(Math.max(0, t.x - a.r, a.x - t.r), Math.max(0, t.y - a.b, a.y - t.b));
       const others = outline.filter((_, j) => j !== i);
-      const clear = spots.find(m => !hits(m, text).length && !hits(m, taken).length && !hits(m, others).length)
-                 || spots.find(m => !hits(m, text).some(t => t.warn) && !hits(m, taken).length);
+      const own = a => others.every(t => gap(a, outline[i]) < gap(a, t));
+      const spots = (b.side === 'right' ? [...Rt, ...L, ...Mid] : [...L, ...Rt, ...Mid])
+        .map(([cx, cy]) => ({ cx, cy, x: cx - R, y: cy - R, r: cx + R, b: cy + R })).filter(inside);
+      const free = a => !hits(a, text).length && !hits(a, taken).length && !hits(a, others).length;
+      const clearSpots = spots.filter(m => free(m) && own(m));
+      // THE LABEL RULE: a label touches its own number (right, left, then
+      // above or below it at three alignments), covers no text and no other
+      // callout, and is nearer its own target than any other target, so it
+      // cannot be read as naming its neighbour. The marker goes in the first
+      // clear spot that leaves such a place for its label; failing that, in
+      // the first clear spot, with the label left off.
+      let l = null, lw = 0, lh = 0;
+      if (b.label) {
+        l = document.createElement('div');
+        l.textContent = b.label;
+        l.style.cssText = `position:absolute;padding:5px 9px;border-radius:11px;background:${ACC};color:#fff;white-space:nowrap;box-shadow:0 1px 4px #0006;font-weight:600`;
+        root.appendChild(l);
+        ({ width: lw, height: lh } = l.getBoundingClientRect());
+      }
+      const G = 3;
+      const labelFor = ({ cx, cy }) => {
+        const mk = { x: cx - R, y: cy - R, r: cx + R, b: cy + R };
+        // `beside: true` keeps it level with its number (the same row).
+        return [
+          [cx + R + G, cy - lh / 2], [cx - R - G - lw, cy - lh / 2],
+          ...(b.beside ? [] : [cx - R, cx - lw / 2, cx + R - lw].flatMap(lx => [[lx, cy - R - G - lh], [lx, cy + R + G]])),
+        ].map(([lx, ly]) => ({ x: lx, y: ly, r: lx + lw, b: ly + lh }))
+         // Its own target, for nearness, includes its number: a label beside
+         // its number on its own row is its own even when the row above is
+         // closer to it than its box is. `beside` keeps it on that row.
+         .find(a => inside(a) && free(a) && !hits(a, [mk]).length
+                    && others.every(t => Math.min(gap(a, outline[i]), gap(a, mk)) < gap(a, t)));
+      };
+      let clear = null, spot = null;
+      if (l) for (const m of clearSpots) { if ((spot = labelFor(m))) { clear = m; break; } }
+      clear = clear || clearSpots[0]
+           || spots.find(m => !hits(m, text).some(t => t.warn) && !hits(m, taken).length);
       if (!clear) {
+        if (l) l.remove();
         const t = spots.length ? hits(spots[0], text).find(t => t.warn) : null;
         return { error: `callout ${b.n}: no place for its number that does not cover warning text`
                         + (t ? ` ("${t.what}")` : ' (nowhere inside the crop)') };
@@ -557,30 +609,10 @@ async function drawCallouts(page, shot, bounds) {
       m.style.cssText = `position:absolute;left:${clear.x}px;top:${clear.y}px;width:${2 * R}px;height:${2 * R}px;border-radius:50%;background:${ACC};color:#fff;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 4px #0006`;
       root.appendChild(m);
       taken.push(clear); extent.push(clear);
-      if (!b.label) continue;
-      const l = document.createElement('div');
-      l.textContent = b.label;
-      l.style.cssText = `position:absolute;padding:5px 9px;border-radius:11px;background:${ACC};color:#fff;white-space:nowrap;box-shadow:0 1px 4px #0006;font-weight:600`;
-      root.appendChild(l);
-      const lr = l.getBoundingClientRect();
-      const lw = lr.width, lh = lr.height, { cx, cy } = clear;
-      // Beside the marker first, then above and below the box at several
-      // alignments and two distances, then beside the box.
-      const xs = [cx - R, cx + R - lw, x, x + w - lw, x + w / 2 - lw / 2];
-      const cands = [
-        [cx + R + 4, cy - lh / 2], [cx - R - 4 - lw, cy - lh / 2],
-        ...xs.map(lx => [lx, cy - R - 4 - lh]), ...xs.map(lx => [lx, cy + R + 4]),
-        ...xs.map(lx => [lx, y - lh - 6]), ...xs.map(lx => [lx, y + h + 6]),
-        ...xs.map(lx => [lx, y - 2 * lh - 10]), ...xs.map(lx => [lx, y + h + lh + 10]),
-        [x + w + 8, y + h / 2 - lh / 2], [x - lw - 8, y + h / 2 - lh / 2],
-        // Last, inside a large target's own outline, where it has empty space.
-        [x + 10, y + h - lh - 10], [x + 10, y + 10],
-      ].map(([lx, ly]) => ({ x: lx, y: ly, r: lx + lw, b: ly + lh })).filter(inside);
-      const spot = cands.find(a => !hits(a, text).length && !hits(a, taken).length
-                                   && !hits(a, outline.filter((_, j) => j !== i)).length);
+      if (!l) continue;
       if (!spot) {
         l.remove();
-        notes.push(`callout ${b.n}: label "${b.label}" left off — no clear space beside it`);
+        notes.push(`callout ${b.n}: label "${b.label}" left off — no clear space beside its number`);
         continue;
       }
       l.style.left = `${spot.x}px`; l.style.top = `${spot.y}px`;

@@ -1,0 +1,23 @@
+{
+  "id": "device-config-sensitivity",
+  "title": "Kitchen's Config tab, 02 Wake word",
+  "image": "device-config-sensitivity.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Wake word",
+      "target": {
+        "selector": "xpath=//div[@role=\"button\"][.//text()[normalize-space()=\"Hey Jarvis\"]]/.."
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Sensitivity",
+      "target": {
+        "selector": "xpath=//span[normalize-space()=\"Sensitivity\"]/ancestor::div[contains(@class,\"em-field\")][1]"
+      },
+      "label_drawn": true
+    }
+  ]
+}

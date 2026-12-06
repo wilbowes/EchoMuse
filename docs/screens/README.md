@@ -1,13 +1,20 @@
-# Quick start screenshots
+# Guide screenshots
 
-The images in `docs/images/quickstart/` are generated, never edited by hand.
-One command boots the controller from this tree, plays the guide's story with
-a fake Echo, drives the dashboard in headless Chromium, draws numbered
-callouts on the page and writes the PNGs (2x, light theme). The shot list is
-`shots.yaml`; the writer's brief it was made from is `quickstart-shots.md`.
+The images in `docs/images/quickstart/` and `docs/images/device-card/` are
+generated, never edited by hand. One command boots the controller from this
+tree, plays the guide's story with a fake Echo, drives the dashboard in
+headless Chromium, draws numbered callouts on the page and writes the PNGs
+(2x, light theme). Each guide has a shot list and the writer's brief it was
+made from:
+
+| guide | shot list | brief | images |
+|---|---|---|---|
+| `docs/quickstart.md` (the default) | `shots.yaml` | `quickstart-shots.md` | `docs/images/quickstart/` |
+| `docs/device-card.md` | `device-card.yaml` | `device-card-shots.md` | `docs/images/device-card/` |
 
 ```bash
-/root/.venvs/em312/bin/python docs/screens/capture.py           # every shot, ~2.5 min
+/root/.venvs/em312/bin/python docs/screens/capture.py           # the Quick Start, ~2.5 min
+... capture.py --shots docs/screens/device-card.yaml             # the device card guide, ~1.5 min
 ... capture.py --only wizard-flash,device-status                 # some shots
 ... capture.py --theme dark --out /tmp/quickstart-dark            # a dark copy
 ... capture.py --keep                                             # keep the work dir
@@ -19,7 +26,7 @@ downloads the vendored JS (the URLs `controller/Dockerfile` pins) and the
 Playwright driver into `~/.cache/em-screens/`; the browser is the
 digest-pinned Playwright image CI uses. Nothing listens beyond 127.0.0.1.
 
-## What the screens show
+## What the Quick Start's screens show
 
 - **Home Assistant.** The dashboard is opened as the add-on's panel,
   `https://homeassistant.local/api/hassio_ingress/<session>/`, with the
@@ -47,6 +54,45 @@ digest-pinned Playwright image CI uses. Nothing listens beyond 127.0.0.1.
   HomeNet-IoT, Neighbour-6E (WPA3). Addresses are RFC 5737, BSSIDs locally
   administered.
 
+A shot list's top-level `out:` (where its PNGs go, from the repo root; the
+Quick Start's when absent) and `demo:` (the state its `fleet` phase is
+brought to) say which guide it is for; `--out` overrides `out:`.
+
+## The device card demo (`demo: device-card`)
+
+`demo_fleet.py`, after Kitchen is approved and connected, and before the
+fleet phase. Kitchen is at 192.0.2.21 on firmware v2.19.0 (the newest GA
+`v*` tag before the paired firmware), emOS on the 64-bit 3.18.19 kernel
+(reported as `armv8l`, as a real Dot's is to the 32-bit server), with Bedroom
+(`G090DEMO0000X0CD`, 192.0.2.22) and Lounge (`G090DEMO0000X0EF`,
+192.0.2.23) beside it, all over TLS with Home Assistant attached, announcing current firmware's
+capabilities (control.go's list for a Dot 2, `identify_ring` among them). By real
+code paths: approvals, TLS credentials, Kitchen's boot health and stats,
+Playback scoped to Device (the device config API), six voice turns, with HA taking 0.3–0.55 s to transcribe and
+0.4–0.85 s to answer so every bar has all three stages (two
+underruns, a reply cut off by a barge and the barge-in itself, a button
+press, a false wake that ends on the no-speech timeout, a plain answer), the
+Echo's log lines, a console whose prompt the fake Echo sends, and the
+On-device wake word panel reading Installed: the controller is given
+placeholder asset files (`EM_OWW_RUNTIME_DIR` and a stand-in `openwakeword`
+package it only locates) and each Echo's shell lists the same files. Kitchen
+listens on the Echo (the default), so Near-misses reads "—". Database writes
+only where no code path gets there: one timeline for Kitchen (first seen 40
+minutes before its first turn, booted a minute before that, the turns spread
+over the afternoon, each log line moved with its turn), Kitchen's rollback slot (only a real OTA sets it) and the emOS
+version on each Echo (read over the device shell on hardware). The
+controller's own update checks are off for this demo, so its 30 s GitHub
+poll cannot replace the seeded release (whose newest GA is older than the
+paired firmware); the page is told checks are on.
+
+Not real: the link quality strip has only the minutes the run lasts (one or
+two green, the rest grey), and the controller's shell probes are refused at
+once by the fake Echo.
+
+The set is shot at the Quick Start's 1280 px. The card is at most 900 px wide
+at any viewport, so its header cuts "Update available" to "Update…" on an
+Echo that reports a kernel; a wider viewport does not change that.
+
 ## Phases
 
 Every shot names the phase it is taken in. They run in this order, and the
@@ -60,7 +106,7 @@ state moves on between them:
 | `wizard-failure` | the wizard against a fake Echo whose `lk_a` reads back empty, so Escrow Boot Image fails |
 | `wizard` | the wizard against a working fake Echo, start to finish |
 | `pending` | that Echo registered and waiting for approval |
-| `fleet` (default) | approved as Kitchen, connected over TLS, Home Assistant attached |
+| `fleet` (default) | approved as Kitchen, connected over TLS, Home Assistant attached; with `demo: device-card`, the state above |
 
 ## Adding a shot
 
@@ -82,14 +128,16 @@ state moves on between them:
 **Steps:** `device: <label>`, `settings: <tab>`, `tab: <label>`,
 `click: <button or text>`, `fill: {field: <label or placeholder>, value: …}`,
 `scroll_to: <text>` (centred) or `scroll_to: {text: …, gap: 24}` (that far
-below the top of its panel), `wait_for: <text>`, `pause: <ms>`, `close`, and
+below the top of its panel), `wait_for: <text>`, `hover: <text>` (the
+pointer stays, for hover-only detail), `pause: <ms>`, `close`, and
 `wizard: …` (below).
 
 **Callout targets** (exactly one): `text`, `button`, `field` (an input, by its
 label or placeholder), `tab`, or `selector` (CSS or `xpath=`, for an
 engineer). Options: `exact: true` (whole text, case-sensitive), `nth: 0` (pick
 one of several), `n: 3` (draw this number rather than its position, when a
-frame can hold only some of the guide's numbers), `box: false`, `side: right`.
+frame can hold only some of the guide's numbers), `box: false`, `side: right`,
+`beside: true` (the label only level with its number, never above or below).
 
 **Shot options:** `viewport: {width, height}`, `crop: dialog` (or a target),
 `labels: false` (numbers only), `insecure: true` (open over plain http, where
@@ -97,10 +145,12 @@ the browser has no WebUSB), and `protect:` — texts nothing may be drawn over.
 
 ## The overlay's rules, and how a shot fails
 
-Nothing is drawn over text. Each number goes on or beside its target and each
-label beside its number or target, in the first spot that covers no visible
-text and no other callout, inside the crop. A label with no clear spot is left
-off, with a note in the run's output and `"label_drawn": false` in the shot's
+Nothing is drawn over text. Each number goes on or beside its target, in the
+first spot that covers no visible text and no other callout, inside the crop.
+Each label touches its own number (right, left, then above or below it), in
+the first such spot that covers no text and no other callout and is nearer
+its own target (or its own number) than any other target, so it cannot be read as naming a
+neighbour. A label with no such spot is left off, with a note in the run's output and `"label_drawn": false` in the shot's
 `.json`; its number stays.
 
 Warning text is stricter: text in the `--warn`/`--error` colours, inside an
@@ -172,4 +222,4 @@ the dashboard changes.
 
 ## Before committing
 
-Shrink the PNGs: `python3 docs/screens/shrink.py` (needs Pillow). A 256-colour palette cuts the set to about a third, and every re-render is a new copy in git history.
+Shrink the PNGs: `python3 docs/screens/shrink.py` (Quick Start) or `python3 docs/screens/shrink.py docs/images/device-card` (needs Pillow). A 256-colour palette cuts the set to about a third, and every re-render is a new copy in git history.

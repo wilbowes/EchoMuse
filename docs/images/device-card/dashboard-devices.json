@@ -1,0 +1,24 @@
+{
+  "id": "dashboard-devices",
+  "title": "The dashboard, three Echoes",
+  "image": "dashboard-devices.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Open it",
+      "target": {
+        "selector": "xpath=//div[@role=\"button\"][.//div[normalize-space(text())=\"Kitchen\"]]"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Settings",
+      "target": {
+        "button": "Settings",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}
