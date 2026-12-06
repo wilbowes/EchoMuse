@@ -47,11 +47,32 @@ jobs:
       - name: Coverage floors
         working-directory: controller
         run: python tools/coverage_floor.py check coverage.json
+      # The bench's scoring rules (#892). Its runs need captures, which stay
+      # off the repository; the rules that score them are tested here.
+      - name: Audio bench metrics
+        working-directory: tools/audio_bench
+        run: python -m pytest test_metrics.py -q
+
+  # Its own job so it runs beside the unit suite rather than after it: the
+  # two were 165 s + 80 s in one job, which set the whole run's wall time.
+  # Nothing couples them; they already needed separate pytest processes.
+  controller-scenarios:
+    name: Controller scenario tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The unit job's dependency set, held to requirements.txt the same way,
+      # so the controller process the harness starts imports what it imports.
+      - name: Install test dependencies
+        run: pip install -c controller/requirements.txt pytest numpy scipy pyyaml aiohttp websockets bcrypt zeroconf protobuf cryptography onnxruntime onnx==1.20.1
       # The real controller process, an Echo speaking the wire contract, and
       # Home Assistant played by aioesphomeapi, the library HA's ESPHome
-      # integration uses (scenarios/harness.py). Its own pytest run, after the
-      # unit suite: aioesphomeapi and our vendored esphome/ register the same
-      # protobuf messages, which one process refuses. TTS is served as wire-
+      # integration uses (scenarios/harness.py). Never in one pytest process
+      # with the unit suite: aioesphomeapi and our vendored esphome/ register
+      # the same protobuf messages, which one process refuses. TTS is served as wire-
       # rate WAV and passed through; ffmpeg decodes the timer alarm's FLAC.
       - name: Scenario tests
         working-directory: controller
@@ -59,11 +80,6 @@ jobs:
           command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
           pip install -c requirements.txt aioesphomeapi==36.0.1
           python -m pytest scenarios/ -v
-      # The bench's scoring rules (#892). Its runs need captures, which stay
-      # off the repository; the rules that score them are tested here.
-      - name: Audio bench metrics
-        working-directory: tools/audio_bench
-        run: python -m pytest test_metrics.py -q
 
   forge-metadata-tests:
     name: ONNX metadata round trip
