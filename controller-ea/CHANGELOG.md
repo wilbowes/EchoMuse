@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.28.0-ea.5 (Early Access)
+
+The fleet page now says which Echoes a fleet change will not reach, and Roll back asks before it acts. Pair with firmware v2.20.0-ea.4 and emOS emos-v0.12-ea.3, which this controller offers. Neither has changed since 2.28.0-ea.4.
+
+**No database changes since 2.28.0-ea.2. Coming from 2.28.0-ea.1 or earlier, this release upgrades the controller's database to v34, and that cannot be undone in place.** A backup of the v33 database, `echomuse.db.pre-v33.bak`, is written beside it first. To go back you must restore that backup, losing anything recorded since; an older controller refuses to start on a v34 database.
+
+### Improved
+
+- **The fleet page names the Echoes that keep their own settings** for each section, and after Save & push to fleet says which Echoes it left unchanged (#1315).
+- An offline Echo's greyed-out Update button says why: "Echo offline — connect it to update." (#1322)
+- Wake word names are shown in title case, as in "Hey Jarvis", and the Logs heading reads "Device and controller logs" (#1322).
+
+### Fixed
+
+- **Roll back restarted the Echo on its previous version at one click**, right beside Update. It now asks first (#1322).
+- **The Refused link status told you to delete the Echo and approve it again**, which can change its Home Assistant entity IDs. It now says to hold the action button for 7 s and select Approve pairing, and to delete only if no prompt appears (#1322).
+- WiFi Scan and Switch network showed to every user but only work for admins. They now show only to admins, and everyone else sees a note (#1322).
+
+### Known issues
+
+- The end of the wake word can reach speech-to-text in front of the command, as in "Auto, play…" or "Remnant" (#1173).
+- A command spoken straight on from the wake word can lose its first word (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
 ## 2.28.0-ea.4 (Early Access)
 
 A fresh install can save its fleet settings again, and the Dot 3rd gen's mute light can no longer disagree with its ring. Pair with firmware v2.20.0-ea.4 and emOS emos-v0.12-ea.3, which this controller offers.
