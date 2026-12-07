@@ -204,7 +204,10 @@ main as its own PR, bench-checked on the UAT rig before tagging; main's
 **Pipeline hygiene**: actions pinned by SHA, runners by release (never
 `-latest`), base images by digest (`tests/test_workflow_pins.py`); workflows
 default to `permissions: contents: read`; release workflows refuse a tag that
-is not a version; the apt layer is keyed on the ISO week (`APT_SNAPSHOT`).
+is not a version; the apt layer is keyed on the ISO week (`APT_SNAPSHOT`);
+**every file the controller image downloads is sha256-checked** (inline, or
+`controller/build-downloads.sha256`, which also refuses unlisted files;
+`tests/test_build_downloads.py`).
 Nothing checks build attestations before OTA yet.
 
 **The release workflow re-tags `:sha-<short>`, it does not build**, and refuses

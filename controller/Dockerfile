@@ -172,10 +172,26 @@ COPY --from=silero /silero_vad.onnx /app/models/oww_runtime/silero_vad.onnx
 COPY --from=oww_stream /embedding_stream.onnx /app/models/oww_runtime/embedding_stream.onnx
 # hadolint ignore=DL4006
 RUN echo "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f  $(python3 -c 'import openwakeword, os; print(os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models", "embedding_model.onnx"))')" | sha256sum -c -
+# Every file downloaded above, by sha256, and nothing else in those
+# directories: a CDN can answer 200 with an error page, and curl -f only stops
+# on an error status. openwakeword's download_models() checks nothing, and
+# ea.4's arm64 image shipped a 431-byte "jwt:expired" page as alexa_v0.1.onnx,
+# leaving every Echo on Alexa deaf (#1325). Before COPY static/, so a local
+# build's untracked static/vendor/ is not what gets checked.
+COPY build-downloads.sha256 /tmp/
+# hadolint ignore=DL4006
+RUN grep -v '^#' /tmp/build-downloads.sha256 | sha256sum -c --quiet - && \
+    grep -v '^#' /tmp/build-downloads.sha256 | awk '{print $2}' | sort > /tmp/want && \
+    find "$(python3 -c 'import openwakeword, os; print(os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models"))')" \
+      /app/static/vendor /app/models/dtln -type f | sort > /tmp/got && \
+    diff /tmp/want /tmp/got && \
+    rm /tmp/want /tmp/got /tmp/build-downloads.sha256
 # Dashboard SPA — placeholder is index.html, full dashboard is dashboard.html
 COPY static/ ./static/
-# Compile JSX dashboard with esbuild
-RUN EARCH="$(dpkg --print-architecture)" && case "$EARCH" in amd64) EPKG=linux-x64 ;; arm64) EPKG=linux-arm64 ;; *) echo "unsupported arch: $EARCH" >&2; exit 1 ;; esac && curl -sfL -o /tmp/esbuild.tar.gz "https://registry.npmjs.org/@esbuild/${EPKG}/-/${EPKG}-0.20.2.tgz" &&     tar -xz -C /tmp -f /tmp/esbuild.tar.gz &&     install -m755 /tmp/package/bin/esbuild /usr/local/bin/esbuild &&     esbuild /app/static/dashboard.jsx       --bundle=false       --jsx=transform       --jsx-factory=React.createElement       --jsx-fragment=React.Fragment       --outfile=/app/static/dashboard.js &&     rm -rf /tmp/esbuild.tar.gz /tmp/package /usr/local/bin/esbuild
+# Compile JSX dashboard with esbuild. The tarball is pinned per arch by sha256
+# (matches npm's published sha512 integrity for 0.20.2); see build-downloads.sha256.
+# hadolint ignore=DL4006
+RUN EARCH="$(dpkg --print-architecture)" && case "$EARCH" in amd64) EPKG=linux-x64 ;; arm64) EPKG=linux-arm64 ;; *) echo "unsupported arch: $EARCH" >&2; exit 1 ;; esac && curl -sfL -o /tmp/esbuild.tar.gz "https://registry.npmjs.org/@esbuild/${EPKG}/-/${EPKG}-0.20.2.tgz" &&     case "$EPKG" in linux-x64) ESHA=552f7b19b3422ad79a90d2d0e21948fb5c5ad0f85f832161d99468a73bae95f2 ;; linux-arm64) ESHA=482c03216e8cccd641b55e25931ca4f5d585504b546a7b4cd23401adaeeb5ee3 ;; esac &&     echo "$ESHA  /tmp/esbuild.tar.gz" | sha256sum -c - &&     tar -xz -C /tmp -f /tmp/esbuild.tar.gz &&     install -m755 /tmp/package/bin/esbuild /usr/local/bin/esbuild &&     esbuild /app/static/dashboard.jsx       --bundle=false       --jsx=transform       --jsx-factory=React.createElement       --jsx-fragment=React.Fragment       --outfile=/app/static/dashboard.js &&     rm -rf /tmp/esbuild.tar.gz /tmp/package /usr/local/bin/esbuild
 # The database, the device-link certificates and the recordings all sit beside
 # DB_PATH, so it defaults to the directory the compose files mount (#629).
 # The code's own default is the relative "echomuse.db", which in this image is

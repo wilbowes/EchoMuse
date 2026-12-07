@@ -235,6 +235,24 @@ and the only visible sign was a wall of paragraphs. Fixing it afterwards means
 (`gh release edit` has no `--notes-file`), and re-appending GitHub's generated
 commit list by hand, since the PATCH replaces the whole body.
 
+**Every build download is sha256-checked (#1325, 2026-12-07).** The arm64
+image of controller 2.28.0-ea.4 shipped `alexa_v0.1.onnx` as a 431-byte Varnish
+page, `Error 618 jwt:expired`: openwakeword's `download_models()` writes
+whatever the CDN returns and checks nothing. amd64 ea.4, and 2.27.2, ea.3 and
+ea.5 on both arches, carried the right file (27 downloaded files compared,
+identical across all four). On Alexa both Echo modes failed: the controller's
+listener crash-looped on `InvalidProtobuf`, and the reconcile pushed the page
+to Echoes scoring locally, its md5 matching the bad source. Our house EA runs
+amd64 with no Echo on Alexa, so the soak could not see it. `curl -f` would not
+have saved a curl download either: it stops on an error status, and a CDN can
+send an error page with 200. Fix: `controller/build-downloads.sha256` (values
+from those four images) checked after the last download, plus "nothing
+unlisted" in those directories, and esbuild pinned per arch to npm's published
+integrity. Repair of an Echo holding the bad file was proven on C95 against
+ea.5, both with Alexa selected (degraded -> warn, install, config push ->
+local in 5 s) and not; the connect reconcile is debounced 15 min per Echo in
+memory, so a hand test must wait that out or restart the controller.
+
 The controller's own version is resolved by `controller/version.py` (env `EM_CONTROLLER_VERSION` — baked into the image from the tag — then `git describe --match 'controller-v*'`, then `"dev"`). It's exposed at `/api/system/status` as `controller_version`, shown in the dashboard header, and reported to HA as the ESPHome project version.
 
 `controller/docker-compose.yml` is the local dev/GPU build (`GPU=1` build arg swaps in onnxruntime-gpu); `controller/docker-compose.deploy.yml` is the user-facing compose that pulls the published image.
