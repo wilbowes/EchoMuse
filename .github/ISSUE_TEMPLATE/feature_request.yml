@@ -1,0 +1,20 @@
+name: Idea or request
+description: Something EchoMuse doesn't do yet.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you're trying to do
+      description: The situation and the outcome you want, rather than a particular solution.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried or looked at
+      description: Settings, workarounds, or how another system handles it.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions, if it's about something you're running
+      placeholder: e.g. controller 2.27.2, Echo Dot 2nd gen on emOS

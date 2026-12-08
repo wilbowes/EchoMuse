@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Help unlocking or rooting an Echo
+    url: https://discord.gg/vAPHMDvREG
+    about: The unlock is a prerequisite we don't support here. Ask in #support-device-unlocking on Discord, or in your device's XDA thread.
+  - name: Questions and setup help
+    url: https://discord.gg/Bb5GfuV7Sa
+    about: Our Discord, for anything that isn't a fault or a request.
