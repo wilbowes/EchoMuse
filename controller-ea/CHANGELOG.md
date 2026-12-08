@@ -434,7 +434,7 @@ The Echo Dot 3rd gen joins the setup wizard, barge-in listens on more of the Ech
 
 ### Checked
 
-Full UAT on six Echoes (FireOS 5; emOS on a Dot with a 32-bit kernel, a 64-bit kernel and a fresh firebreak FireOS 6 unlock through the wizard; Dot 3rd gen; Echo 2nd gen), 2026-12-08: pass, 46 dashboard controls and 18 guided steps (16 pass, 1 pass with findings, 1 not run). Report: docs/uat-results/2.28.0.md.
+Full UAT on six Echoes (FireOS 5; emOS on a Dot with a 32-bit kernel, a 64-bit kernel and a fresh firebreak FireOS 6 unlock through the wizard; Dot 3rd gen; Echo 2nd gen), 2026-12-08: pass, 46 dashboard controls and 18 guided steps (15 pass, 1 pass with findings, 2 not run). Report: docs/uat-results/2.28.0.md.
 
 ### Thanks
 
