@@ -9,11 +9,11 @@ websockets==17.4
 # HTTP API + dashboard server
 aiohttp==3.14.5
 # Password hashing
-bcrypt==5.0.0
+bcrypt==5.1.0
 # Device-link TLS: CA + server cert generation (em_pki.py). The controller
 # runs fine without it (plain ws only, wss listener disabled) but the
 # published image always ships it.
-cryptography==50.0.2
+cryptography==51.0.1
 # mDNS advertisement (_emcontroller._tcp.local)
 #
 # Held at >=0.149.12 for three advisories against 0.148.0, all unauthenticated
