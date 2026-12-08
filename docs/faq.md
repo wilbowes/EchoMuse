@@ -20,10 +20,9 @@ wrote it, helps with unlocking in `#support-device-unlocking` on the
 is the reference for the exploit underneath.
 
 ### Should I unlock my Dot to FireOS 5 or FireOS 6?
-**Either works.** firebreak's `unlock fireos5` leaves the Dot on FireOS 5,
-where you can install emOS or keep FireOS with root. `unlock fireos6`, the
-default, leaves it on FireOS 6, where EchoMuse offers emOS. An Echo 2nd gen
-has FireOS 6 only. [firebreak](rooting.md#unlocking-with-firebreak) moves a Dot
+**Either works**, and the wizard installs emOS on both. firebreak's
+`unlock fireos5` leaves the Dot on FireOS 5, and `unlock fireos6`, the
+default, on FireOS 6. An Echo 2nd gen has FireOS 6 only. [firebreak](rooting.md#unlocking-with-firebreak) moves a Dot
 between them.
 
 More in [rooting](rooting.md).
@@ -173,15 +172,13 @@ hidden network's name) and type the password
 
 ## emOS
 
-### emOS or FireOS: which should I pick in the wizard?
-The wizard offers **emOS** first. It replaces Android on the Echo entirely,
-keeping only Amazon's kernel, and it is why the 3.5mm jack behaves properly.
-**FireOS** is one labelled click away and is what most fielded devices run.
-Both flows save your original boot image before writing anything (the FireOS
-flow since controller 2.24.0), and restoring it from TWRP takes about ten
-seconds. emOS works after
-either amonet version; the FireOS flow needs **v1.1.0**. See the first
-question on this page.
+### Can I keep FireOS instead of emOS?
+Not for a new Echo: from controller 2.28.0 the wizard installs **emOS** only.
+It replaces Android on the Echo entirely, keeping only Amazon's kernel, and it
+is why the 3.5mm jack behaves properly. An Echo already set up on FireOS keeps
+working as it is. The wizard saves your original boot image before writing
+anything, and restoring it from TWRP takes about ten seconds. emOS works after
+either amonet version. See the first question on this page.
 
 ### How do I open the emOS console myself?
 Plug the Echo in by USB and open its serial port in a terminal, at 115200
