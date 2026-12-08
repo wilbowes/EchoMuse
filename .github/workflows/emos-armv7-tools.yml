@@ -1,0 +1,139 @@
+name: emOS armv7 tools (busybox, tinysshd, e2fsck)
+
+# The three static armv7 binaries emOS carries that are built on Alpine under
+# qemu rather than with the NDK (emos-release.yml says why). Emulation makes
+# them slow: on 2026-12-08 emos-v0.12 spent 762 s on busybox, 419 s on e2fsck
+# and 167 s on tinysshd, one after another, out of a 24-minute release.
+#
+# Two changes, neither of which changes a byte that ships:
+#   - each tool is its own job, so the three run side by side;
+#   - each result is cached under a key made of everything that decides it:
+#     the build script (which pins the upstream version and its SHA-512) and
+#     the Alpine digest. A release whose inputs have not moved restores the
+#     binaries instead of rebuilding them.
+#
+# Cache scope is why this file also runs on main. A run can restore caches
+# from its own ref and from the default branch only, so caches saved by one
+# emos-v* tag are invisible to the next. The push trigger below builds on
+# main whenever an input changes and saves there; tag runs restore from main
+# and never save. Only workflows running on main (merged code) can write
+# main's cache, so a restored binary has the same provenance as a fresh
+# main build. Every restored result still goes through the same checks a
+# fresh one does, here and again in the release.
+
+#
+# A pull request that changes one of the inputs builds too (and saves
+# nothing): before this file, a change to a build script was first compiled
+# by the release that shipped it.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'emos/tools/build-busybox.sh'
+      - 'emos/tools/build-tinyssh.sh'
+      - 'emos/tools/build-e2fsck.sh'
+      - '.github/workflows/emos-armv7-tools.yml'
+  pull_request:
+    paths:
+      - 'emos/tools/build-busybox.sh'
+      - 'emos/tools/build-tinyssh.sh'
+      - 'emos/tools/build-e2fsck.sh'
+      - '.github/workflows/emos-armv7-tools.yml'
+
+permissions:
+  contents: read
+
+env:
+  # Pinned by DIGEST for the same reason device/compiler/Dockerfile pins its
+  # base: `:3.21` is a tag somebody else can move, and a toolchain that changes
+  # with no PR first shows up as a binary that does not run on the hardware.
+  # This is alpine:3.21's manifest list; --platform picks the armv7 image out
+  # of it. Alpine because it is a distribution's own gcc and musl rather than
+  # one maintainer's convenience image. Part of every cache key below.
+  ALPINE_ARMV7_DIGEST: >-
+    sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+
+jobs:
+  tool:
+    name: ${{ matrix.tool }} (armv7, static)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - tool: busybox
+            dir: bb
+            bin: busybox
+          - tool: tinyssh
+            dir: ts
+            bin: tinysshd
+          - tool: e2fsck
+            dir: e2
+            bin: e2fsck
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache key
+        id: key
+        run: |
+          echo "key=emos-armv7-${{ matrix.tool }}-${{ hashFiles(format('emos/tools/build-{0}.sh', matrix.tool)) }}-${ALPINE_ARMV7_DIGEST#sha256:}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore a previous build of the same inputs
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: emos/build/${{ matrix.dir }}
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Set up qemu (armv7)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p emos/build/${{ matrix.dir }}
+          docker run --rm --platform linux/arm/v7 \
+            -v "${{ github.workspace }}/emos":/emos \
+            -v "${{ github.workspace }}/emos/build/${{ matrix.dir }}":/out -w /tmp \
+            alpine@${{ env.ALPINE_ARMV7_DIGEST }} \
+            sh /emos/tools/build-${{ matrix.tool }}.sh /out
+
+      # Before anything is saved or handed on: a dynamic or non-ARM binary
+      # reaches the device and fails silently there. The release repeats this
+      # and its GPL source checks on what it downloads.
+      - name: Verify static 32-bit ARM
+        run: |
+          f=emos/build/${{ matrix.dir }}/${{ matrix.bin }}
+          file "$f"
+          file "$f" | grep -q "32-bit LSB executable, ARM" || {
+            echo "::error::${{ matrix.bin }} is not a 32-bit ARM executable"; exit 1; }
+          file "$f" | grep -q "statically linked" || {
+            echo "::error::${{ matrix.bin }} is not statically linked"; exit 1; }
+          echo "source: ${{ steps.cache.outputs.cache-hit == 'true' && 'restored from cache' || 'built in this run' }}"
+          sha256sum emos/build/${{ matrix.dir }}/*
+
+      - name: Save for later runs (main only)
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: emos/build/${{ matrix.dir }}
+          key: ${{ steps.key.outputs.key }}
+
+      # tar, because an artifact does not keep the executable bit.
+      - name: Pack
+        run: tar -C emos/build -cf emos-armv7-${{ matrix.dir }}.tar ${{ matrix.dir }}
+
+      - name: Hand on to the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emos-armv7-${{ matrix.dir }}
+          path: emos-armv7-${{ matrix.dir }}.tar
+          if-no-files-found: error
+          retention-days: 7

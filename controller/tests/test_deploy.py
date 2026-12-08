@@ -2938,7 +2938,9 @@ def test_the_emos_release_workflow_asserts_what_it_publishes():
 
     published = set()
     for job in yaml.safe_load(wf)["jobs"].values():
-        for step in job["steps"]:
+        # A job that calls a reusable workflow (armv7-tools) has no steps of
+        # its own; it publishes nothing.
+        for step in job.get("steps", []):
             files = (step.get("with") or {}).get("files")
             if files:
                 published |= {f.strip() for f in files.split("\n") if f.strip()}

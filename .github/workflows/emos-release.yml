@@ -62,15 +62,7 @@ on:
     tags:
       - 'emos-v*'
 
-env:
-  # Pinned by DIGEST for the same reason device/compiler/Dockerfile pins its
-  # base: `:3.21` is a tag somebody else can move, and a toolchain that changes
-  # with no PR first shows up as a binary that does not run on the hardware.
-  # This is alpine:3.21's manifest list; --platform picks the armv7 image out
-  # of it. Alpine because it is a distribution's own gcc and musl rather than
-  # one maintainer's convenience image.
-  ALPINE_ARMV7_DIGEST: >-
-    sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+# The Alpine digest the armv7 tools build on lives in emos-armv7-tools.yml.
 
 # Read-only unless a job asks for more. The repository's default token is
 # already read-only; this keeps it so if that setting ever changes.
@@ -78,7 +70,15 @@ permissions:
   contents: read
 
 jobs:
+  # busybox, tinysshd and e2fsck: built side by side under qemu, or restored
+  # from main's cache when their inputs have not moved (that file says how).
+  armv7-tools:
+    uses: ./.github/workflows/emos-armv7-tools.yml
+    permissions:
+      contents: read
+
   build:
+    needs: armv7-tools
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -209,20 +209,23 @@ jobs:
       # defconfig builds with none of that. Measured 2026-09-14.
       #
       # qemu + an armv7 Alpine image makes it a NATIVE build, so there is no
-      # cross-compilation surface to get wrong. It costs ~8 minutes.
-      - name: Set up qemu (for the armv7 busybox build)
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # cross-compilation surface to get wrong. emos-armv7-tools.yml builds it
+      # (and tinysshd and e2fsck) in parallel jobs, or restores an identical
+      # earlier build; the checks below run on whichever arrived.
+      - name: Fetch the armv7 tools
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          platforms: arm
+          pattern: emos-armv7-*
+          path: /tmp/armv7
+          merge-multiple: true
 
-      - name: Build busybox (armv7, static)
+      - name: Unpack the armv7 tools
         run: |
-          mkdir -p emos/build/bb
-          docker run --rm --platform linux/arm/v7 \
-            -v "${{ github.workspace }}/emos":/emos \
-            -v "${{ github.workspace }}/emos/build/bb":/out -w /tmp \
-            alpine@${{ env.ALPINE_ARMV7_DIGEST }} \
-            sh /emos/tools/build-busybox.sh /out
+          mkdir -p emos/build
+          for d in bb ts e2; do
+            tar -C emos/build -xf "/tmp/armv7/emos-armv7-$d.tar"
+          done
+          ls -l emos/build/bb emos/build/ts emos/build/e2
 
       - name: Verify busybox is static 32-bit ARM
         # Same check as the wpa tools, for the same reason: emOS execs this with
@@ -237,17 +240,8 @@ jobs:
 
       # tinysshd, the SSH server init runs when the owner turns SSH on for an
       # Echo. Same container and reasons as busybox; public domain, so there is
-      # no source obligation. The script refuses a dynamic or non-ARM binary
-      # and proves the makekey dispatch under qemu.
-      - name: Build tinysshd (armv7, static)
-        run: |
-          mkdir -p emos/build/ts
-          docker run --rm --platform linux/arm/v7 \
-            -v "${{ github.workspace }}/emos":/emos \
-            -v "${{ github.workspace }}/emos/build/ts":/out -w /tmp \
-            alpine@${{ env.ALPINE_ARMV7_DIGEST }} \
-            sh /emos/tools/build-tinyssh.sh /out
-
+      # no source obligation. Its build script refuses a dynamic or non-ARM
+      # binary and proves the makekey dispatch under qemu.
       - name: Verify tinysshd is static 32-bit ARM
         run: |
           file emos/build/ts/tinysshd
@@ -287,16 +281,7 @@ jobs:
       # e2fsck checks /data before init mounts it read-write. Amazon's lives in
       # /system/bin on biscuit and radar, but the Dot 3's FireOS 6 has NO ext4
       # checker at all (41C8, 2026-11-15), so emOS carries its own. Same
-      # toolchain and reasons as busybox above; the qemu setup is shared.
-      - name: Build e2fsck (armv7, static)
-        run: |
-          mkdir -p emos/build/e2
-          docker run --rm --platform linux/arm/v7 \
-            -v "${{ github.workspace }}/emos":/emos \
-            -v "${{ github.workspace }}/emos/build/e2":/out -w /tmp \
-            alpine@${{ env.ALPINE_ARMV7_DIGEST }} \
-            sh /emos/tools/build-e2fsck.sh /out
-
+      # toolchain and reasons as busybox above.
       - name: Verify e2fsck is static 32-bit ARM, with its GPL-2.0 source
         run: |
           file emos/build/e2/e2fsck
