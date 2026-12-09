@@ -3223,7 +3223,7 @@ const _ADB = (() => {
         _lastUsbDevice = null;
       }
 
-      logFn('Requesting USB device — select the Echo Dot from the picker…');
+      logFn('Requesting USB device — select the Echo from the picker…');
       const usbDevice = await manager.BROWSER.requestDevice();
       if (!usbDevice) throw new Error('No device selected.');
       logFn(`Device selected: ${usbDevice.name ?? usbDevice.serial ?? 'unknown'}`);
@@ -4027,7 +4027,7 @@ function _wizardLogClass(msg, type) {
 // Code addresses these steps by id (_E below), never by position, so a step
 // can come or go without renumbering the runner and the panels.
 const _EMOS_STEPS = [
-  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo Dot via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" (Android) or "Echo" (TWRP) in the USB picker.' },
+  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" or "AEORD" (Android) or "Echo" (TWRP) in the USB picker.' },
   { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
   { id: 'escrow_boot',     mode: 'twrp',    label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
   { id: 'install_em',      mode: 'twrp',    label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
@@ -8995,8 +8995,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         {/* Header */}
         <div style={{ background: 'linear-gradient(180deg,var(--card),var(--bg))', borderBottom: '1px solid var(--border-hard)', padding: '20px 24px 16px', boxShadow: '0 1px 0 var(--sheen) inset', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision Echo Dot</div>
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome/Edge only · USB-A cable · amonet-biscuit prerequisite</div>
+            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision an Echo</div>
+            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome or Edge · micro-USB data cable · unlocked Echo</div>
           </div>
           <CircleButton onClick={onClose} title="Close">×</CircleButton>
         </div>
