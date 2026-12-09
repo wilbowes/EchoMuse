@@ -18,6 +18,8 @@ Typical flow:
 """
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -369,6 +371,63 @@ STEP_FLAGS = {"generate": "--generate_clips", "augment": "--augment_clips", "tra
 # What augment writes to <output_dir>/<name>/, in the order train.py computes them.
 FEATURE_FILES = ("positive_features_train.npy", "negative_features_train.npy",
                  "positive_features_test.npy", "negative_features_test.npy")
+# Written beside them: what they were built from. See features_stale.
+FEATURES_STAMP = "features_stamp.json"
+CLIP_DIRS = ("positive_train", "positive_test", "negative_train", "negative_test")
+# The config that changes what augment computes. Not the batch size, which
+# people lower to fit their GPU: hours of recomputing for the same clips.
+AUGMENT_KEYS = ("augmentation_rounds", "rir_paths", "background_paths",
+                "background_paths_duplication_rate")
+
+
+def features_inputs(work: Path, config: dict) -> str:
+    """A fingerprint of every clip (name, size, date) and the augment settings."""
+    h = hashlib.sha256(json.dumps([config.get(k) for k in AUGMENT_KEYS]).encode())
+    for sub in CLIP_DIRS:
+        for clip in sorted((work / sub).glob("*.wav")):
+            st = clip.stat()
+            h.update(f"{sub}/{clip.name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()
+
+
+def features_stale(work: Path, config: dict) -> str:
+    """Why the features on disk must be recomputed, or "" if they are current
+    or there are none yet.
+
+    train.py skips augment whenever the first feature file exists, so Retrain
+    trained again on the old features, without the recordings and clips added
+    since (#1286).
+    """
+    have = [work / f for f in FEATURE_FILES if (work / f).exists()]
+    if not have:
+        return ""
+    if len(have) < len(FEATURE_FILES):
+        return f"found {len(have)}/{len(FEATURE_FILES)} feature files from an interrupted augment"
+    try:
+        stamp = json.loads((work / FEATURES_STAMP).read_text())
+        built_from = stamp["inputs"]
+    except FileNotFoundError:
+        # Built by a forge that wrote no stamp. The folders' dates count too:
+        # they catch a removed clip, and one copied in with its old date.
+        oldest = min(f.stat().st_mtime_ns for f in have)
+        dirs = [work / sub for sub in CLIP_DIRS if (work / sub).is_dir()]
+        if any(p.stat().st_mtime_ns > oldest for d in dirs for p in (d, *d.glob("*.wav"))):
+            return "clips changed after the features were built"
+        return ""
+    except (ValueError, KeyError, TypeError):
+        return "the record of what the features were built from is damaged"
+    if built_from is None:
+        return "the last augment did not finish"
+    if built_from != features_inputs(work, config):
+        return "the clips or augment settings changed"
+    return ""
+
+
+def write_features_stamp(work: Path, inputs) -> None:
+    """Record what the features were built from; None while they are being built."""
+    tmp = work / (FEATURES_STAMP + ".tmp")
+    tmp.write_text(json.dumps({"inputs": inputs}))
+    tmp.replace(work / FEATURES_STAMP)
 
 
 def cmd_build(args) -> None:
@@ -400,23 +459,36 @@ def cmd_build(args) -> None:
     if args.only_step:
         steps = [args.only_step]
 
-    # Heal an interrupted augment: train.py's "features already exist" check
-    # only looks at the first of the four .npy files, so a run killed midway
-    # (container restart) would skip augment and then crash in training on
-    # the missing ones. Partial set → recompute all four.
-    if "augment" in steps:
-        feat_dir = WAKEWORDS / name / name
-        have = [f for f in FEATURE_FILES if (feat_dir / f).exists()]
-        if have and len(have) < len(FEATURE_FILES):
-            log(f"found {len(have)}/4 feature files from an interrupted augment — recomputing all")
-            args.overwrite = True
+    work = WAKEWORDS / name / name
+    if "augment" not in steps and "train" in steps:
+        stale = features_stale(work, config)
+        if stale:
+            log(f"WARNING: training on old features ({stale}); "
+                "build with --from-step augment to use what changed")
 
     for step in steps:
         log(f"=== step: {step} ===")
         cmd = [sys.executable, TRAIN_PY, "--training_config", str(cfg_path), STEP_FLAGS[step]]
-        if args.overwrite and step == "augment":
-            cmd.append("--overwrite")
+        if step != "augment":
+            subprocess.run(cmd, check=True)
+            continue
+        # Checked here, after generate has added any clips it was going to.
+        stale = "--overwrite" if args.overwrite else features_stale(work, config)
+        if stale:
+            log(f"{stale}: recomputing the features")
+            for f in FEATURE_FILES:
+                (work / f).unlink(missing_ok=True)
+        if all((work / f).exists() for f in FEATURE_FILES):
+            subprocess.run(cmd, check=True)  # current; train.py skips it
+            continue
+        # Fingerprinted before augment lists the clips, so a recording added
+        # while it runs is picked up by the next build. The stamp says
+        # "unfinished" until it ends: each file exists as soon as it is opened.
+        inputs = features_inputs(work, config)
+        work.mkdir(parents=True, exist_ok=True)
+        write_features_stamp(work, None)
         subprocess.run(cmd, check=True)
+        write_features_stamp(work, inputs)
 
     if "train" in steps:
         src = WAKEWORDS / name / f"{name}.onnx"

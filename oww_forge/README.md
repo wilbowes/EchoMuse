@@ -135,6 +135,10 @@ Every stage is resumable: `assets` skips completed parts, clip generation
 tops up to the target count, and `build --from-step augment|train` restarts
 mid-pipeline.
 
+`build` (and Retrain in the UI) recomputes the augmented features when the
+clips or the augmentation settings have changed since they were built, and
+reuses them when they have not. `build --overwrite` recomputes them anyway.
+
 ## GPU / CPU
 
 The default image builds **CUDA 12.8 torch 2.7.1**, which supports Blackwell
