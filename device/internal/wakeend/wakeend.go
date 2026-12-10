@@ -137,13 +137,15 @@ func feats(mel []float32, frames int) {
 }
 
 // lastFrame runs the DTW for one template (dtw.c) and returns the query
-// frame where the template's last row is cheapest. c and d are scratch,
-// len >= n*m.
-func lastFrame(t, q []float32, m int, c, d []float32) int {
+// frame where the template's last row is cheapest, and that cheapest cost
+// over the template's frame count. c and d are scratch, len >= n*m.
+func lastFrame(t, q []float32, m int, c, d []float32) (int, float32) {
 	n := len(t) / wakeword.MelBins
-	return int(C.em_dtw_last((*C.float)(unsafe.Pointer(&t[0])), C.int(n),
+	var cost C.float
+	at := int(C.em_dtw_last((*C.float)(unsafe.Pointer(&t[0])), C.int(n),
 		(*C.float)(unsafe.Pointer(&q[0])), C.int(m),
-		(*C.float)(unsafe.Pointer(&c[0])), (*C.float)(unsafe.Pointer(&d[0]))))
+		(*C.float)(unsafe.Pointer(&c[0])), (*C.float)(unsafe.Pointer(&d[0])), &cost))
+	return at, float32(cost) / float32(n)
 }
 
 // EndSample returns where the wake word ends, in samples from the start of
@@ -151,6 +153,16 @@ func lastFrame(t, q []float32, m int, c, d []float32) int {
 // place). Even template counts take the floor of the two middle ends' mean,
 // as the reference does.
 func (ts *Templates) EndSample(mel []float32, frames int) int {
+	end, _ := ts.Match(mel, frames)
+	return end
+}
+
+// Match is EndSample plus how well the audio matched the word: the median
+// over templates of each one's best per-frame cost (0 identical, 1
+// unrelated). Nothing acts on it yet; it is logged per wake to judge it as a
+// false-wake check (ledger wake-verifier: synthetic wakes <= 0.31, TV
+// near-misses >= 0.39 offline, 2026-12-10).
+func (ts *Templates) Match(mel []float32, frames int) (end int, cost float32) {
 	feats(mel, frames)
 	maxN := 0
 	for _, t := range ts.t {
@@ -161,15 +173,18 @@ func (ts *Templates) EndSample(mel []float32, frames int) int {
 	c := make([]float32, maxN*frames)
 	d := make([]float32, maxN*frames)
 	ends := make([]int, len(ts.t))
+	costs := make([]float32, len(ts.t))
 	for k, t := range ts.t {
-		ends[k] = lastFrame(t, mel, frames, c, d)*hop + off
+		at, cs := lastFrame(t, mel, frames, c, d)
+		ends[k], costs[k] = at*hop+off, cs
 	}
 	sort.Ints(ends)
+	sort.Slice(costs, func(i, j int) bool { return costs[i] < costs[j] })
 	h := len(ends) / 2
 	if len(ends)%2 == 1 {
-		return ends[h]
+		return ends[h], costs[h]
 	}
-	return (ends[h-1] + ends[h]) / 2
+	return (ends[h-1] + ends[h]) / 2, (costs[h-1] + costs[h]) / 2
 }
 
 // Finder answers, per wake, how far before the newest ringed sample the wake
@@ -197,13 +212,14 @@ func (f *Finder) Close() {
 }
 
 // Lead takes the ringed audio up to and including the crossing frame (16kHz
-// mono S16_LE) and returns how long before its end the wake word ended. ok is
-// false when there is too little audio or the answer is out of range; the
-// caller keeps its fixed lead.
-func (f *Finder) Lead(pcm []byte) (lead time.Duration, ok bool) {
+// mono S16_LE) and returns how long before its end the wake word ended, and
+// the match cost (see Match; -1 when no match ran). ok is false when there is
+// too little audio or the answer is out of range; the caller keeps its fixed
+// lead.
+func (f *Finder) Lead(pcm []byte) (lead time.Duration, cost float32, ok bool) {
 	n := len(pcm) / 2
 	if n < 16000/2 {
-		return 0, false
+		return 0, -1, false
 	}
 	x := make([]float32, n)
 	for i := range x {
@@ -213,15 +229,15 @@ func (f *Finder) Lead(pcm []byte) (lead time.Duration, ok bool) {
 	defer f.mu.Unlock()
 	mel, frames, err := f.mel.Melspec(x)
 	if err != nil || frames < 4 {
-		return 0, false
+		return 0, -1, false
 	}
-	end := f.ts.EndSample(mel, frames)
+	end, cost := f.ts.Match(mel, frames)
 	if end > n {
 		end = n // the end fell in the crossing frame's last few ms
 	}
 	lead = time.Duration(n-end) * time.Second / 16000
 	if lead > MaxLead {
-		return 0, false
+		return 0, cost, false
 	}
-	return lead, true
+	return lead, cost, true
 }
