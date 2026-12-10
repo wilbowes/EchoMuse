@@ -1,0 +1,450 @@
+[
+{
+"name": "runon__wtw__af_heart__1.0",
+"kind": "runon",
+"truth": 30835,
+"lo": -310,
+"hi": 120
+},
+{
+"name": "runon__ac__af_heart__1.2",
+"kind": "runon",
+"truth": 29351,
+"lo": null,
+"hi": null
+},
+{
+"name": "paused__door__af_heart__1.0",
+"kind": "paused",
+"truth": 31200,
+"lo": -100,
+"hi": 350
+},
+{
+"name": "paused__sec__af_heart__1.2",
+"kind": "paused",
+"truth": 31360,
+"lo": -340,
+"hi": 380
+},
+{
+"name": "runon__door__af_bella__1.0",
+"kind": "runon",
+"truth": 30837,
+"lo": -80,
+"hi": 70
+},
+{
+"name": "runon__sec__af_bella__1.2",
+"kind": "runon",
+"truth": 28315,
+"lo": -180,
+"hi": 80
+},
+{
+"name": "paused__ac__af_bella__1.0",
+"kind": "paused",
+"truth": 31840,
+"lo": -400,
+"hi": 370
+},
+{
+"name": "paused__wtw__af_bella__1.2",
+"kind": "paused",
+"truth": 31840,
+"lo": -400,
+"hi": 370
+},
+{
+"name": "runon__ac__af_nicole__1.0",
+"kind": "runon",
+"truth": 38329,
+"lo": -400,
+"hi": 170
+},
+{
+"name": "runon__wtw__af_nicole__1.2",
+"kind": "runon",
+"truth": 33057,
+"lo": -400,
+"hi": 150
+},
+{
+"name": "paused__sec__af_nicole__1.0",
+"kind": "paused",
+"truth": 34240,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__door__af_nicole__1.2",
+"kind": "paused",
+"truth": 33600,
+"lo": -60,
+"hi": 310
+},
+{
+"name": "runon__sec__af_sarah__1.0",
+"kind": "runon",
+"truth": 28964,
+"lo": -190,
+"hi": 110
+},
+{
+"name": "runon__door__af_sarah__1.2",
+"kind": "runon",
+"truth": 30719,
+"lo": -60,
+"hi": 60
+},
+{
+"name": "paused__wtw__af_sarah__1.0",
+"kind": "paused",
+"truth": 31680,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__ac__af_sarah__1.2",
+"kind": "paused",
+"truth": 31680,
+"lo": -400,
+"hi": 320
+},
+{
+"name": "runon__wtw__af_sky__1.0",
+"kind": "runon",
+"truth": 28983,
+"lo": -310,
+"hi": 120
+},
+{
+"name": "runon__ac__af_sky__1.2",
+"kind": "runon",
+"truth": 30146,
+"lo": null,
+"hi": null
+},
+{
+"name": "paused__door__af_sky__1.0",
+"kind": "paused",
+"truth": 32640,
+"lo": -100,
+"hi": 310
+},
+{
+"name": "paused__sec__af_sky__1.2",
+"kind": "paused",
+"truth": 32480,
+"lo": -400,
+"hi": 370
+},
+{
+"name": "runon__door__af_kore__1.0",
+"kind": "runon",
+"truth": 30437,
+"lo": 30,
+"hi": 50
+},
+{
+"name": "runon__sec__af_kore__1.2",
+"kind": "runon",
+"truth": 28573,
+"lo": -180,
+"hi": 90
+},
+{
+"name": "paused__ac__af_kore__1.0",
+"kind": "paused",
+"truth": 31520,
+"lo": -400,
+"hi": 360
+},
+{
+"name": "paused__wtw__af_kore__1.2",
+"kind": "paused",
+"truth": 31520,
+"lo": -390,
+"hi": 340
+},
+{
+"name": "runon__ac__bf_emma__1.0",
+"kind": "runon",
+"truth": 30269,
+"lo": -400,
+"hi": 120
+},
+{
+"name": "runon__wtw__bf_emma__1.2",
+"kind": "runon",
+"truth": 29541,
+"lo": -210,
+"hi": 120
+},
+{
+"name": "paused__sec__bf_emma__1.0",
+"kind": "paused",
+"truth": 33920,
+"lo": -200,
+"hi": 400
+},
+{
+"name": "paused__door__bf_emma__1.2",
+"kind": "paused",
+"truth": 31840,
+"lo": -130,
+"hi": 310
+},
+{
+"name": "runon__sec__bf_isabella__1.0",
+"kind": "runon",
+"truth": 28579,
+"lo": -210,
+"hi": 160
+},
+{
+"name": "runon__door__bf_isabella__1.2",
+"kind": "runon",
+"truth": 30145,
+"lo": -40,
+"hi": 30
+},
+{
+"name": "paused__wtw__bf_isabella__1.0",
+"kind": "paused",
+"truth": 31680,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__ac__bf_isabella__1.2",
+"kind": "paused",
+"truth": 31840,
+"lo": -400,
+"hi": 350
+},
+{
+"name": "runon__wtw__am_adam__1.0",
+"kind": "runon",
+"truth": 29684,
+"lo": -140,
+"hi": 140
+},
+{
+"name": "runon__ac__am_adam__1.2",
+"kind": "runon",
+"truth": 28784,
+"lo": null,
+"hi": null
+},
+{
+"name": "paused__door__am_adam__1.0",
+"kind": "paused",
+"truth": 32000,
+"lo": -80,
+"hi": 300
+},
+{
+"name": "paused__sec__am_adam__1.2",
+"kind": "paused",
+"truth": 31200,
+"lo": -210,
+"hi": 400
+},
+{
+"name": "runon__door__am_michael__1.0",
+"kind": "runon",
+"truth": 30650,
+"lo": -60,
+"hi": 70
+},
+{
+"name": "runon__sec__am_michael__1.2",
+"kind": "runon",
+"truth": 27877,
+"lo": -90,
+"hi": 90
+},
+{
+"name": "paused__ac__am_michael__1.0",
+"kind": "paused",
+"truth": 31520,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__wtw__am_michael__1.2",
+"kind": "paused",
+"truth": 30720,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "runon__ac__am_eric__1.0",
+"kind": "runon",
+"truth": 29090,
+"lo": -240,
+"hi": 80
+},
+{
+"name": "runon__wtw__am_eric__1.2",
+"kind": "runon",
+"truth": 28757,
+"lo": -90,
+"hi": 80
+},
+{
+"name": "paused__sec__am_eric__1.0",
+"kind": "paused",
+"truth": 31200,
+"lo": -390,
+"hi": 400
+},
+{
+"name": "paused__door__am_eric__1.2",
+"kind": "paused",
+"truth": 30240,
+"lo": -370,
+"hi": 340
+},
+{
+"name": "runon__sec__am_liam__1.0",
+"kind": "runon",
+"truth": 27673,
+"lo": -230,
+"hi": 60
+},
+{
+"name": "runon__door__am_liam__1.2",
+"kind": "runon",
+"truth": 28814,
+"lo": -10,
+"hi": 70
+},
+{
+"name": "paused__wtw__am_liam__1.0",
+"kind": "paused",
+"truth": 33920,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__ac__am_liam__1.2",
+"kind": "paused",
+"truth": 32480,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "runon__wtw__am_onyx__1.0",
+"kind": "runon",
+"truth": 31663,
+"lo": -170,
+"hi": 140
+},
+{
+"name": "runon__ac__am_onyx__1.2",
+"kind": "runon",
+"truth": 29765,
+"lo": null,
+"hi": null
+},
+{
+"name": "paused__door__am_onyx__1.0",
+"kind": "paused",
+"truth": 31040,
+"lo": -400,
+"hi": 360
+},
+{
+"name": "paused__sec__am_onyx__1.2",
+"kind": "paused",
+"truth": 30880,
+"lo": -400,
+"hi": 340
+},
+{
+"name": "runon__door__am_puck__1.0",
+"kind": "runon",
+"truth": 29969,
+"lo": 30,
+"hi": 50
+},
+{
+"name": "runon__sec__am_puck__1.2",
+"kind": "runon",
+"truth": 28087,
+"lo": -140,
+"hi": 80
+},
+{
+"name": "paused__ac__am_puck__1.0",
+"kind": "paused",
+"truth": 32640,
+"lo": null,
+"hi": null
+},
+{
+"name": "paused__wtw__am_puck__1.2",
+"kind": "paused",
+"truth": 31520,
+"lo": -400,
+"hi": 330
+},
+{
+"name": "runon__ac__bm_george__1.0",
+"kind": "runon",
+"truth": 35427,
+"lo": -400,
+"hi": 180
+},
+{
+"name": "runon__wtw__bm_george__1.2",
+"kind": "runon",
+"truth": 32825,
+"lo": -350,
+"hi": 160
+},
+{
+"name": "paused__sec__bm_george__1.0",
+"kind": "paused",
+"truth": 33600,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__door__bm_george__1.2",
+"kind": "paused",
+"truth": 32640,
+"lo": -400,
+"hi": 350
+},
+{
+"name": "runon__sec__bm_lewis__1.0",
+"kind": "runon",
+"truth": 30767,
+"lo": -350,
+"hi": 160
+},
+{
+"name": "runon__door__bm_lewis__1.2",
+"kind": "runon",
+"truth": 32887,
+"lo": -210,
+"hi": 90
+},
+{
+"name": "paused__wtw__bm_lewis__1.0",
+"kind": "paused",
+"truth": 31200,
+"lo": -400,
+"hi": 400
+},
+{
+"name": "paused__ac__bm_lewis__1.2",
+"kind": "paused",
+"truth": 29920,
+"lo": -400,
+"hi": 360
+}
+]

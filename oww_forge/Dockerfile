@@ -147,7 +147,7 @@ RUN if [ "$GPU" = "xpu" ]; then \
         done; \
     fi && rm /tmp/patch_xpu.py
 
-COPY forge.py model_metadata.py google_tts.py forge_web.py forge_progress.py piper_voices.py config.template.yml /opt/forge/
+COPY forge.py model_metadata.py wakeend_templates.py google_tts.py forge_web.py forge_progress.py piper_voices.py config.template.yml /opt/forge/
 COPY static/ /opt/forge/static/
 
 WORKDIR /data

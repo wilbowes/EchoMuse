@@ -1305,6 +1305,10 @@ var shadowState struct {
 	// streamSig is the streaming embedding file the running scorer was
 	// built beside (shadow.StreamFileSig), so one installed later is noticed.
 	streamSig string
+	// wakeEndSig is the classifier file the wake-end templates were read
+	// from (classifierSig): the controller re-sends a classifier with
+	// templates stamped in under the same name, and that must take effect.
+	wakeEndSig string
 }
 
 // applyShadowConfig starts, stops or re-points on-device wake word scoring from
@@ -1324,6 +1328,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	if mode == config.OnDeviceOff {
 		if dc.ShadowScorer() != nil {
 			dc.SetShadowScorer(nil)
+			dc.SetWakeEnd(nil)
 			log.Printf("[shadow] on-device wake word disabled")
 		}
 		shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
@@ -1345,6 +1350,10 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			sc.SetBargeThreshold(0, nil)
 		}
 		syncReplyTaps(dc, cc, spk, srv, model, threshold, false)
+		if sig := classifierSig(model); sig != shadowState.wakeEndSig {
+			dc.SetWakeEnd(openWakeEnd(model))
+			shadowState.wakeEndSig = sig
+		}
 		if shadowState.mode != mode {
 			shadowState.mode = mode
 			log.Printf("[shadow] mode now %q (%s)", mode, actsOnCrossings(mode))
@@ -1365,6 +1374,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			log.Printf("[shadow] not started: %v", err)
 		}
 		dc.SetShadowScorer(nil)
+		dc.SetWakeEnd(nil)
 		shadowState.mode, shadowState.model = mode, model
 		return
 	}
@@ -1379,6 +1389,8 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		benchScorer(sc, spk)
 	}
 	dc.SetShadowScorer(sc)
+	dc.SetWakeEnd(openWakeEnd(model))
+	shadowState.wakeEndSig = classifierSig(model)
 	syncReplyTaps(dc, cc, spk, srv, model, threshold, true)
 	shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
 	shadowState.streamSig = streamSig
