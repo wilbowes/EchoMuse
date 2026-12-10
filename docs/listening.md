@@ -175,8 +175,13 @@ the first half-second of the *next* user's command.
 
 The Echo keeps a ring of recent processed audio (`ringMs`, 2s) with the
 capture time of every 80 ms frame. A wake reports the capture time of the
-frame that crossed; the session starts **260 ms before** it
-(`listen.WakeLead`), then continues live. The scorer crosses a few frames into
+frame that crossed. The session starts **where the wake word ended**: the
+Echo matches the ring's audio against marked takes of the wake word, carried
+inside the model file, and takes the median of where their ends land
+(`internal/wakeend`). A model without those takes, or a search with no
+answer within 800 ms of the crossing, falls back to **260 ms before** the
+crossing (`listen.WakeLead`). Either way the session then continues live.
+The scorer crosses a few frames into
 a command run on from the wake word, and starting at the crossing cut its
 first word: "time is it?" for "what time is it", on 5 of 9 VVV captures
 (2026-10-23). Offsets of 240–280 ms gave all nine whole with no "Jarvis"; the

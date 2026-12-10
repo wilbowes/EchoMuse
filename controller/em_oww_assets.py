@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import em_oww_models
+import em_wakeend
 
 # Where the device expects everything. Must match shadow.DefaultDir in
 # device/internal/wakeword/shadow/open.go — there is a test.
@@ -285,6 +286,10 @@ def desired_assets(models: list[str],
         if src is None:
             problems.append(f"wake model '{model}' has no .onnx the device could use")
             continue
+        # Stock classifiers get the wake-end templates stamped in (em_wakeend);
+        # forge models already carry theirs. The Echo reads them from the file.
+        src = em_wakeend.stamped_source(
+            src, stem, (models_dir.parent / em_wakeend.STAMPED_SUBDIR) if models_dir else None)
         assets.append(Asset(f"{stem}.onnx", src, md5_file(src),
                             src.stat().st_size, "classifier"))
 

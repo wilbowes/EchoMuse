@@ -110,6 +110,7 @@
  "em_wake_listen.py": 13.0,
  "em_wake_model.py": 50.0,
  "em_wake_samples.py": 85.0,
+ "em_wakeend.py": 90.0,
  "em_wakelevel.py": 99.0,
  "em_wakeword.py": 99.0,
  "em_wav.py": 95.0,

@@ -46,7 +46,8 @@ Last full pass: 2026-11-22.
 |---|---|---|---|---|
 | Log-mel features → speech embedding → small classifier | `wakeword`, controller openwakeword | Lin et al. 2020 (Google speech embedding, Apache-2.0); openWakeWord, Scripka 2022 (Apache-2.0) | recent | HMM keyword spotting (Rohlicek et al. 1989; Wilpon et al. 1990); far less accurate, not measured |
 | Threshold crossing with a refractory period | `wakeword/shadow` | trivial | old | — |
-| Pre-trigger ring buffer: a session starts `WakeLead` before the crossing | `listen` | pre-trigger capture (instrumentation practice) | old | — |
+| Pre-trigger ring buffer: a session starts from audio held before the crossing | `listen` | pre-trigger capture (instrumentation practice) | old | — |
+| Where the wake word ended: subsequence DTW against marked takes of the word, median of their ends | `wakeend` | dynamic time warping, Sakoe & Chiba 1978; subsequence DTW, Müller 2007 | old | fixed lead (`WakeLead`, 260 ms): run-on 12/29 vs 14/29 and paused 38/46 vs 44/46 clean transcripts (2026-12-10) |
 | Wake level logged beside capture time (nothing acts on it) | `client/wakelevel.go`, `em_wakelevel` | RMS measurement | old | — |
 | Custom models trained on synthetic speech | `oww_forge` | Lin et al. 2020; openWakeWord | recent | — |
 
