@@ -1,6 +1,7 @@
 package listen
 
 import (
+	"bytes"
 	"testing"
 	"time"
 )
@@ -236,7 +237,7 @@ func TestOpenLeadUsesThisWakesLead(t *testing.T) {
 	} {
 		g := New(0, 0, 0)
 		fill(t, g, 10)
-		if _, ok := g.OpenLead(at(6), at(9), c.lead); !ok {
+		if _, ok, _ := g.OpenLead(at(6), at(9), c.lead, false); !ok {
 			t.Fatalf("lead %v: not opened", c.lead)
 		}
 		out, _, _ := g.Push(pcm(10), at(10))
@@ -265,5 +266,69 @@ func TestRecentStopsAtTheCrossing(t *testing.T) {
 	r[0] = 99
 	if g.frames[0].pcm[0] != 0 {
 		t.Fatal("Recent shares the ring's buffers")
+	}
+}
+
+func TestPrerollWholeFramesAndActualLead(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		count, cross, first, before int
+	}{
+		{"full ring", 50, 41, 23, 19},
+		{"just started", 4, 1, 0, 2},
+		{"before ring", 4, -1, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := New(0, 0, 0)
+			for i := 0; i < tc.count; i++ {
+				b := make([]byte, FrameBytes)
+				for j := range b {
+					b[j] = byte(i + 1)
+				}
+				g.Push(b, at(i))
+			}
+			_, ok, lead := g.OpenLead(at(tc.cross), at(tc.count), 1500*time.Millisecond, true)
+			if !ok || lead.Milliseconds() != int64(tc.before*80) {
+				t.Fatalf("open = %v, lead = %v; want %dms", ok, lead, tc.before*80)
+			}
+			out, _, _ := g.Push(bytes.Repeat([]byte{100}, FrameBytes), at(tc.count))
+			if len(out) != tc.count-tc.first+1 || out[0][0] != byte(tc.first+1) {
+				t.Fatalf("got %d frames starting with %d", len(out), out[0][0])
+			}
+			for _, f := range out {
+				for _, b := range f {
+					if b == 0 {
+						t.Fatal("whole-frame lead zeroed audio")
+					}
+				}
+			}
+			// Only frames through the crossing count, even with scorer lag.
+			beforeBytes := 0
+			for _, f := range out[:len(out)-1] {
+				if int(f[0]) <= tc.cross+1 {
+					beforeBytes += len(f)
+				}
+			}
+			if got := beforeBytes / 32; int64(got) != lead.Milliseconds() {
+				t.Fatalf("lead = %v, actual PCM = %dms", lead, got)
+			}
+		})
+	}
+}
+
+func TestOpenLeadReportsPaddingAndClamp(t *testing.T) {
+	for _, tc := range []struct {
+		lead time.Duration
+		want time.Duration
+	}{
+		{0, 0}, {-time.Second, 0}, {100 * time.Millisecond, 100 * time.Millisecond},
+		{WakeLead, WakeLead}, {1500 * time.Millisecond, 560 * time.Millisecond},
+	} {
+		g := New(0, 0, 0)
+		fill(t, g, 10)
+		_, _, actual := g.OpenLead(at(6), at(9), tc.lead, false)
+		if actual != tc.want {
+			t.Errorf("lead %v: got %v, want %v", tc.lead, actual, tc.want)
+		}
 	}
 }

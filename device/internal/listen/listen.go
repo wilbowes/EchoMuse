@@ -36,9 +36,8 @@ const frameDur = 80 * time.Millisecond
 // Defaults, per docs/listening.md.
 const (
 	// DefaultRing is how much recent audio is held while closed. It only has
-	// to cover the gap between the frame that crossed and the moment the
-	// session opens — the scorer's queue, at most 640ms — so 2s is generous.
-	DefaultRing = 2 * time.Second
+	// to cover 1500ms of pre-roll plus scorer lag up to 640ms, with margin.
+	DefaultRing = 3 * time.Second
 	// DefaultAckTimeout closes a wake the controller never answered.
 	DefaultAckTimeout = 3 * time.Second
 	// DefaultMaxOpen bounds every session, acknowledged or not. Above the
@@ -146,7 +145,8 @@ func (g *Gate) Push(pcm []byte, at time.Time) (out [][]byte, session uint32, end
 // Open starts a session for a wake whose last frame was captured at crossAt,
 // beginning the fixed WakeLead before it. See OpenLead.
 func (g *Gate) Open(crossAt, now time.Time) (session uint32, ok bool) {
-	return g.OpenLead(crossAt, now, WakeLead)
+	session, ok, _ = g.OpenLead(crossAt, now, WakeLead, false)
+	return session, ok
 }
 
 // Recent copies the ringed audio up to and including the frame captured at
@@ -169,14 +169,17 @@ func (g *Gate) Recent(crossAt time.Time) []byte {
 // word ended (wakeend) or WakeLead without templates, so a command run on from
 // the wake word arrives whole; the part of the first frame before the lead is
 // silenced. A lead of 0 starts at the frame after the crossing.
+// With wholeFrames true, round up to whole frames without silencing bytes.
+// actualLead reports audio before the crossing frame's end after clamping
+// and padding; it excludes any newer frames already in the ring.
 //
 // ok is false when a session is already open: a wake word spoken inside an
 // open session is just words, and must not start a second one.
-func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration) (session uint32, ok bool) {
+func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration, wholeFrames bool) (session uint32, ok bool, actualLead time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.open {
-		return g.session, false
+		return g.session, false, 0
 	}
 	g.nextID++
 	if g.nextID == 0 { // wrapped; 0 means "no session" on the wire
@@ -198,6 +201,9 @@ func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration) (session uin
 	n := int((lead + frameDur - 1) / frameDur)
 	start := cross + 1 - n
 	pad := int((time.Duration(n)*frameDur-lead)*FrameBytes/frameDur) &^ 1
+	if wholeFrames {
+		pad = 0
+	}
 	if start < 0 {
 		start, pad = 0, 0
 	}
@@ -209,8 +215,9 @@ func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration) (session uin
 		}
 		g.backlog = append(g.backlog, pcm)
 	}
+	actualLead = time.Duration((cross+1-start)*FrameBytes-pad) * frameDur / FrameBytes
 	g.frames = g.frames[:0]
-	return g.session, true
+	return g.session, true, actualLead
 }
 
 // Ack records that the controller took the wake, stopping the ack clock.

@@ -1574,9 +1574,11 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 		return
 	}
 	var session uint32
+	var leadMs int
+	var preroll bool
 	if dc.ListenState() == client.ListenLocal {
 		var ok bool
-		session, ok = dc.OpenListen(at)
+		session, ok, leadMs, preroll = dc.OpenListen(at)
 		if !ok {
 			log.Printf("[listen] wake %.3f inside open session %d — ignored", score, session)
 			return
@@ -1619,7 +1621,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 	if ok {
 		lv = &client.WakeLevel{Level: level, Peak: peak}
 	}
-	cc.SendOwwWake(score, crossed, at, session, dc.ListenFloor(), barge, lv)
+	cc.SendOwwWake(score, crossed, at, session, dc.ListenFloor(), barge, lv, leadMs, preroll)
 }
 
 // syncListenState resolves what the device does with its wake stream and

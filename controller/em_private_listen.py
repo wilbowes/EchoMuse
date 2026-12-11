@@ -144,6 +144,10 @@ async def _private_wake_turn(device: em_device.Device, ev: dict) -> None:
         "noise_floor": round(device.noise_floor, 5),
     }
 
+    for key in ("leadMs", "preroll"):
+        if key in ev:
+            device.last_wake[key] = ev[key]
+
     serves = esphome.can_serve_turn(device.device_id)
     won_by = device.device_id
     if serves and device.wake_arb_ms > 0 and len(em_state.devices) > 1:
@@ -249,6 +253,9 @@ async def _private_barge(device: em_device.Device, ev: dict) -> None:
         "threshold":   float(threshold),
         "noise_floor": round(device.noise_floor, 5),
     }
+    for key in ("leadMs", "preroll"):
+        if key in ev:
+            device.last_wake[key] = ev[key]
     if verdict.no_ha:
         # Same stand-down as the stream barge watcher (#417) and the same two
         # reasons: no trace at all leaves an outage invisible, and the cue

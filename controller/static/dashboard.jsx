@@ -1306,7 +1306,9 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
   const anyAudio = isAdmin && turns.some(t => t.audio_file);
 
   const ok = turns.filter(t => t.outcome === 'ok');
-  const successPct = turns.length ? Math.round(ok.length / turns.length * 100) : null;
+  const countedTurns = turns.filter(t => t.outcome !== 'wake_rejected');
+  const successPct = countedTurns.length
+    ? Math.round(ok.length / countedTurns.length * 100) : null;
   const replies = ok.map(t => t.tts_url_ms).filter(v => v >= 0).sort((a, b) => a - b);
   const medianReply = replies.length ? replies[Math.floor(replies.length / 2)] : null;
   const fmtS = ms => (ms / 1000).toFixed(1) + 's';
@@ -1358,7 +1360,8 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
           {recent.map((t, i) => {
             const seg = turnSegments(t);
             const time = new Date(t.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const failed = t.outcome !== 'ok';
+            const rejected = t.outcome === 'wake_rejected';
+            const failed = t.outcome !== 'ok' && !rejected;
             return (
               <div key={i}
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
@@ -1373,8 +1376,8 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
                   ))}
                 </div>
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', width: 34, flexShrink: 0 }}>{fmtS(seg.shown)}</span>
-                <span style={{ fontFamily: mono, fontSize: 'var(--fs-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', width: '18ch', whiteSpace: 'nowrap', flexShrink: 0, color: failed ? 'var(--warn)' : 'var(--ok)' }}>
-                  {t.outcome === 'ok' ? 'ok' : (t.outcome || '?').replace(/_/g, ' ')}
+                <span style={{ fontFamily: mono, fontSize: 'var(--fs-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', width: rejected ? '30ch' : '18ch', whiteSpace: 'nowrap', flexShrink: 0, color: failed ? 'var(--warn)' : rejected ? 'var(--text2)' : 'var(--ok)' }}>
+                  {rejected ? 'Rejected by Home Assistant' : t.outcome === 'ok' ? 'ok' : (t.outcome || '?').replace(/_/g, ' ')}
                 </span>
                 {/* Saved utterance: listen in place, or download the WAV.
                     The slot is reserved even when a turn has no recording so

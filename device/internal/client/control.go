@@ -85,6 +85,8 @@ type controlMessage struct {
 	// Session is the private-listening session a listen_ack or listen_close
 	// refers to (docs/listening.md).
 	Session uint32 `json:"session,omitempty"`
+	// Ms is the memory-only listen_preroll request, clamped before storing.
+	Ms int64 `json:"ms"`
 }
 
 // ─── Callbacks ────────────────────────────────────────────────────────────────
@@ -573,6 +575,8 @@ const staticHealthyDuration = 30 * time.Second
 // still end up back here.
 func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInfo, data *DataClient) (bool, error) {
 	var connectedAt time.Time
+	resetListenPreroll(data)
+	defer resetListenPreroll(data)
 
 	// Credentials are re-read on every dial: an approval installs them
 	// mid-run, and the very next reconnect should pick them up without a
@@ -719,6 +723,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		// is published, so a caller reading it can never see a stale set
 		// from the previous connection.
 		c.setFeatures(first.Features)
+		data.wakeAudio.Store(c.HasFeature(FeatureWakeAudio))
 		// ...and what time it is. Deliberately AFTER the connection exists,
 		// so nothing a connection depends on can depend on this: TLS keeps
 		// verifying against the build-time clamp, which is there precisely
@@ -1014,6 +1019,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		// Private-listening sessions (docs/listening.md). A message about a
 		// session that is not the open one is ignored further down, by the
 		// gate: it is a late message about a session already gone.
+		case "listen_preroll":
+			c.applyListenPreroll(data, raw)
+
 		case "listen_ack", "listen_close":
 			var msg controlMessage
 			if err := json.Unmarshal(raw, &msg); err == nil && msg.Session != 0 && c.listenCallback != nil {
@@ -1369,7 +1377,7 @@ func capabilities() []string {
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing",
-		"wake_word_off", "sendspin", "identify_ring", "ble_connect"}
+		"wake_word_off", "sendspin", "identify_ring", "ble_connect", "wake_audio"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}
@@ -1553,8 +1561,9 @@ func (c *ControlClient) SendOwwShadowCross(score float32, ageMs int64) {
 //
 // level is how loud the wake word was here (wakelevel.go), nil if its frames
 // had already left the ring; the controller logs it with the capture time.
+// leadMs and preroll describe the session's actual start, only with a session.
 func (c *ControlClient) SendOwwWake(score, threshold float32, capturedAt time.Time,
-	session uint32, floor float64, barge bool, level *WakeLevel) {
+	session uint32, floor float64, barge bool, level *WakeLevel, leadMs int, preroll bool) {
 	msg := map[string]interface{}{
 		"type":         "oww_wake",
 		"score":        score,
@@ -1564,6 +1573,8 @@ func (c *ControlClient) SendOwwWake(score, threshold float32, capturedAt time.Ti
 	}
 	if session != 0 {
 		msg["session"] = session
+		msg["leadMs"] = leadMs
+		msg["preroll"] = preroll
 		msg["floor"] = floor
 		msg["barge"] = barge
 	}
@@ -1608,6 +1619,25 @@ func (c *ControlClient) setFeatures(features []string) {
 	c.featureMu.Unlock()
 }
 
+// resetListenPreroll clears connection-scoped pre-roll state without changing
+// the controller capabilities recorded by the last ack.
+func resetListenPreroll(data *DataClient) {
+	data.prerollMs.Store(0)
+	data.wakeAudio.Store(false)
+}
+
+func (c *ControlClient) applyListenPreroll(data *DataClient, raw json.RawMessage) {
+	if !c.HasFeature(FeatureWakeAudio) {
+		return
+	}
+	var msg controlMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return
+	}
+	ms := max(0, min(1800, msg.Ms))
+	data.prerollMs.Store(int32(ms))
+}
+
 // HasFeature reports whether the controller announced a capability on the
 // ack. False for every feature on an older controller, which is the correct
 // reading: it cannot do the thing, so keep doing what already worked.
@@ -1637,6 +1667,9 @@ const FeatureBleConnect = "ble_connect"
 // wake-stream frames are arriving — a device that went quiet on it would be
 // deaf.
 const FeatureListenSession = "listen_session"
+
+// FeatureWakeAudio negotiates verification audio and listen_preroll.
+const FeatureWakeAudio = "wake_audio"
 
 // FeatureOutputChain is announced by a controller that sends this device's
 // audio UNPROCESSED and leaves EQ, bass guard and limiter to the device.

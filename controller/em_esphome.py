@@ -80,6 +80,7 @@ from zeroconf import ServiceInfo
 
 import em_boards
 import em_state
+import em_listen
 import em_db as db
 import em_events
 import em_hostip
@@ -127,6 +128,7 @@ from esphome.feature_flags import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     VoiceAssistantFeature,
+    VoiceAssistantSubscriptionFlag,
 )
 from esphome.vendor import api_pb2
 
@@ -292,6 +294,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self.device_id      = device_id
         self.label          = label
         self.mac_address    = mac_address
+        self.wake_word_audio_wanted = False
+        self._wake_audio_advertised = None
+        self._wake_audio_turn = False
         self.oww_model_id   = oww_model_id
         self.oww_model_info = oww_model_info
         self._owning_server  = owning_server
@@ -369,6 +374,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._run_finished      = False
         self._ha_ended_early    = False
         self._ha_never_started  = False
+        self._wake_rejected     = False
         # TTS_START / ERROR seen this turn — see _ended_without_reply.
         self._tts_started       = False
         self._pipeline_error    = False
@@ -473,13 +479,29 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         """
         Feature flags for DeviceInfoResponse, gated on what the device has.
 
-        See VOICE_ASSISTANT_CONVERSATION_FLAG for why announce-then-listen is
-        the one that is conditional.
+        Conversation needs a microphone; wake audio also needs reported
+        local listening and firmware that can send the verification lead.
         """
         flags = VOICE_ASSISTANT_FLAGS
         if self._device_has("mic"):
             flags |= VOICE_ASSISTANT_CONVERSATION_FLAG
+        if self._wake_audio_available():
+            flags |= int(VoiceAssistantFeature.WAKE_WORD_AUDIO)
         return flags
+
+    def _wake_audio_available(self) -> bool:
+        device = em_state.devices.get(self.device_id)
+        return bool(self._device_has("wake_audio") and device is not None
+                    and device.listen_view.state == em_listen.STATE_LOCAL)
+
+    def set_wake_word_audio_wanted(self, wanted: bool) -> None:
+        if wanted == self.wake_word_audio_wanted:
+            return
+        self.wake_word_audio_wanted = wanted
+        log.info(f"[{self._log_name}] Wake word audio wanted: {wanted}")
+        device = em_state.devices.get(self.device_id)
+        if device is not None:
+            em_tasks.spawn(device.send_listen_preroll(wanted))
 
     @property
     def _current_muted(self) -> bool:
@@ -521,6 +543,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         """
         if isinstance(msg, api_pb2.DeviceInfoRequest):
             log.debug(f"[{self._log_name}] DeviceInfoRequest from {self.peer}")
+            self._wake_audio_advertised = self._wake_audio_available()
             yield api_pb2.DeviceInfoResponse(
                 uses_password=False,
                 name=self.server_name,
@@ -644,6 +667,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 f"[{self._log_name}] SubscribeVoiceAssistantRequest "
                 f"subscribe={msg.subscribe} flags={msg.flags}"
             )
+            self.set_wake_word_audio_wanted(bool(
+                msg.subscribe and msg.flags & VoiceAssistantSubscriptionFlag.WAKE_WORD_AUDIO))
             yield _HANDLED
             return
 
@@ -925,7 +950,11 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 return
             log.debug(f"[{self._log_name}] Aborted run drained — our RUN_START seen")
 
-        if event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
+        if event_type == ET.VOICE_ASSISTANT_WAKE_WORD_END:
+            if self._trace and "wake_word_audio_ms" in data:
+                self._trace.wake_word_audio_ms = int(data["wake_word_audio_ms"])
+
+        elif event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
             # HA's model-driven VAD heard speech begin — authoritative
             # counterpart to the controller's SNR-relative check in
             # _stream_mic_audio (covers quiet speech in a noisy room that
@@ -1029,6 +1058,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 self._tts_event.set()
 
         elif event_type == ET.VOICE_ASSISTANT_RUN_END:
+            if self._wake_rejected:
+                return
+
             log.info(f"[{self._log_name}] Pipeline run ended")
 
             if not self._run_started:
@@ -1113,6 +1145,18 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._ha_vad_end.set()
             self._tts_event.set()  # unblock turn waiter
             # An early TTS fetch is still open and HA will not close it.
+            self._tts_abort.set()
+
+        elif event_type == ET.VOICE_ASSISTANT_WAKE_WORD_REJECTED:
+            log.info(
+                f"[{self._log_name}] Wake word rejected by Home Assistant: "
+                f"{data.get('reason', '')}"
+            )
+            self._wake_rejected = True
+            self._run_finished = True
+            self._continue_conversation = False
+            self._ha_vad_end.set()
+            self._tts_event.set()
             self._tts_abort.set()
 
     # ── Announcement handling ────────────────────────────────────────────
@@ -1335,6 +1379,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         self._run_finished          = False
         self._ha_ended_early        = False
         self._ha_never_started      = False
+        self._wake_rejected         = False
         self._tts_started           = False
         self._pipeline_error        = False
         # Takes ownership of an abort armed during the PREVIOUS turn (at the
@@ -1374,11 +1419,20 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # AssistSatelliteError("No wake word phrase provided") and ends the
             # run within milliseconds. Every turn worked, and the one flow that
             # asks the device to prove it heard a wake word could never finish.
+            verification = self._wake_audio_request_fields(device, trace, wake_word_phrase)
+            if verification and preroll_discard != 0:
+                log.warning(
+                    f"[{self._log_name}] Preroll discard is {preroll_discard}; "
+                    "sending unverified turn because the session first byte would be lost"
+                )
+                verification = {}
+            self._wake_audio_turn = bool(verification)
             self._send_one(api_pb2.VoiceAssistantRequest(
+                **verification,
                 start=True,
                 conversation_id=self._conversation_id,
                 flags=VOICE_REQUEST_FLAGS_WAKE_WORD_DONE,
-                wake_word_phrase=wake_word_phrase,
+                wake_word_phrase=(self.oww_model_info.name if verification else wake_word_phrase),
                 # HA 2026.12 scales the mic audio by volume_multiplier
                 # (core #190096). Left unset it decodes as 0.0, which is
                 # digital silence: no VAD start, then no text recognized.
@@ -1419,6 +1473,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 why = self._turn_end_reason or "cancelled"
                 log.info(f"[{self._log_name}] Turn {why} during mic streaming")
                 if trace: trace.outcome = why
+                return
+
+            if self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
                 return
 
             if self._ha_never_started:
@@ -1467,6 +1525,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 if trace: trace.outcome = why
                 return
 
+            if self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
+                return
+
             if self._tts_audio_url:
                 # HA deliberately keeps a streaming TTS response open while
                 # new utterances are synthesized. Buffering it with resp.read()
@@ -1505,6 +1567,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     async with contextlib.aclosing(_stamp_first_audio(chunks)) as stamped:
                         pcm_bytes = await post_turn_play(stamped)
                 except Exception as e:
+                    if self._wake_rejected:
+                        if trace: trace.outcome = "wake_rejected"
+                        return
                     log.error(f"[{self._log_name}] TTS audio stream failed: {e}")
                     if trace: trace.outcome = "tts_error"
                     return
@@ -1519,7 +1584,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                         lambda: self._intent_ended or self._turn_cancelled, 2.0
                     )
 
-                if self._turn_cancelled or self._turn_end_reason:
+                if self._wake_rejected:
+                    if trace: trace.outcome = "wake_rejected"
+                elif self._turn_cancelled or self._turn_end_reason:
                     # #251: cut off mid-response. This used to fall through to
                     # the finally-default "ok", so a turn cancelled during
                     # playback was indistinguishable from an answered one —
@@ -1548,6 +1615,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     if trace: trace.outcome = why
                 elif pcm_bytes:
                     if trace: trace.outcome = "ok"
+            elif self._wake_rejected:
+                if trace: trace.outcome = "wake_rejected"
             elif self._answer_only and self._stt_ended:
                 # Not a fault: `ask_question` ends HA's pipeline at STT, so
                 # there was never going to be a spoken reply — the transcript
@@ -1580,7 +1649,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # Not after HA cancelled the run: nothing was played, and HA
                 # is by then waiting on AnnounceFinished for the announcement
                 # it cancelled us for, which this would answer early.
-                if not self._ha_ended_early:
+                if not self._ha_ended_early and not self._wake_rejected:
                     self._send_one(api_pb2.VoiceAssistantAnnounceFinished(success=True))
                 # The MEDIA state, not a hardcoded IDLE.
                 #
@@ -1658,6 +1727,18 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     pass  # dashboard notification is best-effort
             log.info(f"[{self._log_name}] ESPHome voice turn complete")
 
+    def _wake_audio_request_fields(self, device, trace, wake_word_phrase) -> dict:
+        wake = trace.wake_info if trace and trace.wake_info else {}
+        is_wake = trace and (trace.trigger.startswith("wakeword") or trace.trigger == "barge-in")
+        if not (is_wake and (wake_word_phrase or trace.trigger == "barge-in")
+                and device.listen_session and self.wake_word_audio_wanted
+                and wake.get("preroll") is True and wake.get("leadMs", 0) > 0):
+            return {}
+        return {"wake_word_id": self.oww_model_id,
+                "wake_word_audio_bytes": wake["leadMs"] * 32,
+                "wake_word_probability": wake["score"],
+                "wake_word_probability_cutoff": wake["threshold"]}
+
     async def _stream_mic_audio(self, device, preroll_discard: int = VOICE_PREROLL_DISCARD) -> None:
         """
         Pull PCM frames from device.voice_queue and send them to HA as
@@ -1709,7 +1790,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # Fail-open: missing models or a mid-turn error fall back to raw
         # audio with a warning, never a dead turn.
         denoiser = None
-        if getattr(device, "ns_asr", False):
+        # DTLN delays samples by 24ms and buffers partial hops; verification
+        # requires the original session boundary, so only those turns bypass NS.
+        if getattr(device, "ns_asr", False) and not self._wake_audio_turn:
             if em_ns.available():
                 try:
                     denoiser = em_ns.StreamingDenoiser()
@@ -1784,7 +1867,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
         vad = em_speechgate.new_turn()
-        gate = em_speechgate.SpeechGate() if vad is not None else None
+        # Verification must release the complete held session, including quiet
+        # lead, rather than trimming it when speech opens the gate.
+        gate = (em_speechgate.SpeechGate(release_lead_s=em_speechgate.MAX_HOLD_S)
+                if self._wake_audio_turn else em_speechgate.SpeechGate()) if vad is not None else None
         # Whether the early beam lock in the gate branch below has fired
         # this turn: at most one per turn, however many frames clear the
         # room's noise floor while the gate is still holding.
@@ -2344,6 +2430,7 @@ class DeviceESPhomeServer:
         return satellite
 
     def _on_satellite_disconnected(self, satellite: EchoMuseSatellite) -> None:
+        satellite.set_wake_word_audio_wanted(False)
         if self._active_satellite is satellite:
             self._active_satellite = None
             log.info(f"[esphome.{self.device_id[-8:]}] HA disconnected")
@@ -2968,6 +3055,15 @@ def set_device_capabilities(device_id: str, caps: list[str]) -> None:
              + (f", lost {lost}" if lost else "")
              + " — bouncing HA connection so the entity list is rebuilt")
     satellite.disconnect()
+
+
+def refresh_wake_audio(device_id: str) -> None:
+    """HA caches DeviceInfo; reconnect when reported listening changes its flags."""
+    server = _servers.get(device_id)
+    satellite = server.get_satellite() if server is not None else None
+    if satellite is not None and satellite._wake_audio_advertised is not None:
+        if satellite._wake_audio_advertised != satellite._wake_audio_available():
+            satellite.disconnect()
 
 
 def clear_timers(device_id: str) -> None:

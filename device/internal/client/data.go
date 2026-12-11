@@ -258,6 +258,9 @@ type DataClient struct {
 	// there instead of the fixed listen.WakeLead; nil without templates for
 	// the model. Swapped by SetWakeEnd from the config goroutine.
 	wakeEnd atomic.Pointer[wakeend.Finder]
+	// Negotiated, memory-only pre-roll setting; reset on each control link.
+	prerollMs atomic.Int32
+	wakeAudio atomic.Bool
 	// wakeLevels holds the wake stream's recent frame levels, for the level
 	// sent on oww_wake (wakelevel.go).
 	wakeLevels  levelRing
@@ -621,27 +624,34 @@ func (d *DataClient) OnListenEnd(cb func(listen.End)) { d.onListenEnd = cb }
 // crossAt. ok is false when not listening privately or a session is already
 // open — in the second case the wake is words inside an open session.
 //
+// Negotiated pre-roll bypasses the wake-end search and starts whole frames
+// before the captured crossing, for ordinary wakes and barge-ins alike.
+// leadMs reports the actual lead sent, after ring clamping and padding.
 // With a wake-end finder the session starts where the wake word ended; the
 // search runs here, on the scorer's goroutine and outside the gate's lock,
 // before the session exists. Without one, or when it has no answer, the fixed
 // WakeLead.
-func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool) {
+func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool, leadMs int, preroll bool) {
 	if d.ListenState() != ListenLocal {
-		return 0, false
+		return 0, false, 0, false
 	}
 	lead, how := listen.WakeLead, "fixed"
-	if f := d.wakeEnd.Load(); f != nil {
+	if ms := d.prerollMs.Load(); ms > 0 && d.wakeAudio.Load() {
+		lead, how, preroll = time.Duration(ms)*time.Millisecond, "preroll", true
+	} else if f := d.wakeEnd.Load(); f != nil {
 		if l, found := f.Lead(d.listenGate.Recent(crossAt)); found {
 			lead, how = l, "found"
 		} else {
 			how = "fixed, no wake end found"
 		}
 	}
-	session, ok = d.listenGate.OpenLead(crossAt, time.Now(), lead)
+	var actual time.Duration
+	session, ok, actual = d.listenGate.OpenLead(crossAt, time.Now(), lead, preroll)
+	leadMs = int(actual.Milliseconds())
 	if ok {
-		log.Printf("[listen] session %d starts %dms before the crossing frame's end (%s)", session, lead.Milliseconds(), how)
+		log.Printf("[listen] session %d starts %dms before the crossing frame's end (%s)", session, leadMs, how)
 	}
-	return session, ok
+	return session, ok, leadMs, preroll
 }
 
 // SetWakeEnd installs (or removes, with nil) the wake-end finder for the

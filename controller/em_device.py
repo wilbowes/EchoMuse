@@ -556,6 +556,8 @@ class Device:
     async def send_control(self, msg: dict):
         try:
             await self.control_ws.send(json.dumps(msg))
+            if msg.get("type") == "ack":
+                await self.send_listen_preroll()
         except Exception as e:
             log.warning(f"[{self.device_id}] Control send failed: {e}")
 
@@ -913,6 +915,15 @@ class Device:
 
     async def mic_stop(self):
         await self.send_control({"type": "mic_stop"})
+
+    async def send_listen_preroll(self, wanted: bool | None = None):
+        if "wake_audio" not in (self.capabilities or []):
+            return
+        if wanted is None:
+            server = esphome.get_server(self.device_id)
+            satellite = server.get_satellite() if server is not None else None
+            wanted = bool(satellite and satellite.wake_word_audio_wanted)
+        await self.send_control({"type": "listen_preroll", "ms": 1500 if wanted else 0})
 
     async def listen_ack(self, session: int):
         await self.send_control({"type": "listen_ack", "session": session})

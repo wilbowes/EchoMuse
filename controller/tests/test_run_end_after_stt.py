@@ -104,7 +104,9 @@ def test_the_turn_records_it_and_does_not_answer_an_announcement_it_did_not_play
     src = Path(em_esphome.__file__).read_text()
     assert 'elif self._ha_ended_early:' in src
     assert 'trace.outcome = "superseded"' in src
-    guard = src.index("if not self._ha_ended_early:")
+    guard = src.index(
+        "if not self._ha_ended_early and not self._wake_rejected:"
+    )
     sent = src.index("VoiceAssistantAnnounceFinished(success=True)", guard)
     assert sent - guard < 120
 

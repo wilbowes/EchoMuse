@@ -127,7 +127,7 @@ BLE_ADVERTS_TYPE   = 0x06
 # both directions. A message on a new frame code is negotiated both ways for
 # the usual reason: sent to a side that does not read it, it vanishes.
 CONTROLLER_FEATURES = ["ble_adverts_data", "listen_session", "output_chain",
-                       "ble_connect"]
+                       "ble_connect", "wake_audio"]
 BLE_GATT_TYPE      = em_ble_gatt.FRAME_BLE_GATT
 SPEAKER_FRAME_TYPE = 0x02
 SPEAKER_EOS_TYPE   = 0x03

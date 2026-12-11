@@ -445,6 +445,12 @@ async def on_oww_wake(device: em_device.Device, msg: dict) -> None:
     if msg.get("session"):
         # Private listening: the wake opened a session.
         ev = em_listen.parse_wake(msg, asyncio.get_event_loop().time())
+        if ev is not None:
+            # Preserve optional verification metadata; absent on old firmware.
+            if type(msg.get("leadMs")) is int and msg["leadMs"] >= 0:
+                ev["leadMs"] = msg["leadMs"]
+            if type(msg.get("preroll")) is bool:
+                ev["preroll"] = msg["preroll"]
         if ev is None:
             log.warning(f"[{device_id}] malformed oww_wake dropped: {msg!r}")
         else:
@@ -496,6 +502,7 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
     device.listen_reported = str(msg.get("state") or "") or None
     device.listen_reason   = str(msg.get("reason") or "")
     after = device.listen_view
+    esphome.refresh_wake_audio(device_id)
     if after.private and not before.private:
         # Wake the stream listener off its 10s frame wait
         # so it hands over now: a text payload is read as

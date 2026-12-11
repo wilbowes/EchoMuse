@@ -72,15 +72,14 @@ speexdsp-ns==0.1.2
 # when built with --build-arg GPU=1).
 onnxruntime==1.20.1
 # Protobuf runtime — required by esphome/vendor/api_pb2.py (vendored from
-# aioesphomeapi==45.3.1). Not pulled in transitively since we vendor only
+# aioesphomeapi==46.34.0). Not pulled in transitively since we vendor only
 # the two generated files rather than depending on the full aioesphomeapi package.
 #
 # Moving this floor across a MAJOR needs checking rather than assuming, and
-# nothing in CI can do it for you: api_pb2.py calls
+# api_pb2.py calls
 # ValidateProtobufRuntimeVersion at import with the gencode version baked in
-# (6.30.0), and the test suite never imports em_esphome, so a rejection would
-# first appear at controller startup — i.e. every user's voice satellite, on
-# release day. Verified by hand for 7.x on 2026-08-18: gencode 6.30.0 imports
+# (6.30.0); tests/test_esphome_proto.py checks the import and round-trip.
+# Verified by hand for 7.x on 2026-08-18: gencode 6.30.0 imports
 # and round-trips under runtime 7.35.1. The rule only rejects a runtime OLDER
 # than its gencode, so this direction is the safe one — but protobuf's
 # cross-version guarantee is a window, not a promise, so check again at 8.x.

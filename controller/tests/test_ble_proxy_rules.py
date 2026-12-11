@@ -151,7 +151,10 @@ def test_controller_and_device_announce_the_same_name():
     assert "ble_connect" in em_wire.CONTROLLER_FEATURES
     go = (CONTROLLER.parent / "device/internal/client/control.go").read_text()
     assert 'const FeatureBleConnect = "ble_connect"' in go
-    assert '"ble_connect"}' in go.split("func capabilities()")[1].split("return caps")[0]
+    # Announced unconditionally: a quoted entry of the static list, wherever
+    # it sits in it (wake_audio now follows it).
+    static = go.split("func capabilities()")[1].split("return caps")[0].split("}")[0]
+    assert '"ble_connect"' in static
 
 
 def test_frames_go_only_to_a_device_that_announced_it():

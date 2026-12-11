@@ -61,6 +61,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
     format can't silently change behaviour here.
     """
     drained = 0
+    listen_close_reason = "turn_end"
     while not device.mic_queue.empty():
         try:
             device.mic_queue.get_nowait()
@@ -317,6 +318,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     # must stop it before the next iteration re-arms.
                     await _await_barge_decision(device)
                     await stop_watcher()
+                    if device.last_turn_outcome == "wake_rejected":
+                        listen_close_reason = "wake_rejected"
                     # On barge the mic stays up: the user's follow-up
                     # command is already flowing into voice_queue and a
                     # mic_stop/start cycle here would drop the words
@@ -470,7 +473,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             # Every exit path, including a cancel mid-command: the Echo must
             # not keep sending for a turn that is over.
             with contextlib.suppress(Exception):
-                await device.listen_close(reason="turn_end")
+                await device.listen_close(reason=listen_close_reason)
         device.oww_paused.clear()
         device.oww_paused_since = None
         log.info(f"[{device.device_id}] oww_paused cleared")

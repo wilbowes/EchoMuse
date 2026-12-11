@@ -506,6 +506,7 @@ class FakeHA:
         self.starts: list[dict] = []
         self.stops: list[bool] = []
         self.announce_finished = 0
+        self.rejected_at: float | None = None
         self.pipeline = None
         self._run: asyncio.Task | None = None
 
@@ -551,8 +552,14 @@ class FakeHA:
 
     def event(self, kind: str, data: dict | None = None) -> None:
         from aioesphomeapi import VoiceAssistantEventType as E
+        # aioesphomeapi's installed test client predates event 13. The wire
+        # field is an integer enum, so send the published value directly.
+        event_type = (
+            13 if kind == "WAKE_WORD_REJECTED"
+            else getattr(E, f"VOICE_ASSISTANT_{kind}")
+        )
         self.client.send_voice_assistant_event(
-            getattr(E, f"VOICE_ASSISTANT_{kind}"), data)
+            event_type, data)
 
     async def answer(self, text: str, reply_text: str, tts_url: str,
                      hear_s: float = 0.6) -> None:

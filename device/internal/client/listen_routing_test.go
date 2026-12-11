@@ -67,7 +67,7 @@ func TestLocalModeSendsOnlyTheOpenSessionsAudio(t *testing.T) {
 	var s sent
 	now := time.Now()
 	at := pushFrames(d, &s, ListenLocal, now, 10)
-	id, ok := d.OpenListen(at.Add(-80 * time.Millisecond))
+	id, ok, _, _ := d.OpenListen(at.Add(-80 * time.Millisecond))
 	if !ok || id == 0 {
 		t.Fatalf("OpenListen in private listening = (%d, %v); want a session", id, ok)
 	}
@@ -90,7 +90,7 @@ func TestDegradedSendsNothingEver(t *testing.T) {
 	d.SetListenState(ListenDegraded)
 	var s sent
 	at := pushFrames(d, &s, ListenDegraded, time.Now(), 20)
-	if _, ok := d.OpenListen(at); ok {
+	if _, ok, _, _ := d.OpenListen(at); ok {
 		t.Fatal("a degraded Echo opened a listening session")
 	}
 	pushFrames(d, &s, ListenDegraded, at, 20)
@@ -116,7 +116,7 @@ func TestOpenListenRefusedOutsidePrivateListening(t *testing.T) {
 	d := newRoutingClient(t)
 	for _, state := range []string{ListenStream, ListenDegraded} {
 		d.SetListenState(state)
-		if _, ok := d.OpenListen(time.Now()); ok {
+		if _, ok, _, _ := d.OpenListen(time.Now()); ok {
 			t.Errorf("OpenListen succeeded in %q", state)
 		}
 	}
@@ -127,7 +127,7 @@ func TestLeavingPrivateListeningClosesTheSession(t *testing.T) {
 	d.SetListenState(ListenLocal)
 	var s sent
 	at := pushFrames(d, &s, ListenLocal, time.Now(), 10)
-	if _, ok := d.OpenListen(at); !ok {
+	if _, ok, _, _ := d.OpenListen(at); !ok {
 		t.Fatal("precondition: session opens")
 	}
 	d.SetListenState(ListenDegraded)

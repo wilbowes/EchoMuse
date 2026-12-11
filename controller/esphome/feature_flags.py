@@ -9,8 +9,8 @@ values live in aioesphomeapi/model.py as a plain Python enum.IntFlag.
 
 That file is ~2100 lines covering the full ESPHome entity model (climate,
 bluetooth proxy, z-wave proxy, etc) — vendoring the whole module for one
-7-line enum isn't worth it, so the values are reproduced directly here.
-Source: aioesphomeapi==45.3.1, aioesphomeapi/model.py, class
+full enum isn't worth it, so the values are reproduced directly here.
+Source: aioesphomeapi==46.34.0, aioesphomeapi/model.py, class
 VoiceAssistantFeature(enum.IntFlag). Cross-check against a newer
 aioesphomeapi release if these ever need updating — the bit positions are
 part of the wire protocol contract, not expected to change, but don't
@@ -28,6 +28,14 @@ class VoiceAssistantFeature(enum.IntFlag):
     ANNOUNCE = 1 << 4
     START_CONVERSATION = 1 << 5
     MULTI_CHANNEL_AUDIO = 1 << 6
+    WAKE_WORD_AUDIO = 1 << 7
+
+
+class VoiceAssistantSubscriptionFlag(enum.IntFlag):
+    """Source: aioesphomeapi/model.py, class VoiceAssistantSubscriptionFlag(enum.IntFlag)."""
+
+    API_AUDIO = 1 << 2
+    WAKE_WORD_AUDIO = 1 << 3
 
 
 class BluetoothProxyFeature(enum.IntFlag):

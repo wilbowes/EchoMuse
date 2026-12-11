@@ -58,11 +58,12 @@ class TurnTrace:
     ha_think_ms:      int   = -1
     tts_gen_ms:       int   = -1
     fetch_ms:         int   = -1
-    outcome:          str   = ""      # "ok", "no_speech", "cancelled", "barged", "tts_error", "timeout"
+    outcome:          str   = ""      # "ok", "wake_rejected", "no_speech", "cancelled", "barged", "tts_error", "timeout"
     # Wake detection detail (model, score, threshold, noise_floor) popped
     # from device.last_wake at turn start — None for button/continuation
     # turns. Persisted with the turn for threshold tuning and model A/Bs.
     wake_info:        Optional[dict] = None
+    wake_word_audio_ms: int | None = None
 
     def elapsed_ms(self) -> int:
         return int((time.monotonic() - self.t0) * 1000)
@@ -98,6 +99,7 @@ class TurnTrace:
             f"vad_start={fmt(self.t_vad_start_ms)} "
             f"vad_end={fmt(self.t_vad_end_ms)} audio={self.audio_frames}frames/{audio_ms}ms "
             f"stt={fmt(self.t_stt_ms)} text={self.stt_text!r} "
+            f"wake_word_audio_ms={self.wake_word_audio_ms} "
             f"tts_url={fmt(self.t_tts_url_ms)} "
             f"tts_fetch={fmt(self.t_tts_fetched_ms)} tts_bytes={self.tts_bytes} "
             f"playback={fmt(self.t_playback_ms)} "

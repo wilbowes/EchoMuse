@@ -30,7 +30,7 @@ changed.
 ## What "On this Echo" means, exactly
 
 **No audio leaves the Echo until its own wake word detector fires.** Then it
-streams the audio that follows the wake word, until any one of:
+streams session audio (including pre-roll when verification is on), until any one of:
 
 1. the controller says the utterance has ended (Home Assistant's end-of-speech,
    or the controller's own endpoint when HA's never engages),
@@ -139,7 +139,7 @@ Echo → controller, `/control`:
 | `type` | Fields | Meaning |
 |--------|--------|---------|
 | `listen_state` | `state` (`local`/`stream`/`degraded`), `reason?` | Sent on every change and after every `ack` |
-| `oww_wake` | `score`, `threshold`, `ageMs`, **`session`**, **`floor`**, **`barge`** | A local wake opened session `session`. `ageMs` is how long ago the wake word's last frame was **captured**. `floor` is the Echo's noise floor (RMS). `barge` is true when the speaker was playing |
+| `oww_wake` | `score`, `threshold`, `ageMs`, **`session`**, **`floor`**, **`barge`**, `leadMs`, `preroll` | A local wake opened session `session`. `ageMs` is how long ago the wake word's last frame was **captured**. `floor` is the Echo's noise floor (RMS). `barge` is true when the speaker was playing |
 | `listen_end` | `session`, `reason` | The Echo closed a session on its own (`ack_timeout`, `max_open`, `muted`, `link`) |
 
 Controller → Echo, `/control`:
@@ -148,6 +148,7 @@ Controller → Echo, `/control`:
 |--------|--------|---------|
 | `listen_ack` | `session` | The wake was taken; stops the `ackTimeout` clock |
 | `listen_close` | `session`, `reason` | End the session. **Ignored if `session` is not the open one** |
+| `listen_preroll` | `ms` (integer, clamped to 0–1800) | Pre-roll for subsequent wakes; 0 restores wake-end behavior. Requires the controller's `wake_audio` feature; kept only in memory and reset on disconnect or a new ack. Sent after every ack and whenever the wanted value changes |
 
 `mic_stop` changes meaning slightly under private listening: it ends a bounded
 turn stream but never a session (those end only by id) and never the Echo's
@@ -173,9 +174,38 @@ the first half-second of the *next* user's command.
 
 ### The first audio of a session
 
-The Echo keeps a ring of recent processed audio (`ringMs`, 2s) with the
+The Echo keeps a ring of recent processed audio (`listen.DefaultRing`, 3s) with the
 capture time of every 80 ms frame. A wake reports the capture time of the
-frame that crossed. The session starts **where the wake word ended**: the
+frame that crossed. The ring covers 1500 ms of pre-roll plus scorer lag up
+to 640 ms, with margin.
+
+When both the device capability and controller feature include `wake_audio`,
+the controller can request pre-roll with `listen_preroll`. For verification it
+requests **1500 ms**. This bypasses the wake-end search and sends whole 80 ms
+frames before and including the crossing: normally 19 frames, or **1520 ms**,
+with no zero padding. If the ring holds less, only the available lead is sent.
+`oww_wake.leadMs` reports the exact lead before the **end of the crossing
+frame**, and `preroll` is true. These fields are sent only with a nonzero
+`session`; with pre-roll off they report the actual wake-end lead and false.
+Barge-ins use the same path, dated from their first crossing frame as below.
+
+**With verification on, about 1.5 s of audio from before each wake leaves the
+Echo, only on a wake.** Keeping the ring locally sends nothing by itself.
+Older controllers and a request of 0 retain the wake-end behavior.
+
+The controller advertises verification to Home Assistant only when the Echo
+reports local listening and capability `wake_audio`. HA requests it through its
+subscription; unsubscribing or disconnecting resets pre-roll to 0. For a wake
+with `preroll:true` and positive `leadMs`, the controller forwards the session
+from its first byte, bypassing its speech gate and ASR denoiser. HA receives
+`leadMs * 32` as the wake audio boundary and owns verification. Button, follow-up
+and announcement-started turns keep their existing audio path. The wake word
+may trigger the controller's RMS speech check; its fallback endpoint waits
+2.5 seconds after first speech, and its no-speech timeout waits 5 seconds after
+first audio. Both allow HA's verdict window of up to 2 seconds. A successful
+verification event records HA's `wake_word_audio_ms` boundary on the turn trace.
+
+With pre-roll off, the session starts **where the wake word ended**: the
 Echo matches the ring's audio against marked takes of the wake word, carried
 inside the model file, and takes the median of where their ends land
 (`internal/wakeend`). A model without those takes, or a search with no

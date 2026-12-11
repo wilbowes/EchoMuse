@@ -419,3 +419,47 @@ def test_identify_ring_capability_is_surfaced_to_the_dashboard():
     assert "!device.identifyRingCapable" in jsx, \
         "the dashboard must disable Identify when the firmware lacks the capability"
     assert "ledAnimCapable" not in jsx, "Identify must not depend on led_anim"
+
+
+def test_wake_audio_requires_capability_and_reported_local_listening(monkeypatch):
+    import _oww_stub
+    _oww_stub.install()
+    try:
+        import em_device
+        import em_esphome
+        import em_state
+    finally:
+        _oww_stub.uninstall()
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from esphome.vendor import api_pb2
+    from esphome.feature_flags import VoiceAssistantFeature
+
+    assert "wake_audio" in device_capabilities()
+    for capable in (False, True):
+        for mode, reported, expected in (
+            ("on", "local", True), ("on", None, False),
+            ("on", "degraded", False), ("on", "stream", False),
+            ("off", "local", False), ("shadow", "local", False),
+        ):
+            caps = ["mic", "oww_local_only"] + (["wake_audio"] if capable else [])
+            device = em_device.Device("matrix", "127.0.0.1", caps, None)
+            device.oww_on_device = mode
+            device.listen_reported = reported
+            monkeypatch.setitem(em_state.devices, "matrix", device)
+            sat = em_esphome.EchoMuseSatellite(
+                device_id="matrix", label="Test", mac_address="02:EC:00:00:00:01",
+                oww_model_id="hey_jarvis", oww_model_info=None,
+                on_disconnected_cb=lambda *_: None,
+                owning_server=SimpleNamespace(capabilities=caps))
+            info = next(sat.handle_message(api_pb2.DeviceInfoRequest()))
+            assert bool(info.voice_assistant_feature_flags &
+                        int(VoiceAssistantFeature.WAKE_WORD_AUDIO)) == (capable and expected)
+            sat.disconnect = Mock()
+            monkeypatch.setitem(em_esphome._servers, "matrix", SimpleNamespace(get_satellite=lambda: sat))
+            em_esphome.refresh_wake_audio("matrix")
+            sat.disconnect.assert_not_called()
+            device.oww_on_device = "on"
+            device.listen_reported = "stream" if expected else "local"
+            em_esphome.refresh_wake_audio("matrix")
+            assert sat.disconnect.called == capable
