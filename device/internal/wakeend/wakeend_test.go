@@ -10,7 +10,7 @@ import (
 )
 
 type fxRow struct {
-	Query       string `json:"query"`
+	Query       string  `json:"query"`
 	End         int     `json:"end"`
 	Cost        float32 `json:"cost"`
 	PerTemplate []int   `json:"per_template"`
