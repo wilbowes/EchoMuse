@@ -47,6 +47,32 @@ function isIngress() {
 
 // Why WebUSB is unavailable, or null when it is fine.
 //
+// The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
+// idProduct 2007 on every board. Filtering Web Serial's picker on it leaves
+// the Echo alone instead of every port the computer has (32 ttyS entries on
+// a typical x86 Linux box, #1346). `showAll` is the way out if a browser or
+// OS reports the IDs differently and the filtered picker comes up empty.
+const EMOS_CONSOLE_USB = { usbVendorId: 0x1949, usbProductId: 0x2007 };
+
+function serialPickerOptions(showAll) {
+  return showAll ? {} : { filters: [EMOS_CONSOLE_USB] };
+}
+
+// WebUSB will not claim an interface another program holds; webadb turns
+// Chrome's NetworkError into "already in used by another program". After an
+// unlock that program is nearly always the adb server, which keeps running
+// (#1346). null for any other failure, which keeps its own message.
+function usbClaimHint(e) {
+  const msg = String((e && e.message) || e || '');
+  const cause = e && e.cause;
+  if (/already in used? by another program|unable to claim/i.test(msg)
+      || (e && e.name === 'NetworkError') || (cause && cause.name === 'NetworkError')) {
+    return 'Another program holds the Echo\u2019s USB connection, usually an adb server '
+      + 'left running from the unlock. Run `adb kill-server` on this computer and connect again.';
+  }
+  return null;
+}
+
 // WebUSB needs a secure context and no amount of code changes that, so this
 // exists only to say so BEFORE somebody unboxes a device — it used to surface
 // at the first click of Connect, with a cable already in their hand.
@@ -3230,7 +3256,14 @@ const _ADB = (() => {
       _lastUsbDevice = usbDevice;
 
       logFn('Opening USB connection…');
-      const connection = await usbDevice.connect();
+      let connection;
+      try {
+        connection = await usbDevice.connect();
+      } catch (e) {
+        const hint = usbClaimHint(e);
+        if (hint) throw new Error(hint);
+        throw e;
+      }
 
       logFn('Authenticating ADB…');
       // An adbd that does not know this browser's key waits forever: the Echo
@@ -4599,6 +4632,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [provBoard, setProvBoard] = useState('');
   const [initFile, setInitFile]     = useState(null);
   const [emosConsole, setEmosConsole] = useState(null);
+  // After a filtered serial picker was cancelled, the next one lists every
+  // port (serialPickerOptions).
+  const serialShowAll = useRef(false);
   const [wifiSsid, setWifiSsid] = useState('');
   const [wifiPsk, setWifiPsk]   = useState('');
   const [wifiNetworks, setWifiNetworks] = useState([]);
@@ -8496,13 +8532,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 
     let port;
     try {
-      port = await navigator.serial.requestPort();
+      port = await navigator.serial.requestPort(serialPickerOptions(serialShowAll.current));
     } catch (e) {
       // Cancelled, or the picker timed out before emOS's port appeared.
       if (e?.name === 'NotFoundError') {
+        const filtered = !serialShowAll.current;
+        serialShowAll.current = true;
         throw new Error('No serial port was chosen. The port appears as "emOS" '
           + 'and only once the emOS boot starts, which is the ring beginning to '
-          + 'fill — click Connect Console again once it is there.');
+          + 'fill — click Connect Console again once it is there.'
+          + (filtered ? ' The next picker lists every serial port, in case this '
+                        + 'computer reports the Echo differently.' : ''));
       }
       throw e;
     }
