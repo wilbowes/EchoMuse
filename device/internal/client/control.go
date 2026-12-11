@@ -878,6 +878,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 			var msg config.ConfigMessage
 			if err := json.Unmarshal(raw, &msg); err == nil {
 				cfg := config.Get()
+				before := cfg.Snapshot()
 				cfg.Apply(msg)
 				config.RecordReceived(raw)
 				// Persisted here rather than through OnConfigApplied,
@@ -927,9 +928,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 						log.Printf("[control] SSH %s", map[bool]string{true: "on", false: "off"}[*msg.SSHEnabled])
 					}
 				}
-				snap := cfg.Snapshot() // read back under the config lock
-				log.Printf("[control] Config applied: vad_threshold=%.4f oww_threshold=%.2f",
-					snap.VadThreshold, snap.OwwThreshold)
+				// What moved, not a fixed pair of fields: printing only the
+				// two thresholds read as "only two keys applied" (#1334).
+				log.Printf("[control] Config applied: %s", config.ChangeSummary(before, cfg.Snapshot()))
 				if c.configAppliedCallback != nil {
 					c.configAppliedCallback(msg)
 				}
