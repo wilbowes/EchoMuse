@@ -410,10 +410,12 @@ for (const [original, outcome] of [
   const runPatchBoot = new Function("classifyBootTarget", "patchBootCmdline", "addLog",
     "setProgress", "_INIT_RC_APPEND", "_md5Hex", "setEmosRef", "setEmosTarget",
     "_downloadBytes", "isOurBootImage", "_magiskbootVerdict",
+    "_readSerial", "escrowFileName", "_recordEscrow",
     `return async ${liftFunction("runPatchBoot")}`)(
       classifyBootTarget, patchBootCmdline, text => logs.push(text), () => {}, "",
       () => "0".repeat(32), () => events.push("escrow"), () => {}, () => events.push("download"),
-      isOurBootImage, _magiskbootVerdict);
+      isOurBootImage, _magiskbootVerdict,
+      async () => "G090TEST0000ABCD", (p, s, m) => `${p}-${m}.img`, async () => events.push("record"));
   let error;
   try { await runPatchBoot(c); } catch (e) { error = e; }
   check("the image is escrowed and downloaded before anything is pushed",
