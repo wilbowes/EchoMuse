@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"sync"
@@ -631,10 +632,14 @@ func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool) {
 	}
 	lead, how := listen.WakeLead, "fixed"
 	if f := d.wakeEnd.Load(); f != nil {
-		if l, found := f.Lead(d.listenGate.Recent(crossAt)); found {
+		l, cost, found := f.Lead(d.listenGate.Recent(crossAt))
+		if found {
 			lead, how = l, "found"
 		} else {
 			how = "fixed, no wake end found"
+		}
+		if cost >= 0 {
+			how += fmt.Sprintf(", match cost %.3f", cost)
 		}
 	}
 	session, ok = d.listenGate.OpenLead(crossAt, time.Now(), lead)

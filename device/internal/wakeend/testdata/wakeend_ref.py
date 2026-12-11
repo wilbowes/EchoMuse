@@ -97,6 +97,14 @@ def end_sample(ts, m):
     return e[k] if len(e) % 2 else (e[k - 1] + e[k]) // 2
 
 
+def match_cost(ts, m):
+    """How well the audio matches the word: per template, the cheapest last-row
+    cost over its frame count; the median over templates (numpy's, so an even
+    count averages the middle two). Logged on the Echo for the wake verifier."""
+    Q = feats(m)
+    return float(np.median([last_row(t, Q).min() / len(t) for t in ts]))
+
+
 KEY = b"echomuse.wakeend.v1"
 
 
@@ -132,7 +140,7 @@ def main():
         out = []
         for q in sorted(p for p in os.listdir(HERE) if p.startswith("q_") and p.endswith(".wav")):
             au = load(os.path.join(HERE, q))
-            out.append(dict(query=q, end=end_sample(ts, mel(au)),
+            out.append(dict(query=q, end=end_sample(ts, mel(au)), cost=round(match_cost(ts, mel(au)), 5),
                             per_template=[int(np.argmin(last_row(t, feats(mel(au))))) * HOP + OFF for t in ts]))
         json.dump(out, open(os.path.join(HERE, "fixture.json"), "w"), indent=1)
         # A tiny real classifier-shaped model ([1,16,96] -> [1,1]) carrying the templates, checked

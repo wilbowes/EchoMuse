@@ -10,9 +10,10 @@ import (
 )
 
 type fxRow struct {
-	Query       string `json:"query"`
-	End         int    `json:"end"`
-	PerTemplate []int  `json:"per_template"`
+	Query       string  `json:"query"`
+	End         int     `json:"end"`
+	Cost        float32 `json:"cost"`
+	PerTemplate []int   `json:"per_template"`
 }
 
 func readWav(t *testing.T, p string) []byte {
@@ -56,20 +57,24 @@ func TestMatchesReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := ts.EndSample(append([]float32(nil), mel...), frames)
+		got, cost := ts.Match(append([]float32(nil), mel...), frames)
 		if d := got - r.End; d < -hop || d > hop {
 			t.Errorf("%s: end %d, reference %d", r.Query, got, r.End)
+		}
+		// The mel is within melnative's tolerance of openWakeWord's, not equal.
+		if d := cost - r.Cost; d < -0.01 || d > 0.01 {
+			t.Errorf("%s: match cost %.4f, reference %.4f", r.Query, cost, r.Cost)
 		}
 		// The ring ends at the crossing, typically ~200ms after the end. Less
 		// audio after the end shifts the per-bin means, so allow 30ms.
 		cut := r.End + 3200
-		lead, ok := f.Lead(pcm[:2*cut])
+		lead, _, ok := f.Lead(pcm[:2*cut])
 		want := 200 * time.Millisecond
 		if !ok || lead < want-30*time.Millisecond || lead > want+30*time.Millisecond {
 			t.Errorf("%s: lead %v ok=%v, want %v±30ms", r.Query, lead, ok, want)
 		}
 		// The whole 2s clip runs on 820ms past the end: over MaxLead.
-		if lead, ok := f.Lead(pcm); ok {
+		if lead, _, ok := f.Lead(pcm); ok {
 			t.Errorf("%s: lead %v accepted (MaxLead %v)", r.Query, lead, MaxLead)
 		}
 		t.Logf("%s: end %d (ref %d), lead %v", r.Query, got, r.End, lead)
@@ -98,6 +103,7 @@ func TestParseRejects(t *testing.T) {
 }
 
 // TestLeadRefusesShortAudio: under half a second cannot hold a wake word.
+// No match runs, so there is no cost either.
 func TestLeadRefusesShortAudio(t *testing.T) {
 	ts, err := Load("testdata/fixture.wakeend")
 	if err != nil {
@@ -108,8 +114,34 @@ func TestLeadRefusesShortAudio(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, ok := f.Lead(make([]byte, 2*7999)); ok {
+	if _, cost, ok := f.Lead(make([]byte, 2*7999)); ok || cost != -1 {
 		t.Error("short audio answered")
+	}
+}
+
+// TestMatchCostSeparates: the wake word matches its templates far better than
+// room noise does (reference: 0.27-0.30 vs 0.82), the property the wake
+// verifier would rest on.
+func TestMatchCostSeparates(t *testing.T) {
+	ts, err := Load("testdata/fixture.wakeend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := NewFinder(ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	noise := make([]byte, 2*32000)
+	seed := uint32(1)
+	for i := 0; i < 32000; i++ {
+		seed = seed*1664525 + 1013904223
+		binary.LittleEndian.PutUint16(noise[2*i:], uint16(int16(int32(seed>>16)%200-100)))
+	}
+	_, word, _ := f.Lead(readWav(t, "testdata/q_runon.wav"))
+	_, room, _ := f.Lead(noise)
+	if word > 0.35 || room < 0.6 {
+		t.Errorf("match cost: wake word %.3f (want <= 0.35), noise %.3f (want >= 0.6)", word, room)
 	}
 }
 

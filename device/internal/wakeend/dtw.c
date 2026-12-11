@@ -2,7 +2,8 @@
  * Cost = 1 - dot of unit rows (32 bins, NEON on armv7: Go has no SIMD and
  * this was 217ms per wake on 15LE in Go, 2026-12-10), then subsequence DTW
  * with steps (1,1), (1,2), (2,1) and a free start; returns the query frame
- * where the template's last row is cheapest. c and d hold n*m floats. */
+ * where the template's last row is cheapest, and that row's cost in *cost.
+ * c and d hold n*m floats. */
 #include <math.h>
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -28,7 +29,7 @@ static float em_dot32(const float *a, const float *b) {
 #endif
 }
 
-static int em_dtw_last(const float *t, int n, const float *q, int m, float *c, float *d) {
+static int em_dtw_last(const float *t, int n, const float *q, int m, float *c, float *d, float *cost) {
 	for (int i = 0; i < n; i++)
 		for (int j = 0; j < m; j++)
 			c[i * m + j] = 1.0f - em_dot32(t + i * EM_BINS, q + j * EM_BINS);
@@ -47,5 +48,6 @@ static int em_dtw_last(const float *t, int n, const float *q, int m, float *c, f
 	const float *last = d + (n - 1) * m;
 	int at = 0;
 	for (int j = 1; j < m; j++) if (last[j] < last[at]) at = j;
+	*cost = last[at];
 	return at;
 }
