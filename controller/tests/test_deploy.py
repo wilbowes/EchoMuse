@@ -2688,9 +2688,16 @@ def test_the_flash_step_verifies_against_the_partition():
     # Matched against shell CALLS, not against the text "of=" — the restore's
     # failure message quotes a dd command for the operator to run by hand, and
     # a guard that greps for the thing it forbids finds the prose explaining it
-    # and fails on a file that is correct. Three times now.
+    # and fails on a file that is correct. Three times now. A dd whose output
+    # is a scratch file under /tmp READS the partition (the restore reads its
+    # header to compare boards, #1345), so only an of= elsewhere is a write.
+    def writes_partition(line):
+        return "c.shell(" in line and re.search(r"\bof=(?!/tmp/)", line) is not None
+    assert writes_partition("await c.shell(`dd if=${img} of=${target} bs=2048`);")
+    assert writes_partition("await c.shell('dd if=/tmp/x.img of=/dev/block/mmcblk0p10');")
+    assert not writes_partition("await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1`);")
     for line in fn.splitlines():
-        assert not ("c.shell(" in line and "of=" in line), (
+        assert not writes_partition(line), (
             "no caller may issue its own partition write — the one dd that "
             f"does lives in _writeBootPartition: {line.strip()}")
 

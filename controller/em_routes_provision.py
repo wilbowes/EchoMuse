@@ -24,6 +24,7 @@ import em_auth as auth
 import em_chunked
 import em_db as db
 import em_emos_build
+import em_escrow
 import em_emos_ota
 import em_http
 import em_oww_assets
@@ -47,6 +48,8 @@ def register(app: web.Application) -> None:
     app.router.add_get("/api/provision/emos_init",     _get_provision_emos_init)
     app.router.add_post("/api/provision/emos_image",   _post_provision_emos_image)
     app.router.add_post("/api/provision/upload_chunk", _post_provision_upload_chunk)
+    app.router.add_post("/api/provision/escrow_record", _post_provision_escrow_record)
+    app.router.add_post("/api/provision/escrow_check",  _post_provision_escrow_check)
 
 
 def _read_payload(name: str) -> str:
@@ -348,6 +351,44 @@ async def _get_provision_emos_init(request: web.Request) -> web.Response:
 EMOS_IMAGE_FIELDS = ("reference", "init", "reference_md5", "version",
                      "use_latest_init", "system_part", "board",
                      "reference_upload", "init_upload")
+
+@auth.require_admin
+async def _post_provision_escrow_record(request: web.Request) -> web.Response:
+    """
+    POST /api/provision/escrow_record {serial, md5, size, kind}
+
+    The wizard escrowed a boot image off this Echo; remember whose it is, so
+    a restore from a file can refuse another Echo's (#1345, em_escrow).
+    """
+    b = await em_http.json_body(request)
+    if not isinstance(b, dict):
+        return em_http.error("bad_escrow", "expected a JSON object", 400)
+    try:
+        em_escrow.record(em_escrow.records_path(), b.get("serial"), b.get("md5"),
+                         b.get("size"), b.get("kind"))
+    except ValueError as e:
+        return em_http.error("bad_escrow", str(e), 400)
+    except OSError as e:
+        return em_http.error("escrow_store", f"could not save the record: {e}", 500)
+    return web.json_response({"recorded": True})
+
+
+@auth.require_admin
+async def _post_provision_escrow_check(request: web.Request) -> web.Response:
+    """
+    POST /api/provision/escrow_check {serial, md5}
+
+    Whose image is this? match / foreign / no_record (em_escrow.check).
+    """
+    b = await em_http.json_body(request)
+    if not isinstance(b, dict):
+        return em_http.error("bad_escrow", "expected a JSON object", 400)
+    try:
+        return web.json_response(em_escrow.check(em_escrow.records_path(),
+                                                 b.get("serial"), b.get("md5")))
+    except ValueError as e:
+        return em_http.error("bad_escrow", str(e), 400)
+
 
 # Uploads sent in pieces by the wizard, claimed by the build that names them.
 _chunks = em_chunked.ChunkStore()

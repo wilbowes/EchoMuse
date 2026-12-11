@@ -352,8 +352,9 @@ note which: it tells you which button reaches TWRP if you ever need it in
 step 7. Then the
 transcript says "Escrowed … MB" and "A copy has been downloaded to your
 computer" (1), and your browser downloads a file named
-like `echomuse-stock-boot-1a2b3c4d.img`. If the browser asks whether to
-allow the download, allow it.
+like `echomuse-stock-boot-AB12-1a2b3c4d.img`: the last four characters of
+the Echo's serial, then part of the image's checksum. If the browser asks
+whether to allow the download, allow it.
 
 **Keep this file somewhere safe**, away from your Downloads folder's next
 clear-out. It's your way back to the Echo's original software. If you ever
