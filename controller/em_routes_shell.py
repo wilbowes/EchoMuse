@@ -13,6 +13,7 @@ from aiohttp import web
 import em_auth as auth
 import em_events
 import em_shell
+import em_shellplane
 import em_state
 
 log = logging.getLogger("echomuse.api")
@@ -59,10 +60,17 @@ async def _ws_shell(request: web.Request) -> web.WebSocketResponse:
     await em_events.push_log(device_id, "info", "controller",
                           f"Shell session opened by {user['username']}")
 
+    # Asked again: a transfer may have started during the awaits above.
+    lock = em_shell.locks.get(device_id)
+    if lock and lock.locked():
+        await ws.close(message=b"Device shell is busy")
+        return ws
+
     loop = asyncio.get_event_loop()
     done_future = loop.create_future()
+    terminal = em_shellplane.Terminal(ws, done_future)
     em_state.shell_pending[device_id]   = done_future
-    em_state.shell_dashboard[device_id] = ws
+    em_state.shell_dashboard[device_id] = terminal
     # Do NOT set em_shell.sockets or acquire em_shell.locks — interactive sessions
     # bypass the programmatic shell mechanism entirely.
 
@@ -73,12 +81,20 @@ async def _ws_shell(request: web.Request) -> web.WebSocketResponse:
         # to the dashboard via shell_meta. Programmatic sessions
         # (em_shell.get_ws) deliberately do not set it.
         await live.send_control({"type": "shell_open", "pty": True})
-        await done_future
+        # Bounded, or an Echo that never dials leaves this terminal on record
+        # after its tab has closed, and every transfer is refused for it.
+        if await em_shellplane.wait_for_dial(terminal):
+            await done_future
+        else:
+            log.warning(f"[api] Shell session: {device_id} did not open a shell")
+            await ws.send_str("\r\nThis Echo did not open a shell.\r\n")
     except Exception as e:
         log.warning(f"[api] Shell session error ({device_id}): {e}")
     finally:
-        em_state.shell_pending.pop(device_id, None)
-        em_state.shell_dashboard.pop(device_id, None)
+        if em_state.shell_pending.get(device_id) is done_future:
+            em_state.shell_pending.pop(device_id, None)
+        if em_state.shell_dashboard.get(device_id) is terminal:
+            em_state.shell_dashboard.pop(device_id, None)
         await live.send_control({"type": "shell_close"})
         log.info(f"[api] Shell session closed: {device_id}")
         await em_events.push_log(device_id, "info", "controller",

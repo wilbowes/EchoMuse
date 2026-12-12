@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/config"
 	"github.com/wilbowes/EchoMuse/internal/listen"
 	"github.com/wilbowes/EchoMuse/internal/processor"
+	"github.com/wilbowes/EchoMuse/internal/wakeend"
 	"github.com/wilbowes/EchoMuse/internal/wakeword/ort"
 	"github.com/wilbowes/EchoMuse/internal/wakeword/shadow"
 	"github.com/wilbowes/EchoMuse/pkg/board"
@@ -253,6 +255,10 @@ type DataClient struct {
 	// listenGate decides what of the wake stream may leave the device when
 	// listenState is ListenLocal. Always present; idle in the other states.
 	listenGate *listen.Gate
+	// wakeEnd finds where this wake's wake word ended, so the session starts
+	// there instead of the fixed listen.WakeLead; nil without templates for
+	// the model. Swapped by SetWakeEnd from the config goroutine.
+	wakeEnd atomic.Pointer[wakeend.Finder]
 	// wakeLevels holds the wake stream's recent frame levels, for the level
 	// sent on oww_wake (wakelevel.go).
 	wakeLevels  levelRing
@@ -615,11 +621,40 @@ func (d *DataClient) OnListenEnd(cb func(listen.End)) { d.onListenEnd = cb }
 // OpenListen opens a session for a wake whose crossing frame was captured at
 // crossAt. ok is false when not listening privately or a session is already
 // open — in the second case the wake is words inside an open session.
+//
+// With a wake-end finder the session starts where the wake word ended; the
+// search runs here, on the scorer's goroutine and outside the gate's lock,
+// before the session exists. Without one, or when it has no answer, the fixed
+// WakeLead.
 func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool) {
 	if d.ListenState() != ListenLocal {
 		return 0, false
 	}
-	return d.listenGate.Open(crossAt, time.Now())
+	lead, how := listen.WakeLead, "fixed"
+	if f := d.wakeEnd.Load(); f != nil {
+		l, cost, found := f.Lead(d.listenGate.Recent(crossAt))
+		if found {
+			lead, how = l, "found"
+		} else {
+			how = "fixed, no wake end found"
+		}
+		if cost >= 0 {
+			how += fmt.Sprintf(", match cost %.3f", cost)
+		}
+	}
+	session, ok = d.listenGate.OpenLead(crossAt, time.Now(), lead)
+	if ok {
+		log.Printf("[listen] session %d starts %dms before the crossing frame's end (%s)", session, lead.Milliseconds(), how)
+	}
+	return session, ok
+}
+
+// SetWakeEnd installs (or removes, with nil) the wake-end finder for the
+// current wake word model, closing the one it replaces.
+func (d *DataClient) SetWakeEnd(f *wakeend.Finder) {
+	if old := d.wakeEnd.Swap(f); old != nil && old != f {
+		old.Close()
+	}
 }
 
 // routeWakeFrame decides what of one wake-stream frame leaves the device

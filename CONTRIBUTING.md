@@ -6,7 +6,8 @@ wanted and what shape it should take.
 
 ## The most valuable thing you can send
 
-**A bug report with a support bundle.** Dashboard → Support → Download bundle.
+**A bug report with a support bundle.** Dashboard → Settings → Support →
+Collect bundle, then Download.
 It is an allowlist — no transcripts, no recordings, no network names, no
 account names — and it carries the controller log, per-device logs, versions,
 config and link metrics. Remote diagnosis used to cost days per round trip;
@@ -96,18 +97,23 @@ docker build -t echomuse-compiler compiler/
 
 The controller runs from source with Python 3.12
 (`cd controller && pip install -r requirements.txt && python em_controller.py`),
-or `docker compose up --build`. emOS builds with `emos/build.sh`; see
+or `docker compose up --build` from `controller/`. emOS builds with `emos/build.sh`; see
 [emos/README.md](emos/README.md).
 
 ## Before you open a PR
 
 ```bash
-cd controller && python -m pytest tests/    # needs pytest pytest-cov numpy scipy pyyaml aiohttp websockets bcrypt zeroconf protobuf
+cd controller && python -m pytest tests/    # needs pytest pytest-cov numpy scipy pyyaml aiohttp websockets bcrypt zeroconf protobuf cryptography onnxruntime onnx
+cd controller && python -m pytest scenarios/   # also needs aioesphomeapi; a separate run from tests/
 cd device && go test ./... && go vet ./...
 ```
 
-Both run in CI on every push and both report coverage; the controller
-baseline is in `controller/.coveragerc`.
+All run in CI on every pull request and every push to main, and both
+suites report coverage. Controller
+coverage is gated per module by floors that only rise
+(`controller/tests/coverage_floor.json`, checked by
+`controller/tools/coverage_floor.py`); `controller/.coveragerc` holds the
+coverage settings.
 
 **Please add a test for anything you can reach.** This said "if your change
 is pure logic" until 2026-10-03, when the suite could not import

@@ -1,0 +1,73 @@
+{
+  "id": "device-card-open",
+  "title": "The top of Kitchen's card",
+  "image": "device-card-open.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "State colour",
+      "target": {
+        "selector": ".em-modal-head svg",
+        "nth": 0
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Rename",
+      "target": {
+        "selector": ".em-modal-head [title$=\"click to rename\"]"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Address, serial, versions",
+      "target": {
+        "text": "192.0.2.21 · G090DEMO0000X0AB"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "What it's doing",
+      "target": {
+        "selector": ".em-modal-head .em-on-dark"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 5,
+      "label": "Find it",
+      "target": {
+        "button": "Identify",
+        "exact": true
+      },
+      "label_drawn": false
+    },
+    {
+      "n": 6,
+      "label": "Delete",
+      "target": {
+        "selector": ".em-modal-head button[title=\"Delete device\"]"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 7,
+      "label": "Close",
+      "target": {
+        "selector": ".em-modal-head button[title=\"Close\"]"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 8,
+      "label": "Six tabs",
+      "target": {
+        "selector": ".em-modal .em-tabs"
+      },
+      "label_drawn": true
+    }
+  ]
+}

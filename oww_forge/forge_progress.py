@@ -13,10 +13,9 @@ disk before the .onnx, so that stage is parsed from train.py's tqdm bar.
 import re
 from pathlib import Path
 
-from forge import FEATURE_FILES
+from forge import CLIP_DIRS, FEATURE_FILES
 
 # Listed as train.py generates them; order is cosmetic, only counted.
-CLIP_DIRS = ("positive_train", "positive_test", "negative_train", "negative_test")
 
 # Three things in the job log move the state:
 #   [forge] === step: train ===          forge.py, before each train.py run
@@ -125,9 +124,8 @@ def stage_progress(work_dir: Path, cfg: dict, state: dict | None) -> dict:
     elif stage == "augment":
         # A feature file exists from the moment train.py opens its memmap,
         # so files present minus the one in flight is what is finished.
-        # Ceiling: files left from an earlier run count as finished, so a
-        # re-augment (--overwrite, or forge.py's partial-set heal) over-reads
-        # by that many; over a full set it sits at 3/4 throughout.
+        # forge.py removes an old set before recomputing it, so a re-augment
+        # counts from zero.
         total = len(FEATURE_FILES)
         done = max(sum((work_dir / f).exists() for f in FEATURE_FILES) - 1, 0)
     else:

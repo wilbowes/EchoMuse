@@ -3,15 +3,19 @@
 > **You do this at your own risk. We accept no responsibility for negative
 > outcomes experienced.**
 
-> **Which target?** On the Dot, either. `unlock fireos5` leaves it on
-> FireOS 5, where the wizard offers emOS or FireOS with root. `unlock fireos6`
-> (firebreak's default) leaves it on FireOS 6, where the wizard offers emOS.
-> [firebreak](#unlocking-with-firebreak) moves a Dot between them. The Echo
-> 2nd gen has only `unlock fireos6`, and EchoMuse runs on it as emOS only.
+> **Which target?** On the Dot, either: the wizard installs emOS on both.
+> `unlock fireos5` leaves it on FireOS 5, and `unlock fireos6` (firebreak's
+> default) on FireOS 6. [firebreak](#unlocking-with-firebreak) moves a Dot
+> between them. The Echo 2nd gen has only `unlock fireos6`.
 
 EchoMuse needs an Echo Dot 2nd gen or an Echo 2nd gen that is already
-unlocked and running FireOS 5 (Dot only), or FireOS 6 for emOS. Two separate jobs get you there, and they carry very different
-risk.
+unlocked and running FireOS 5 (Dot only) or FireOS 6. **The unlock
+is a prerequisite that EchoMuse doesn't do itself.** firebreak does it, and
+bboe, who wrote firebreak, helps with it in `#support-device-unlocking` on the
+[Discord](https://discord.gg/vAPHMDvREG). R0rt1z2's XDA thread for each device
+is the reference for the exploit underneath.
+
+Two separate jobs get you there, and they carry very different risk.
 
 ## Hardware
 
@@ -45,7 +49,8 @@ It ships with FireOS 6 only.
 > by reading the architecture out of your own escrowed boot image rather than
 > asking you.
 >
-> The FireOS flow needs **v1.1.0**, since it boots the device's own Android 5.
+> The wizard's older FireOS flow, kept for support, needs **v1.1.0**, since it
+> boots the device's own Android 5.
 
 ## What you need
 
@@ -100,9 +105,6 @@ uvx firebreak@latest unlock
 - Do not set up a stock Echo in the Alexa app first. On WiFi it can update to
   a build firebreak does not support.
 - The wizard accepts TWRP 3.7.0_9-bboe2 as amonet v1.1.0's.
-- The wizard's FireOS flow (Dot on FireOS 5 only) needs `f1r30s.zip` from the
-  XDA thread, which firebreak does not install. Have it ready for step 3. The
-  emOS flow does not need it.
 - When a run fails, run `uvx firebreak@latest report` and paste what it
   prints in `#support-device-unlocking` on the
   [Discord](https://discord.gg/vAPHMDvREG).
@@ -131,21 +133,20 @@ Once those are done, EchoMuse takes over. The provisioning wizard in the
 dashboard handles the rest — see the [Quickstart](quickstart.md). It starts
 from a device already in that state; it does not run the exploit.
 
-### The wizard has two flows, and they write different things
+### The wizard installs emOS
 
-**This matters before you start, because they are not equally reversible.**
+Nine steps, all inside TWRP. It escrows your boot partition and hands you the
+file, then replaces that partition with an image built from your own kernel
+and device trees plus our init. The result runs no Amazon userspace at all.
+See [`emos/README.md`](../emos/README.md).
 
-- **emOS** — the current default. Nine steps, all inside TWRP. It escrows your
-  boot partition and hands you the file, then replaces that partition with an
-  image built from your own kernel and device trees plus our init. The result
-  runs no Amazon userspace at all. See [`emos/README.md`](../emos/README.md).
-- **FireOS** — thirteen steps, chosen on the wizard's first step (or by
-  adding `?flow=fireos` to the dashboard URL).
-  Keeps Android and adds root: the SELinux cmdline patch, Magisk, and the
-  root-grant database. This is the path every device in the field took.
+Controllers before 2.28.0 also offered a **FireOS** flow: thirteen steps that
+keep Android and add root (the SELinux cmdline patch, Magisk and the
+root-grant database). Most Echoes set up before then took it, and they keep
+working as they are. The wizard no longer offers it; adding `?flow=fireos` to
+the dashboard URL still reaches it, for support, until its code is removed.
 
-Both leave a failed step with the device still in TWRP and say so. The
-difference that matters afterwards:
+A step that fails in TWRP leaves the device there and says so.
 
 **A device on emOS has no adb, so the wizard cannot see it until it is back
 in TWRP.** Run `/init recovery` from the emOS USB console (emOS 0.4 or later),
@@ -232,19 +233,15 @@ situation into the second.
 
 ## How well tested is this?
 
-**The two flows have very different amounts of evidence behind them, and the
-default is the newer one.**
+**The emOS flow has less field history than the FireOS flow it replaced.**
+Eight devices went through the FireOS flow's steps without a failure, all of
+them the same model set up by the same person.
 
-Eight devices have been through the **FireOS** flow's steps without a failure.
-That is a small sample, all of it on the same model by the same person, so
-treat it as encouraging rather than conclusive.
-
-The **emOS** flow has completed end to end on hardware, but only recently and
-on a handful of devices. Its first full run against a device restored to
-genuine stock failed at four separate steps before it worked — all four were
-faults in the wizard's own checks rather than in the writes, and all four are
-fixed, but that is the maturity to price in. If you want the better-evidenced
-path today, pick FireOS on the wizard's first step.
+The emOS flow has completed end to end on a handful of devices. Its first full
+run against a device restored to genuine stock failed at four separate steps
+before it worked. All four were faults in the wizard's own checks rather than
+in the writes, and all four are fixed. It ran again for the 2.28.0 acceptance
+test, on a Dot unlocked with firebreak to FireOS 6, and passed.
 
 ## Recovery
 
@@ -262,7 +259,8 @@ ten seconds to put the old boot image back.
    not TWRP.
 3. Apply power with the button still held.
 4. Wait for the ring to change — that is the confirmation you are in recovery,
-   and you can let go once you see it.
+   and you can let go once you see it. TWRP's ring is **solid white** on
+   amonet v2.0.0, and **cyan with alternate lights flashing** on amonet v1.1.0.
 
 `adb reboot recovery` is the easy route and it needs a device that is already
 up, which is exactly what you do not have here.
@@ -274,7 +272,11 @@ The device is still in TWRP and the wizard says so. Reconnect and use
 device at the escrow step, verifies it against the partition, and leaves
 `/data` untouched. If you have reloaded the page since, choose the
 `echomuse-stock-boot-*.img` file you downloaded at that step; it is the same
-bytes.
+bytes. The wizard writes a file without asking only if this controller
+escrowed it from the Echo that is connected. A file made for another model
+is refused, and so is one escrowed from a different Echo when this
+controller holds the connected Echo's own. Anything else is compared with
+the boot partition, and you are asked first.
 
 ### If the first boot after flashing emOS does not come up
 
@@ -285,7 +287,7 @@ The light ring says which case you are in:
 | Filling, then white, then fading | Up and on the network | Nothing — done, about 30 seconds |
 | Two lit segments at the bottom, throbbing | Waiting for the network | Nothing — this is most of the boot |
 | Solid amber | emOS is restoring its own last known-good image | **Leave it.** It reboots itself |
-| Red, stopped | A boot stage failed | Recoverable — go to TWRP and restore |
+| Red, stopped | A boot stage failed, or saved WiFi details gave no connection for two minutes | Recoverable — go to TWRP and restore. For WiFi, set the network from the USB console with `em-wifi` instead |
 | One segment orbiting a full blue ring, for more than a minute | emOS never started | Go to TWRP and restore |
 
 Restore the image from TWRP if the ring ends red and stopped, or as a single
@@ -319,7 +321,8 @@ recovery and unbricking.
 # Manual reference
 
 The wizard performs the steps below for you. They are the **FireOS flow on an
-amonet v1.1.0 device**; the emOS flow does none of them. They are kept here for anyone
+amonet v1.1.0 device**, which the wizard no longer offers; the emOS flow does
+none of them. They are kept here for anyone
 provisioning by hand, debugging a wizard step, or wanting to know exactly what
 is being done to their device before letting something do it automatically.
 

@@ -1,0 +1,24 @@
+{
+  "id": "device-updates-wakeword",
+  "title": "Kitchen's Updates tab, the on-device wake word files",
+  "image": "device-updates-wakeword.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Wake word files",
+      "target": {
+        "text": "On-device wake word",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Room left",
+      "target": {
+        "text": "MB free"
+      },
+      "label_drawn": false
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+name: Something isn't working
+description: A fault on an Echo, the controller or the dashboard.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The versions and a support bundle let us answer
+        in one go instead of asking for them first.
+  - type: input
+    id: controller
+    attributes:
+      label: Controller version
+      description: Shown under the EchoMuse name in the dashboard, or on the add-on's page in Home Assistant.
+      placeholder: e.g. 2.27.2, or 2.28.0-ea.5 on the Early Access add-on
+    validations:
+      required: true
+  - type: input
+    id: echo
+    attributes:
+      label: Echo and firmware
+      description: Which Echo, what it runs (emOS or FireOS 5), and its firmware from the Echo's page in the dashboard.
+      placeholder: e.g. Echo Dot 2nd gen, emOS, v2.19.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Steps to reproduce help if you have them.
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Support bundle
+      description: |
+        Dashboard → Settings → Support → Collect bundle, then Download, and drag the file in here.
+        Open it first: it leaves out speech, names, network details and credentials, but it does
+        include your Echoes' serials. What it contains: https://github.com/wilbowes/EchoMuse/blob/main/docs/support-bundle.md
+        If you can't attach one, say why and paste any logs you have instead.
+    validations:
+      required: true

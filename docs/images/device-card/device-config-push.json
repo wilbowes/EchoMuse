@@ -1,0 +1,16 @@
+{
+  "id": "device-config-push",
+  "title": "Kitchen's Config tab, a change waiting to be pushed",
+  "image": "device-config-push.png",
+  "callouts": [
+    {
+      "n": 3,
+      "label": "Apply it",
+      "target": {
+        "button": "Push config",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

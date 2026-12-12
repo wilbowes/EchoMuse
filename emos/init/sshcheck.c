@@ -209,7 +209,11 @@ int main(void)
     unlink(T "/fw.log");
     unlink(FW_MARK);
     put(FW_MARK, "", 0644);
-    WAIT_FOR(slurp(T "/fw.log") != NULL, 5);
+    /* Wait on the line, not the file: the stub's `printf >>` creates
+       fw.log before it writes, and a read in between saw it empty (CI flake
+       on #1323, 2026-12-06). A rule that never comes still fails at 5 s. */
+    WAIT_FOR((got = slurp(T "/fw.log"))
+             && strstr(got, "-I INPUT -p tcp --dport 22922 -j ACCEPT"), 5);
     got = slurp(T "/fw.log");
     ok(got && strstr(got, "-I INPUT -p tcp --dport 22922 -j ACCEPT"),
        "filter flushed while listening: port admitted again");

@@ -245,7 +245,8 @@ def test_home_assistant_hears_exactly_what_the_echo_sent(scenario):
     """#1173: words from the wake word turning up in the transcript. A session
     is trimmed on the Echo (listen.WakeLead); the controller must pass it on
     from its first frame, adding and dropping nothing, so a wake word remnant
-    in what HA hears was in what the Echo sent."""
+    in what HA hears was in what the Echo sent. Since 2026.12 HA also applies
+    the run's audio_settings, so those must ask for no change."""
     async def body(ctl):
         async with room(ctl) as (echo, ha, tts):
             _, url = _reply(tts)
@@ -259,6 +260,9 @@ def test_home_assistant_hears_exactly_what_the_echo_sent(scenario):
             assert heard[:len(SPEECH)] == SPEECH, (
                 "HA did not hear the session as sent: first difference at byte "
                 f"{next(i for i, (a, b) in enumerate(zip(heard, SPEECH)) if a != b)}")
+            settings = ha.starts[0]["audio_settings"]
+            assert (settings.noise_suppression_level, settings.auto_gain,
+                    settings.volume_multiplier) == (0, 0, 1.0)
             await wait_for(lambda: echo.voice_eos >= 1, 20, "the reply to finish")
     scenario(body)
 

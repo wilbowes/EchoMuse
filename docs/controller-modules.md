@@ -18,8 +18,11 @@ One that lost it is now a module's interface, and callers say
 `module.name(...)`; em_api re-exports nothing.
 
 `em_controller` and `em_esphome` are being split the same way, in parts (see
-"Moved out of em_controller" and "Moved out of em_esphome" below). Only `handle_control` changed shape there: one `_on_<type>` handler per control
-message, looked up in `CONTROL_HANDLERS` (#910).
+"Moved out of em_controller" and "Moved out of em_esphome" below). Only `handle_control` changed shape there: one handler per control
+message, looked up in `CONTROL_HANDLERS` (#910). The handlers are now
+`em_control_handlers.on_<type>`, with `button` in
+`em_button_events.handle_button_event` and `pair_request` still in
+em_controller as `_on_pair_request`.
 
 ## The modules
 
@@ -67,6 +70,9 @@ message, looked up in `CONTROL_HANDLERS` (#910).
 | `em_wake_claim` | Claiming a wake when several Echoes heard it: arbitration windows, when a wake was heard, the claim. |
 | `em_wake_listen` | The wake listener per Echo: supervision and restart backoff, private vs streamed, the stream loop that starts the turn. |
 | `em_wake_model` | The controller-scored wake and barge models per Echo: cache, reset off the loop, buffer trim. |
+| `em_tasks` | Background tasks nothing awaits: `spawn` keeps a reference and logs the exception when it happens. |
+| `em_tts_audio` | Home Assistant's TTS audio, fetched or streamed and decoded to 48 kHz wire PCM. |
+| `em_turn_record` | What one voice turn did: `TurnTrace`, the turn row, the stub for a dropped wake. |
 | `em_wire` | Device-link constants that must match the Echo's side: frame codes, frame sizes, pacing, keepalive, announced features. |
 
 ## Old em_api names

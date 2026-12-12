@@ -1,0 +1,32 @@
+{
+  "id": "wizard-step-failed",
+  "title": "A step that failed, with its diagnostics",
+  "image": "wizard-step-failed.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Why it failed",
+      "target": {
+        "text": "This step failed"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Try again first",
+      "target": {
+        "button": "Retry",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "For a bug report",
+      "target": {
+        "button": "Download diagnostics"
+      },
+      "label_drawn": true
+    }
+  ]
+}

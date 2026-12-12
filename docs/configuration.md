@@ -5,7 +5,7 @@ language.
 
 ## Where settings live
 
-- **Fleet config** (gear icon → Fleet Config): the defaults every device
+- **Fleet config** (gear icon → Config): the defaults every device
   uses.
 - **Per-device config** (device page → Config tab): each section carries its
   own **Fleet / Device** switch in its header.
@@ -22,7 +22,7 @@ settings and froze them against fleet changes permanently.
 
 A section showing *Fleet* is displayed read-only rather than hidden, so you
 can always see what it is inheriting. The banner at the top of the tab
-summarises — `Fleet`, or `Local override (2 of 6)` with the sections named —
+summarises — `Fleet`, or `Local override (2 of 7)` with the sections named —
 and **Revert all to fleet** puts everything back.
 
 Flipping a section back to *Fleet* **discards** the values it was holding.
@@ -261,8 +261,10 @@ household still talks to real Alexas, don't pick Alexa).
 
 Want your own word? Train a model with `oww_forge/` (see its README), then
 use the **+ Custom model** tile to upload the `.onnx` — it's stored in the
-controller's data volume, appears as a tile next to the stock words, and
-takes effect immediately on selection. The `×` on an unselected custom tile
+controller's data volume and appears as a tile next to the stock words.
+Choosing any tile, stock or custom, changes nothing until you press **Save &
+push to fleet** (Fleet Config) or **Push config** (an Echo's own settings).
+The `×` on an unselected custom tile
 deletes it. The upload is checked first: a file that could not run as
 a wake word model is refused with the reason. That shows the model can run;
 whether it hears its word is for you to test by saying it.
@@ -346,10 +348,13 @@ The confidence bar the recogniser must clear.
 - Toward **Eager**: catches you more reliably, but expect the occasional
   ghost activation.
 
-**How to tune it**: the Status tab counts **near-misses** — moments where the
-score came close but didn't trigger. If you're being ignored and see
-near-misses climbing, move one step toward Eager. If it wakes up when nobody
-spoke, move toward Precise.
+**How to tune it**: if you're being ignored, move one step toward Eager. If
+it wakes up when nobody spoke, hover over that turn on the Activity tab: the
+detail line shows its score against the threshold, and a score just over it
+means one step toward Precise should stop it. With wake word detection on the
+controller, the Activity tab also counts **near-misses** (moments where the
+score came close but didn't trigger); an Echo listening on its own shows
+`—` there, because the controller scores nothing from it.
 
 ### Barge-in
 Lets the wake word **interrupt the assistant mid-turn** — say the wake word
@@ -423,10 +428,12 @@ Where the wake word is heard. Set per Echo; two choices.
 
 ### Wake-word sample capture
 For collecting examples to improve a custom wake model, enable **Save
-wake-word samples** under Config → Wake word. The controller keeps a short
+wake-word samples** under Config → Wake word. It works only with **Wake word
+detection** set to **On the controller**. The controller keeps a short
 in-memory audio buffer and saves a clip when its score reaches **Minimum
-sample score**, plus every actual wake trigger. In **Both (compare)** mode it
-also saves crossings reported by the Echo. A clip includes audio before and
+sample score**, plus every actual wake trigger. In the developer diagnostic
+mode (shown as **Diagnostic (streams)**) it also saves crossings reported by
+the Echo. A clip includes audio before and
 after the score peak; it does not continuously write room audio to disk.
 
 Review clips in the device's Activity panel. Label each as **Wake word**,
@@ -434,7 +441,7 @@ Review clips in the device's Activity panel. Label each as **Wake word**,
 negative examples; it does not train or change the model automatically.
 Labeling also copies the clip into a permanent, uncapped store on disk,
 organised by label, alongside its score and model as a small metadata
-file — so a clip worth keeping survives the 50-per-device limit below rather
+file — so a clip worth keeping survives the per-device limit below rather
 than eventually being pruned with everything else. Capture is off by default,
 and clips are admin-only because they may contain ordinary speech. A phrase
 that scores below the chosen minimum on both detectors will not be captured.
@@ -442,17 +449,17 @@ that scores below the chosen minimum on both detectors will not be captured.
 Both the reviewable clips and the labeled archive are plain WAV files on
 disk, in `data/recordings/wake_samples/` and
 `data/recordings/wake_samples_archive/<label>/` respectively — never
-uploaded anywhere. The controller retains at most **50 clips per Echo** in
-the first folder, oldest pruned automatically; the second has no limit and
+uploaded anywhere. The controller retains **50 clips per Echo** in the first
+folder, oldest pruned automatically (on Early Access, **Clips kept per
+device** sets it, from 10 to 500); the second has no limit and
 nothing removes from it. Turning capture off stops new clips immediately but
 leaves existing ones, reviewable or archived, exactly where they are.
 
 Under the setting, a line says what the Echo is actually doing right now,
 from its own report rather than from the setting: listening privately,
 streaming, or **button only** with the reason. The home screen has one line
-for the whole fleet — for example *1 of 3 connected Echoes streams audio
-continuously*. The full rules, including exactly when audio leaves an Echo,
-are in [listening.md](listening.md).
+for the whole fleet — for example *1 of 3 Echoes streams all the time*. The
+full rules, including exactly when audio leaves an Echo, are in [listening.md](listening.md).
 
 
 Things to know about **On this Echo**:
@@ -680,7 +687,7 @@ the mute silences speech, not the button.
 
 ### Make the tap an event instead
 
-**Tap fires an event** (`buttonSingleTapEvent`) — turns a tap into a Home
+**Tap sends an event** (`buttonSingleTapEvent`) — turns a tap into a Home
 Assistant event rather than the start of a conversation, so you can bind it to
 anything you like. With it on, the device no longer starts a voice turn from
 the button at all; the wake word is untouched, and a hold still fires `long`.
@@ -805,7 +812,7 @@ Diagnostics live on the device's **Status tab** (Bluetooth proxy panel):
 scanner state, advertisements seen, nearby device count, and whether Home
 Assistant is connected and receiving.
 
-## 07 — Sendspin (Early Access)
+## 07 — Sendspin
 
 **Sendspin player** makes the Echo a [Sendspin](https://github.com/Sendspin/spec)
 player, so Music Assistant can put it in a group with other speakers and play
@@ -894,7 +901,7 @@ that must never reach another controller:
 ```json
 {
   "endpoints": [
-    {"host": "10.20.40.110", "port": 8767, "tls_port": 8770},
+    {"host": "192.0.2.10", "port": 8767, "tls_port": 8770},
     {"host": "controller.example.internal", "port": 8767, "tls_port": 8770}
   ],
   "mdns": false
@@ -978,8 +985,10 @@ The controller generates its own certificate authority on first start
 (stored in `tls/` next to the database) and listens for encrypted device
 connections alongside the plain ones. Each device gets two credentials —
 the CA certificate and a private token — installed automatically by the
-provisioning wizard, or pushed to an existing device with the **Secure
-link** button on its Status tab. A device with credentials connects
+provisioning wizard, or given to an existing device by pairing: hold its
+action button for 7 seconds (5 on firmware before v2.19.0), then press
+**Approve pairing** on its Status tab (**Pair** there, on firmware too old to
+ask). A device with credentials connects
 encrypted from its next reconnect; the Status tab's **Link** row shows
 which mode each device is using. Once the whole fleet shows `wss (TLS)`,
 set `REQUIRE_DEVICE_TLS=1` to lock out unencrypted connections entirely.

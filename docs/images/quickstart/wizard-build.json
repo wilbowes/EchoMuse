@@ -1,0 +1,15 @@
+{
+  "id": "wizard-build",
+  "title": "Wizard step 5: emOS is built (runs by itself)",
+  "image": "wizard-build.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Build emOS",
+      "target": {
+        "text": "Working on this step"
+      },
+      "label_drawn": true
+    }
+  ]
+}

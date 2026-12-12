@@ -38,10 +38,13 @@ def training_metadata(config: dict, version: str = "") -> dict[str, str]:
     return result
 
 
-def publish_model(source: Path, destination: Path, config: dict) -> None:
+def publish_model(source: Path, destination: Path, config: dict,
+                  extra: dict[str, str] | None = None) -> None:
+    """`extra` adds entries the config does not supply (the wake-end templates)."""
     # Keep ONNX out of forge's other CLI operations and pure config tests.
     import onnx
     metadata = training_metadata(config, os.environ.get("FORGE_VERSION", ""))
+    metadata.update(extra or {})
     model = onnx.load(source)
     existing = {entry.key: entry.value for entry in model.metadata_props}
     existing.update(metadata)

@@ -13,6 +13,7 @@ import (
 type muteController struct {
 	mu      sync.Mutex
 	muted   bool
+	latch   latchSync // gpio-privacy boards only (privacy_latch.go)
 	ledCtrl func() led.Controller
 	// dotMuted is set externally to block dot button events while muted
 	onMuteChange func(muted bool)

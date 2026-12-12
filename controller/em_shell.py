@@ -18,6 +18,7 @@ import posixpath as _posixpath
 import time
 from shlex import quote as _sh_quote
 
+import em_shellplane
 import em_state
 
 log = logging.getLogger("echomuse.api")
@@ -66,6 +67,13 @@ async def get_ws(live) -> object:
     # that timed out above must not be able to answer yes.
     owners[device_id] = asyncio.current_task()
 
+    # A terminal refuses to open during a transfer; this is the other half.
+    # `shell_open` makes the Echo drop the shell it has, so asking now would
+    # cut off whoever is typing (em_shellplane).
+    if device_id in em_state.shell_dashboard:
+        release_lock(device_id)
+        raise RuntimeError(em_shellplane.TERMINAL_OPEN)
+
     future = loop.create_future()
     em_state.shell_pending[device_id] = future
     # Deliberately do NOT set em_state.shell_dashboard — signals programmatic mode.
@@ -73,13 +81,19 @@ async def get_ws(live) -> object:
     await live.send_control({"type": "shell_open"})
     try:
         ws = await asyncio.wait_for(future, timeout=15.0)
-        sockets[device_id] = ws
-        return ws
     except asyncio.TimeoutError:
         em_state.shell_pending.pop(device_id, None)
         sockets.pop(device_id, None)
         release_lock(device_id)
         raise
+    if ws is None:
+        # Nothing resolves this future with None any more; kept because the
+        # caller's next line is `ws.send`.
+        em_state.shell_pending.pop(device_id, None)
+        release_lock(device_id)
+        raise RuntimeError(f"Shell session for {device_id} ended before it opened")
+    sockets[device_id] = ws
+    return ws
 
 
 def release_lock(device_id: str) -> None:
