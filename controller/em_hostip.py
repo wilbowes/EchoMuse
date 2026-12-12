@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from functools import lru_cache
 
@@ -38,9 +39,17 @@ log = logging.getLogger("echomuse.hostip")
 # RFC 5737 TEST-NET-1. Never routed; no packet is sent. See module docstring.
 _ROUTE_PROBE = ("192.0.2.1", 9)
 
+# RFC 1123 single DNS host label (1–63 ASCII letters, digits, hyphens; no
+# leading or trailing hyphen).
+_HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
 
 class ServerIPError(RuntimeError):
     """SERVER_IP could not be resolved. Carries the operator-facing fix."""
+
+
+class MDNSHostnameError(RuntimeError):
+    """MDNS_HOSTNAME is invalid. Carries the operator-facing fix."""
 
 
 def detect() -> str | None:
@@ -161,3 +170,51 @@ def bind_mdns(make, address: str):
             f"advertising mDNS on every interface instead")
         return make()
 
+
+def resolve_mdns_hostname(configured: str | None) -> str | None:
+    """
+    The opt-in mDNS SRV target (`<label>.local.`) from MDNS_HOSTNAME, or None
+    when it is unset so each service keeps its own name. Pure, so the policy
+    is testable without the environment. Raises MDNSHostnameError with an
+    actionable message if the configured value is invalid.
+    """
+    value = (configured or "").strip()
+    if not value:
+        return None
+    lowered = value.lower()
+    if lowered.endswith(".local."):
+        label = lowered[:-len(".local.")]
+    elif lowered.endswith(".local"):
+        label = lowered[:-len(".local")]
+    else:
+        label = lowered
+    if not _HOST_LABEL_RE.fullmatch(label):
+        raise MDNSHostnameError(
+            f"MDNS_HOSTNAME is set to {value!r}, which is not a valid "
+            "mDNS hostname. Set MDNS_HOSTNAME (for the Home Assistant "
+            "add-on: the mDNS hostname option) to a single DNS label "
+            "(letters, digits, and hyphens, 1-63 chars, optional .local "
+            "suffix), or leave it empty to keep each service's own name."
+        )
+    return f"{label}.local."
+
+
+@lru_cache(maxsize=4)
+def _configured_mdns_server(configured: str | None) -> str | None:
+    fqdn = resolve_mdns_hostname(configured)
+    if fqdn is not None:
+        log.info(
+            "MDNS_HOSTNAME set: every mDNS service advertises SRV target %s.",
+            fqdn,
+        )
+    return fqdn
+
+
+def mdns_server(configured: str | None, default: str) -> str:
+    """
+    The SRV target for one advertised service: MDNS_HOSTNAME when set (shared
+    by the controller, ESPHome voice satellites and BLE proxies), otherwise
+    the service's own `default` name, unchanged from before. The configured
+    lookup is cached so per-device registrations log it only once.
+    """
+    return _configured_mdns_server(configured) or default

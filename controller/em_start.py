@@ -35,6 +35,7 @@ OPTION_ENV_VARS = {
     "server_tls_port": "SERVER_TLS_PORT",
     "server_ip": "SERVER_IP",
     "mdns_name": "MDNS_NAME",
+    "mdns_hostname": "MDNS_HOSTNAME",
     "esphome_project_version": "ESPHOME_PROJECT_VERSION",
     "esphome_port_base": "EM_ESPHOME_PORT_BASE",
     "oww_model": "OWW_MODEL",
