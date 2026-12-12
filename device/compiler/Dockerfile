@@ -34,6 +34,9 @@ FROM ghcr.io/binozo/echogo@sha256:c9456551c639290b1cc3e1df891177beadb5d0d7621a5c
 #
 # The rule above still holds: this pin moves only with a binary run on a Dot.
 ENV GOLANG_VERSION=1.27.5
+# The pipe feeds a hash to `sha256sum -c`, the last command, whose status
+# fails the build, so pipefail would change nothing (hadolint DL4006).
+# hadolint ignore=DL4006
 RUN curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GOLANG_VERSION}.linux-amd64.tar.gz" && \
     echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  /tmp/go.tgz" | sha256sum -c - && \
     rm -rf /usr/local/go && \
