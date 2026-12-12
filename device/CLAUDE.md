@@ -26,8 +26,9 @@ go test ./...                                     # host, pure-Go logic only
   It also carries `GetAudioStreamChunked` (fork #4, #1139). **Merge fork PRs
   with a merge commit, never squash**: the pinned commit must stay reachable
   from the fork's master.
-- **The compiler base (`compiler/Dockerfile`, Go 1.24.0, NDK 21.4.7075529) is
-  pinned by DIGEST and must stay so**: `release.yml` rebuilds it on every tag,
+- **The compiler base (`compiler/Dockerfile`, NDK 21.4.7075529) is pinned by
+  DIGEST and must stay so**; its Go is swapped for 1.27.5 by checksum (the
+  base's own is 1.24.0): `release.yml` rebuilds it on every tag,
   and a drifted compiler shows first as a binary the hardware refuses to run,
   unrecoverable from the dashboard. **Moving the pin needs a real device in the
   loop** — CI never exercises this image.
