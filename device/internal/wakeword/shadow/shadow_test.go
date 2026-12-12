@@ -630,6 +630,93 @@ func TestBargeBarFiresOnOneFrameAtTheWakeBar(t *testing.T) {
 	}
 }
 
+// TestLowWakeThresholdKeepsThePairRuleDuringAReply: a wake threshold at or
+// under bargeInThreshold (office Dot, 2026-11-20: both 0.25) used to switch the
+// reply rules off, so one frame at that bar was enough to cut a reply (0.317).
+// While a reply plays it now takes two consecutive frames at bargeInThreshold,
+// with no one-frame rule (the wake bar is no higher than the pair bar). A wake
+// bar above the barge bar keeps the one-frame rule, whatever its value. Music
+// alone and idle keep the one-frame wake.
+func TestLowWakeThresholdKeepsThePairRuleDuringAReply(t *testing.T) {
+	var mu sync.Mutex
+	var crosses int
+	speaker, reply := true, true
+	inf := &fakeInferer{}
+	open := func(wake float32) *Scorer {
+		s := NewScorer(inf, wake, func(float32, float32, time.Time) {
+			mu.Lock()
+			crosses++
+			mu.Unlock()
+		})
+		s.SetBargeThreshold(0.25, func() bool { mu.Lock(); defer mu.Unlock(); return speaker })
+		s.SetReplyAudible(func() bool { mu.Lock(); defer mu.Unlock(); return reply })
+		inf.set(0.0, 0)
+		pushAll(t, s, wakeword.FeatWindow+1)
+		return s
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return crosses }
+
+	want := 0
+	for _, wake := range []float32{0.25, 0.20} {
+		s := open(wake)
+		for _, v := range []float32{0.25, 0.317, 0.49, 0.55, 0.9} {
+			inf.set(v, 0)
+			pushAll(t, s, 1)
+			inf.set(0.0, 0)
+			pushAll(t, s, 1)
+		}
+		// Wake under the barge bar: a pair at the wake bar is not enough.
+		inf.set(0.22, 0)
+		pushAll(t, s, 2)
+		inf.set(0.0, 0)
+		pushAll(t, s, 1)
+		if got := count(); got != want {
+			s.Close()
+			t.Fatalf("wake %.2f: crossed %d times on single frames during a reply", wake, got-want)
+		}
+		if _, bar, n := s.TakeBargeWindow(); n == 0 || bar != 0.25 {
+			s.Close()
+			t.Fatalf("wake %.2f: barge window frames %d bar %.2f: the reply rules were not in force", wake, n, bar)
+		}
+		// Two in a row at the barge bar: a barge.
+		inf.set(0.3, 0)
+		pushAll(t, s, 2)
+		want++
+		waitFor(t, "a two-frame barge", func() bool { return count() == want })
+		s.Close()
+	}
+
+	// A wake bar above the barge bar, under 0.5: one frame at it still barges.
+	s2 := open(0.40)
+	defer s2.Close()
+	inf.set(0.40, 0)
+	pushAll(t, s2, 1)
+	want++
+	waitFor(t, "a one-frame barge at the wake bar", func() bool { return count() == want })
+
+	// Music only: one frame at the wake threshold wakes, as before.
+	mu.Lock()
+	reply = false
+	mu.Unlock()
+	s3 := open(0.25)
+	defer s3.Close()
+	inf.set(0.3, 0)
+	pushAll(t, s3, 1)
+	want++
+	waitFor(t, "a one-frame wake over music", func() bool { return count() == want })
+
+	// Idle: the same.
+	mu.Lock()
+	speaker = false
+	mu.Unlock()
+	s4 := open(0.25)
+	defer s4.Close()
+	inf.set(0.3, 0)
+	pushAll(t, s4, 1)
+	want++
+	waitFor(t, "an idle one-frame wake", func() bool { return count() == want })
+}
+
 // TestMinFramesKeepsTheBargeBarAtTwoFrames: with OWW_MIN_FRAMES above 1 a
 // wake needs that many frames, so one frame at the wake bar does not barge.
 func TestMinFramesKeepsTheBargeBarAtTwoFrames(t *testing.T) {
