@@ -143,13 +143,36 @@ func (g *Gate) Push(pcm []byte, at time.Time) (out [][]byte, session uint32, end
 	return out, g.session, nil
 }
 
-// Open starts a session for a wake whose last frame was captured at crossAt.
-// The session begins WakeLead before it, so a command run on from the wake
-// word arrives whole; the part of the first frame before WakeLead is silenced.
+// Open starts a session for a wake whose last frame was captured at crossAt,
+// beginning the fixed WakeLead before it. See OpenLead.
+func (g *Gate) Open(crossAt, now time.Time) (session uint32, ok bool) {
+	return g.OpenLead(crossAt, now, WakeLead)
+}
+
+// Recent copies the ringed audio up to and including the frame captured at
+// crossAt: what a wake-end finder reads to choose this wake's lead. Copied so
+// the finder runs outside the lock; the mic loop never waits on it.
+func (g *Gate) Recent(crossAt time.Time) []byte {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []byte
+	for _, f := range g.frames {
+		if !f.at.After(crossAt) {
+			out = append(out, f.pcm...)
+		}
+	}
+	return out
+}
+
+// OpenLead starts a session for a wake whose last frame was captured at
+// crossAt. The session begins `lead` before that frame's end, where the wake
+// word ended (wakeend) or WakeLead without templates, so a command run on from
+// the wake word arrives whole; the part of the first frame before the lead is
+// silenced. A lead of 0 starts at the frame after the crossing.
 //
 // ok is false when a session is already open: a wake word spoken inside an
 // open session is just words, and must not start a second one.
-func (g *Gate) Open(crossAt, now time.Time) (session uint32, ok bool) {
+func (g *Gate) OpenLead(crossAt, now time.Time, lead time.Duration) (session uint32, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.open {
@@ -169,9 +192,12 @@ func (g *Gate) Open(crossAt, now time.Time) (session uint32, ok bool) {
 			cross = i
 		}
 	}
-	n := int((WakeLead + frameDur - 1) / frameDur)
+	if lead < 0 {
+		lead = 0
+	}
+	n := int((lead + frameDur - 1) / frameDur)
 	start := cross + 1 - n
-	pad := int((time.Duration(n)*frameDur-WakeLead)*FrameBytes/frameDur) &^ 1
+	pad := int((time.Duration(n)*frameDur-lead)*FrameBytes/frameDur) &^ 1
 	if start < 0 {
 		start, pad = 0, 0
 	}

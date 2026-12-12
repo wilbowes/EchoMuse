@@ -41,28 +41,26 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # EM_CONTROLLER_VERSION is baked into the image (ARG -> ENV in the
+  # Dockerfile), so it has to be known at BUILD time — and at build time
+  # the tag does not exist yet. controller/config.yaml's `version:` is
+  # the answer: the release workflow refuses to build unless that field
+  # equals the tag, so whatever is promoted carries the right version.
+  #
+  # The cost is that a main build BETWEEN releases bakes the version it
+  # is heading towards rather than a distinct one. That only shows on a
+  # sha- image pulled deliberately, which is not a supported way to run
+  # the controller — those exist to be promoted.
+  meta:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-      id-token: write       # provenance attestation (Sigstore OIDC)
-      attestations: write
-
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+      apt: ${{ steps.version.outputs.apt }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # EM_CONTROLLER_VERSION is baked into the image (ARG -> ENV in the
-      # Dockerfile), so it has to be known at BUILD time — and at build time
-      # the tag does not exist yet. controller/config.yaml's `version:` is
-      # the answer: the release workflow refuses to build unless that field
-      # equals the tag, so whatever is promoted carries the right version.
-      #
-      # The cost is that a main build BETWEEN releases bakes the version it
-      # is heading towards rather than a distinct one. That only shows on a
-      # sha- image pulled deliberately, which is not a supported way to run
-      # the controller — those exist to be promoted.
       - name: Version from the add-on pin
         id: version
         run: |
@@ -78,6 +76,81 @@ jobs:
           # from cache until the base digest moves (controller/Dockerfile).
           echo "apt=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
+  # One job per architecture, each on a runner of that architecture. Both
+  # used to build on one x86 runner with arm64 under QEMU: 85 s with a warm
+  # layer cache, but 567 s whenever the cache missed (2026-12-08, the base
+  # image bump in #1328), and it misses on every base bump and every Monday's
+  # apt refresh. The arm64 runner runs arm64 natively. Each pushes its image
+  # by digest only; `publish` joins the two under the sha- tag.
+  build:
+    needs: meta
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: controller
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            EM_CONTROLLER_VERSION=${{ needs.meta.outputs.version }}
+            APT_SNAPSHOT=${{ needs.meta.outputs.apt }}
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/echomuse-controller,push-by-digest=true,name-canonical=true,push=true
+          # A cache per architecture: one shared scope would have each job
+          # overwrite the other's index.
+          cache-from: type=gha,scope=controller-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=controller-${{ matrix.arch }}
+
+      - name: Record the digest
+        run: |
+          mkdir -p /tmp/digests
+          echo "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
+
+      - name: Hand the digest on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write       # provenance attestation (Sigstore OIDC)
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -91,19 +164,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Fetch the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: controller
-          push: true
-          platforms: linux/amd64,linux/arm64
-          build-args: |
-            EM_CONTROLLER_VERSION=${{ steps.version.outputs.version }}
-            APT_SNAPSHOT=${{ steps.version.outputs.apt }}
-          tags: ghcr.io/${{ github.repository_owner }}/echomuse-controller:${{ steps.version.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      # The one tag main publishes, on an index of exactly the two images
+      # the build jobs pushed. Both must be present: a single-architecture
+      # sha- image would release a controller that does not start on a Pi.
+      - name: Join both architectures under the sha- tag
+        id: merge
+        run: |
+          repo="ghcr.io/${{ github.repository_owner }}/echomuse-controller"
+          for a in amd64 arm64; do
+            [ -s "/tmp/digests/$a" ] || { echo "::error::no $a digest"; exit 1; }
+          done
+          docker buildx imagetools create \
+            -t "$repo:${{ needs.meta.outputs.sha }}" \
+            "$repo@$(cat /tmp/digests/amd64)" "$repo@$(cat /tmp/digests/arm64)"
+          digest="$(docker buildx imagetools inspect "$repo:${{ needs.meta.outputs.sha }}" --format '{{json .Manifest}}' | jq -r .digest)"
+          case "$digest" in sha256:*) ;; *) echo "::error::no index digest"; exit 1 ;; esac
+          docker buildx imagetools inspect "$repo@$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # Provenance for the image every release promotes: this workflow at
       # this commit built this digest. Stored beside the image in GHCR, so
@@ -113,7 +197,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/echomuse-controller
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
 
       # The PR check (ci.yml) only runs when the Dockerfile or requirements
@@ -126,17 +210,18 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-user-static
           controller/tools/cpu_baseline_check.sh \
-            ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.build.outputs.digest }}
+            ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.merge.outputs.digest }}
 
       # The arm64 half of the same image under a Cortex-A53 (Pi 3; the Pi 4's
       # A72 has the same ARMv8.0 set). Emulated on this x86 runner, about a
-      # minute. Main only: the PR job builds amd64 alone, and building arm64
-      # there under QEMU costs far more than this does. A failure here stops
+      # minute, and deliberately so: the point is to pretend to be a weaker
+      # CPU than the one that built it. Main only: the PR job builds amd64
+      # alone. A failure here stops
       # the release, which refuses a commit whose main build did not pass.
       - name: CPU baseline (Cortex-A53, arm64)
         run: |
           controller/tools/cpu_baseline_check.sh \
-            ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.build.outputs.digest }} \
+            ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.merge.outputs.digest }} \
             arm64
 
       # By digest, for the reason the release workflow documents: there is
@@ -151,15 +236,15 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.build.outputs.digest }}
+          image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.merge.outputs.digest }}
           format: cyclonedx
-          output: sbom-${{ steps.version.outputs.sha }}.cdx.json
+          output: sbom-${{ needs.meta.outputs.sha }}.cdx.json
 
       - name: Upload SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom-${{ steps.version.outputs.sha }}
-          path: sbom-${{ steps.version.outputs.sha }}.cdx.json
+          name: sbom-${{ needs.meta.outputs.sha }}
+          path: sbom-${{ needs.meta.outputs.sha }}.cdx.json
           if-no-files-found: warn
           retention-days: 90
 
@@ -171,7 +256,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.build.outputs.digest }}
+          image-ref: ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.merge.outputs.digest }}
           format: table
           severity: HIGH,CRITICAL
           exit-code: '0'

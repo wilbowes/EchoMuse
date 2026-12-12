@@ -206,7 +206,7 @@ which in practice means one whose address starts with `https://`.
 
 2. Select the **Provision Device** tile.
 
-   **You should see** the **Provision Echo Dot** window on step **1. Connect
+   **You should see** the **Provision an Echo** window on step **1. Connect
    Device**, with a **Connect Device** button and no warning box above it.
    That means USB is allowed, and you can go on to Stage 5.
 
@@ -287,12 +287,10 @@ to look for.
 1. Plug the Echo into the computer with the micro-USB cable. It can be
    started normally (in FireOS) or already in TWRP.
 
-   The wizard's header says **USB-A cable · amonet-biscuit prerequisite**.
-   The cable has to carry data, not only charge, and has micro-USB at the
-   Echo's end; on a laptop with only USB-C ports, use a USB-C to micro-USB
-   data cable or an adapter. The header names the Echo Dot's unlock
-   (amonet-biscuit); on an Echo 2nd gen yours is amonet-radar. Either way
-   it's the unlock firebreak already did, and there's nothing else to
+   The wizard's header says **micro-USB data cable · unlocked Echo**.
+   The cable has to carry data, not only charge; on a laptop with only
+   USB-C ports, use a USB-C to micro-USB data cable or an adapter. The
+   unlock is the one firebreak already did, and there's nothing else to
    install.
 
 2. Leave **Wipe data and cache first** (2) **off**. Turning it on erases the
@@ -354,8 +352,9 @@ note which: it tells you which button reaches TWRP if you ever need it in
 step 7. Then the
 transcript says "Escrowed … MB" and "A copy has been downloaded to your
 computer" (1), and your browser downloads a file named
-like `echomuse-stock-boot-1a2b3c4d.img`. If the browser asks whether to
-allow the download, allow it.
+like `echomuse-stock-boot-AB12-1a2b3c4d.img`: the last four characters of
+the Echo's serial, then part of the image's checksum. If the browser asks
+whether to allow the download, allow it.
 
 **Keep this file somewhere safe**, away from your Downloads folder's next
 clear-out. It's your way back to the Echo's original software. If you ever

@@ -135,6 +135,10 @@ Every stage is resumable: `assets` skips completed parts, clip generation
 tops up to the target count, and `build --from-step augment|train` restarts
 mid-pipeline.
 
+`build` (and Retrain in the UI) recomputes the augmented features when the
+clips or the augmentation settings have changed since they were built, and
+reuses them when they have not. `build --overwrite` recomputes them anyway.
+
 ## GPU / CPU
 
 The default image builds **CUDA 12.8 torch 2.7.1**, which supports Blackwell
@@ -332,6 +336,13 @@ also falls back, with a warning. Publication preserves other ONNX metadata and
 uses an atomic replacement, so a failed stamp cannot replace a finished model.
 The exported file's hash changes, causing normal model asset synchronization.
 
+Each export also carries `echomuse.wakeend.v1`: up to 32 of the build's own
+generated takes of the phrase, which an Echo uses to find where the wake word
+ended, so the command after it reaches speech to text whole (#1173). Your own
+recordings (`real_*`) are never used for this. A build that cannot make them
+logs a warning and publishes without; that Echo starts each command at a fixed
+260 ms before the detection instead.
+
 This exporter publishes ONNX only. Converting it separately to TFLite does not
 preserve these ONNX fields; metadata must be carried by that converter if a
 future consumer needs it.
@@ -356,6 +367,7 @@ oww_forge/
   forge_negatives.py   keeps your target phrases out of the adversarial negatives
   forge_progress.py    per-stage build progress for the web UI
   model_metadata.py    stamps the wake word's name and language into the .onnx
+  wakeend_templates.py the wake-end templates stamped beside them
   patch_oww_*.py       apply the two forge_* modules to the pinned openWakeWord
   patch_xpu.py         points upstream's CUDA-only device code at Intel's XPU
   piper_voices.py      Piper ONNX voices — accents/languages, and the phrase

@@ -47,6 +47,32 @@ function isIngress() {
 
 // Why WebUSB is unavailable, or null when it is fine.
 //
+// The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
+// idProduct 2007 on every board. Filtering Web Serial's picker on it leaves
+// the Echo alone instead of every port the computer has (32 ttyS entries on
+// a typical x86 Linux box, #1346). `showAll` is the way out if a browser or
+// OS reports the IDs differently and the filtered picker comes up empty.
+const EMOS_CONSOLE_USB = { usbVendorId: 0x1949, usbProductId: 0x2007 };
+
+function serialPickerOptions(showAll) {
+  return showAll ? {} : { filters: [EMOS_CONSOLE_USB] };
+}
+
+// WebUSB will not claim an interface another program holds; webadb turns
+// Chrome's NetworkError into "already in used by another program". After an
+// unlock that program is nearly always the adb server, which keeps running
+// (#1346). null for any other failure, which keeps its own message.
+function usbClaimHint(e) {
+  const msg = String((e && e.message) || e || '');
+  const cause = e && e.cause;
+  if (/already in used? by another program|unable to claim/i.test(msg)
+      || (e && e.name === 'NetworkError') || (cause && cause.name === 'NetworkError')) {
+    return 'Another program holds the Echo\u2019s USB connection, usually an adb server '
+      + 'left running from the unlock. Run `adb kill-server` on this computer and connect again.';
+  }
+  return null;
+}
+
 // WebUSB needs a secure context and no amount of code changes that, so this
 // exists only to say so BEFORE somebody unboxes a device — it used to surface
 // at the first click of Connect, with a cable already in their hand.
@@ -3223,14 +3249,21 @@ const _ADB = (() => {
         _lastUsbDevice = null;
       }
 
-      logFn('Requesting USB device — select the Echo Dot from the picker…');
+      logFn('Requesting USB device — select the Echo from the picker…');
       const usbDevice = await manager.BROWSER.requestDevice();
       if (!usbDevice) throw new Error('No device selected.');
       logFn(`Device selected: ${usbDevice.name ?? usbDevice.serial ?? 'unknown'}`);
       _lastUsbDevice = usbDevice;
 
       logFn('Opening USB connection…');
-      const connection = await usbDevice.connect();
+      let connection;
+      try {
+        connection = await usbDevice.connect();
+      } catch (e) {
+        const hint = usbClaimHint(e);
+        if (hint) throw new Error(hint);
+        throw e;
+      }
 
       logFn('Authenticating ADB…');
       // An adbd that does not know this browser's key waits forever: the Echo
@@ -4027,7 +4060,7 @@ function _wizardLogClass(msg, type) {
 // Code addresses these steps by id (_E below), never by position, so a step
 // can come or go without renumbering the runner and the panels.
 const _EMOS_STEPS = [
-  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo Dot via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" (Android) or "Echo" (TWRP) in the USB picker.' },
+  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" or "AEORD" (Android) or "Echo" (TWRP) in the USB picker.' },
   { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
   { id: 'escrow_boot',     mode: 'twrp',    label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
   { id: 'install_em',      mode: 'twrp',    label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
@@ -4288,6 +4321,85 @@ function _downloadBytes(bytes, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+// Whose escrowed boot image is this (#1345). Two Dots of one model on one
+// FireOS build escrow byte-identical images, so the md5 alone named both files
+// the same and the browser saved the second as "(1)". The serial's last four
+// tell a person which Echo a file came from; em_escrow on the controller is
+// what actually stops a restore writing another Echo's image.
+const _SERIAL_RE = /^[A-Za-z0-9]{6,32}$/;
+
+function escrowFileName(prefix, serial, md5) {
+  const tag = _SERIAL_RE.test(serial || '') ? `${serial.slice(-4).toUpperCase()}-` : '';
+  return `${prefix}-${tag}${md5.slice(0, 8)}.img`;
+}
+
+// The parts of a v0 boot header that belong to the board, not the build:
+// where LK loads the kernel and tags, the page size, and the `bootopt=` that
+// kaeru reads to pick the kernel's width (an emOS image keeps all four from
+// the stock image it was built from, em_emos_build). Product name is empty in
+// every vendor image read so far (donut, radar), so it cannot help.
+function bootHeaderShape(bytes) {
+  if (!bytes || bytes.length < 576) return null;
+  if (new TextDecoder().decode(bytes.slice(0, 8)) !== 'ANDROID!') return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const cmd = new TextDecoder().decode(bytes.slice(64, 576)).split('\0')[0];
+  const opt = cmd.match(/(?:^|\s)bootopt=(\S+)/);
+  return { kernelAddr: v.getUint32(12, true), tagsAddr: v.getUint32(32, true),
+           pageSize: v.getUint32(36, true), bootopt: opt ? opt[1] : '' };
+}
+
+function sameBootShape(a, b) {
+  return !!a && !!b && a.kernelAddr === b.kernelAddr && a.tagsAddr === b.tagsAddr
+    && a.pageSize === b.pageSize && a.bootopt === b.bootopt;
+}
+
+// May a restore write, and what is the operator told? Pure, so the cases are
+// tested (escrow_restore.test.mjs).
+//   source 'session': the bytes this page escrowed; refused only when the
+//     Echo now connected is not the one they were read from.
+//   source 'file': the controller's record decides (em_escrow.check). match
+//     writes; foreign is refused with no override (Wil 2026-12-11) — `dd` from
+//     TWRP stays for someone sure of an odd case. With no record, a header
+//     that does not match the partition is refused, one that does is asked.
+// -> { write, confirm: text to ask or null, refuse: text or null }
+function decideRestore(i) {
+  const four = s => (s ? s.slice(-4).toUpperCase() : null);
+  const dev = four(i.deviceSerial);
+  const byHand = `\n\nIf you are certain, it can be written by hand from a TWRP shell:\n`
+    + `  dd if=<the .img> of=${i.target || '<boot partition>'}`;
+  if (i.source === 'session') {
+    if (i.sessionSerial && i.deviceSerial && i.sessionSerial !== i.deviceSerial) {
+      return { write: false, confirm: null,
+        refuse: `The image this page escrowed came from Echo ${four(i.sessionSerial)}, and the `
+          + `Echo connected now is ${dev}. Nothing has been written. Connect `
+          + `${four(i.sessionSerial)}, or choose this Echo's own file.` };
+    }
+    return { write: true, confirm: null, refuse: null };
+  }
+  const verdict = i.check && i.check.verdict;
+  const owner = i.check && i.check.owner;
+  if (verdict === 'match') return { write: true, confirm: null, refuse: null };
+  if (verdict === 'foreign') {
+    return { write: false, confirm: null,
+      refuse: `That file was not escrowed from Echo ${dev}`
+        + (owner ? `; this controller escrowed it from Echo ${owner}.` : '.')
+        + ` Nothing has been written. Choose the file whose name carries ${dev}.` + byHand };
+  }
+  if (i.fileShape && i.partShape && !sameBootShape(i.fileShape, i.partShape)) {
+    return { write: false, confirm: null,
+      refuse: 'That image was made for a different board: its kernel address, page size or '
+        + `bootopt differ from what is on ${i.target || 'the boot partition'} now. `
+        + 'Nothing has been written.' + byHand };
+  }
+  return { write: false, refuse: null,
+    confirm: `This controller has no record of escrowing that file from Echo ${dev || '(serial unreadable)'}`
+      + (owner ? `. It escrowed the same bytes from Echo ${owner}, which is right for this `
+               + 'Echo only if both are the same model on the same FireOS build' : '')
+      + '. ' + (i.partShape ? 'Its header matches this Echo\'s boot partition. '
+                            : 'The boot partition\'s header could not be read to compare. ')
+      + 'The wrong image can leave the Echo unable to start. Write it?' };
+}
+
 // The emOS USB console, over Web Serial.
 //
 // NOT EXERCISED ON HARDWARE — written from what emos/README.md records rather
@@ -4520,6 +4632,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [provBoard, setProvBoard] = useState('');
   const [initFile, setInitFile]     = useState(null);
   const [emosConsole, setEmosConsole] = useState(null);
+  // After a filtered serial picker was cancelled, the next one lists every
+  // port (serialPickerOptions).
+  const serialShowAll = useRef(false);
   const [wifiSsid, setWifiSsid] = useState('');
   const [wifiPsk, setWifiPsk]   = useState('');
   const [wifiNetworks, setWifiNetworks] = useState([]);
@@ -5937,9 +6052,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // index this flow hardcodes. emosRef/emosTarget are the restore's inputs in
     // both flows.
     const md5 = await _md5Hex(bootImg);
-    setEmosRef({ bytes: bootImg, md5, target: boot.target });
+    const serial = await _readSerial(c);
+    setEmosRef({ bytes: bootImg, md5, target: boot.target, serial });
     setEmosTarget(boot.target);
-    _downloadBytes(bootImg, `echomuse-boot-before-patch-${md5.slice(0, 8)}.img`);
+    _downloadBytes(bootImg, escrowFileName('echomuse-boot-before-patch', serial, md5));
+    await _recordEscrow(serial, md5, bootImg.length, 'before-patch');
     addLog(`Escrowed ${boot.target} as it is now, md5 ${md5}. A copy has been downloaded `
          + 'to your computer. KEEP IT — from TWRP it puts this partition back as it was.', 'warn');
 
@@ -7672,13 +7789,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     const md5 = await _md5Hex(ref);
     addLog(`Escrowed ${(ref.length / 1024 / 1024).toFixed(1)} MB, md5 ${md5}`, 'ok');
-    setEmosRef({ bytes: ref, md5, target: refDev });
+    const serial = await _readSerial(c);
+    setEmosRef({ bytes: ref, md5, target: refDev, serial });
+    await _recordEscrow(serial, md5, ref.length, 'stock');
 
     // Handed to the operator as a file as well as held in the page. The copy
     // in the browser is the convenient one; the one on their disk is the one
     // that survives this tab being closed, and it is the ten-second undo for
     // everything after this point.
-    _downloadBytes(ref, `echomuse-stock-boot-${md5.slice(0, 8)}.img`);
+    _downloadBytes(ref, escrowFileName('echomuse-stock-boot', serial, md5));
     addLog('A copy has been downloaded to your computer. KEEP IT — it is both '
          + 'the build input and the recovery image. Restoring it takes about '
          + 'ten seconds and leaves /data untouched.', 'warn');
@@ -8249,6 +8368,38 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
          + 'everything installed on /data alone.', 'warn');
   }
 
+  // The Echo's serial: the key em_escrow files an escrow under. TWRP sets
+  // ro.serialno from the bootloader's androidboot.serialno; the cmdline is
+  // read directly when it does not. null when none reads clean.
+  async function _readSerial(c) {
+    for (const cmd of ['getprop ro.serialno', 'getprop ro.boot.serialno']) {
+      const s = ((await c.shell(cmd)) || '').trim();
+      if (_SERIAL_RE.test(s)) return s;
+    }
+    const m = ((await c.shell('cat /proc/cmdline')) || '').match(/androidboot\.serialno=([A-Za-z0-9]{6,32})/);
+    return m ? m[1] : null;
+  }
+
+  // Tell the controller whose image was just escrowed (em_escrow). Never
+  // blocks the run: without a record a restore from the file asks first.
+  async function _recordEscrow(serial, md5, size, kind) {
+    const fallback = 'a restore from the downloaded file will ask before writing it.';
+    if (!serial) {
+      addLog(`Could not read the serial, so whose image this is was not recorded; ${fallback}`, 'warn');
+      return;
+    }
+    try {
+      const r = await fetch(ingressPath('/api/provision/escrow_record'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ serial, md5, size, kind }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    } catch (e) {
+      addLog(`Could not record whose image this is (${e.message}); ${fallback}`, 'warn');
+    }
+  }
+
   // Put the device back the way it was found — which is NOT necessarily stock.
   // On a device that has been through the FireOS flow the escrow carries our
   // own permissive cmdline patch (measured 2026-09-06: slot A reads exactly
@@ -8294,6 +8445,41 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         throw new Error(`That file does not start with "ANDROID!" `
           + `(got "${magic.replace(/[^\x20-\x7e]/g, '.')}"), so it is not a boot image. `
           + 'Nothing has been written.');
+      }
+      // Whose image is it (#1345)? An in-page escrow can be stale against a
+      // re-plugged Echo; a file can be any Echo's.
+      const deviceSerial = await _readSerial(c);
+      let check = null, fileShape = null, partShape = null;
+      if (file) {
+        if (deviceSerial) {
+          try {
+            const r = await fetch(ingressPath('/api/provision/escrow_check'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ serial: deviceSerial, md5 }),
+            });
+            if (r.ok) check = await r.json();
+            else addLog(`The controller could not say whose file this is (HTTP ${r.status}).`, 'warn');
+          } catch (e) {
+            addLog(`The controller could not say whose file this is (${e.message}).`, 'warn');
+          }
+        }
+        if (!check || check.verdict === 'no_record') {
+          fileShape = bootHeaderShape(bytes);
+          await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1 2>/dev/null`);
+          try { partShape = bootHeaderShape(await c.pull('/tmp/emos_hdr.img')); } catch (_) { /* compared as unreadable */ }
+          await c.shell('rm -f /tmp/emos_hdr.img');
+        }
+      }
+      const d = decideRestore({ source: file ? 'file' : 'session', deviceSerial,
+        sessionSerial: emosRef?.serial, check, fileShape, partShape, target });
+      if (d.refuse) throw new Error(d.refuse);
+      if (d.confirm) {
+        addLog(d.confirm, 'warn');
+        if (!window.confirm(d.confirm)) {
+          addLog('Restore cancelled. Nothing has been written.', 'warn');
+          return;
+        }
       }
       addLog('── RESTORE ESCROWED BOOT IMAGE ──', 'head');
       let err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image');
@@ -8346,13 +8532,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 
     let port;
     try {
-      port = await navigator.serial.requestPort();
+      port = await navigator.serial.requestPort(serialPickerOptions(serialShowAll.current));
     } catch (e) {
       // Cancelled, or the picker timed out before emOS's port appeared.
       if (e?.name === 'NotFoundError') {
+        const filtered = !serialShowAll.current;
+        serialShowAll.current = true;
         throw new Error('No serial port was chosen. The port appears as "emOS" '
           + 'and only once the emOS boot starts, which is the ring beginning to '
-          + 'fill — click Connect Console again once it is there.');
+          + 'fill — click Connect Console again once it is there.'
+          + (filtered ? ' The next picker lists every serial port, in case this '
+                        + 'computer reports the Echo differently.' : ''));
       }
       throw e;
     }
@@ -8995,8 +9185,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         {/* Header */}
         <div style={{ background: 'linear-gradient(180deg,var(--card),var(--bg))', borderBottom: '1px solid var(--border-hard)', padding: '20px 24px 16px', boxShadow: '0 1px 0 var(--sheen) inset', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision Echo Dot</div>
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome/Edge only · USB-A cable · amonet-biscuit prerequisite</div>
+            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision an Echo</div>
+            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome or Edge · micro-USB data cable · unlocked Echo</div>
           </div>
           <CircleButton onClick={onClose} title="Close">×</CircleButton>
         </div>
