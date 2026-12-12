@@ -61,7 +61,7 @@ def word(tmp_path, monkeypatch):
     monkeypatch.setattr(forge, "missing_assets", lambda: [])
     torch = types.SimpleNamespace(__version__="0", cuda=types.SimpleNamespace(is_available=lambda: False))
     monkeypatch.setitem(sys.modules, "torch", torch)
-    meta = types.SimpleNamespace(publish_model=lambda s, d, c: d.write_bytes(s.read_bytes()),
+    meta = types.SimpleNamespace(publish_model=lambda s, d, c, extra=None: d.write_bytes(s.read_bytes()),
                                  training_metadata=lambda c: None)
     monkeypatch.setitem(sys.modules, "model_metadata", meta)
     t = Trainer(work)

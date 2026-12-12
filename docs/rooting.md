@@ -272,7 +272,11 @@ The device is still in TWRP and the wizard says so. Reconnect and use
 device at the escrow step, verifies it against the partition, and leaves
 `/data` untouched. If you have reloaded the page since, choose the
 `echomuse-stock-boot-*.img` file you downloaded at that step; it is the same
-bytes.
+bytes. The wizard writes a file without asking only if this controller
+escrowed it from the Echo that is connected. A file made for another model
+is refused, and so is one escrowed from a different Echo when this
+controller holds the connected Echo's own. Anything else is compared with
+the boot partition, and you are asked first.
 
 ### If the first boot after flashing emOS does not come up
 

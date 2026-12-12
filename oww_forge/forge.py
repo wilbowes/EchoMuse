@@ -430,6 +430,20 @@ def write_features_stamp(work: Path, inputs) -> None:
     tmp.replace(work / FEATURES_STAMP)
 
 
+def wakeend_metadata(work: Path) -> dict[str, str]:
+    """The wake-end templates entry for the published model, or nothing: a model
+    without them still works, and the Echo keeps its fixed lead."""
+    import base64
+    import wakeend_templates
+    try:
+        t = wakeend_templates.build(wakeend_templates.generated_clips(work))
+    except Exception as e:  # never cost a finished training run
+        log(f"WARNING: no wake-end templates in the model: {e}")
+        return {}
+    log(f"wake-end templates: {t[8] | t[9] << 8} takes, {len(t) / 1e3:.0f} kB")
+    return {wakeend_templates.KEY: base64.b64encode(t).decode()}
+
+
 def cmd_build(args) -> None:
     name = args.name
     cfg_path = WAKEWORDS / name / "config.yml"
@@ -498,7 +512,7 @@ def cmd_build(args) -> None:
         dest = MODELS / f"{name}.onnx"
         if cfg_path.read_text() != config_text:
             sys.exit("training config changed during the build; refusing to publish mismatched metadata")
-        publish_model(src, dest, config)
+        publish_model(src, dest, config, wakeend_metadata(work))
         log(f"model ready: {dest} ({dest.stat().st_size / 1e3:.0f} kB)")
         log("install into EchoMuse: see oww_forge/README.md §Installing")
 

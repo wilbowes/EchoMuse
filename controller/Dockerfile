@@ -133,6 +133,9 @@ COPY em_*.py version.py ./
 COPY esphome/ ./esphome/
 # Device payloads (start_server.sh etc.) — canonical copies served to devices
 COPY device_payloads/ ./device_payloads/
+# Wake-end templates for the stock wake words, stamped into their classifiers
+# on the way to an Echo (em_wakeend).
+COPY wakeend/ ./wakeend/
 # Timer alarm sound (HA Voice PE, CC BY 4.0 — attribution in sounds/LICENSE.md,
 # which ships with the audio rather than only in the repo).
 COPY sounds/ ./sounds/

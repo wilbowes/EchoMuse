@@ -765,6 +765,33 @@ push and every connect.
   since the score plateaus for 2-4 frames. The part of the first frame before
   the lead is silenced on a copy: the ring's buffer is shared.
 
+- **2026-12-10: the lead is now found per wake (`internal/wakeend`, #1173),
+  and `WakeLead` is the fallback.** Subsequence DTW of the ring's mel frames
+  against marked takes of the wake word (templates, stamped into the
+  classifier's ONNX metadata); the median of the templates' ends. Judged by
+  Whisper's clean-start window, not a marked end: cutting AT the aligner's
+  end gave a clean transcript on only 17 of 37 run-on clips, and 8 of 168
+  clips have no clean cut at all ("Jarvis is" -> "this is"). Chatterbox set,
+  7 cloned voices x Hey Jarvis/Hey Verona x 6 commands x 2 takes, decided at
+  the crossing with no lookahead: run-on 14/29 clean vs WakeLead's 12/29;
+  paused 44/46 vs 38/46. Tried and not used: a trained BiGRU end detector
+  (ties DTW, 18/31, only once the test engine is in its training; 54% at
+  ±30ms on an unseen engine), a silence-first rule (adds nothing once
+  templates are licensed Kokoro/Piper), extending through falling energy,
+  shifting the cut, averaging DTW with the detector, marking templates at
+  their own window centre (all flat or worse). Same-voice "enrolment"
+  templates did not beat 72 cross-voice ones. Piper x24 = x72. Scripts and
+  numbers: em-diag/wake-end-2026-12-09, notes plan-wake-end-2026-12-05.md.
+  15LE (armv7): 52 ms per wake with the C/NEON DTW (Go loops: 217 ms); fewer
+  templates or a 1.3 s ring cost accuracy. Bench 2026-12-10, 15LE, one real
+  speaker, Hey Verona (Piper x32 templates): 9 turns, no wake word in any
+  transcript (the fixed lead had let "Hey Verona" through); leads 75-325 ms.
+  3 of 7 transcripts began with a stray "Now"/"They": re-cutting the
+  recordings, two needed the cut 80-120 ms later and Whisper heard the third
+  clean (so possibly HA's STT). +120 ms would have cleaned all seven without
+  losing a first word, but the offline set says shifting does not help:
+  decide on a real-voice set judged with HA's own STT.
+
 - **A crossing inside an open session is words, not a wake** — `Gate.Open`
   refuses and `onWakeCrossing` drops it.
 
@@ -1360,6 +1387,8 @@ enabled it and nothing happened" this removes.
   the floor halves small's fires at the low bar but leaves 16-20/h, nowhere
   near forge's ~1.6/h: it does not unlock 0.15/0.3. Tracker item 3 closed,
   no.
+
+- **2026-12-12, replies keep the pair rule whatever the thresholds (#1281).** With `owwThreshold` at or under `bargeInThreshold` the playback rules switched off, so one frame of the Echo's own reply could barge: danielhernik's office Dot 2 (both 0.25, powered speakers on the jack, 1.5–3.8 dB of AEC) cut a reply at 0.317 with nobody talking, then opened a phantom `no_speech` turn, which is audio leaving the Echo on no wake word. The fix asks two consecutive frames at `bargeInThreshold` during a reply (`replyAudible`), no one-frame rule. This RAISES the reply bar when `owwThreshold` < `bargeInThreshold` (0.20/0.25: a pair at 0.25), against the 2026-07 rule that the barge bar "never raises" (JOURNAL.md:475). Chosen anyway: it matches `em_barge.decide`, which already paired at the barge bar, so only the Echo changed; and fewer false wakes during a reply fits "smarter, not more sensitive" (Wil, 2026-11-28). The alternative, a pair at the lower of the two, would have loosened the controller too. Music alone keeps the never-raises rule. The jack-AEC cause is open on our side.
 
 ## The external audio jack
 

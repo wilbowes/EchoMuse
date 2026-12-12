@@ -219,3 +219,51 @@ func TestFloorFollowsQuietAndResistsSpeech(t *testing.T) {
 		t.Fatalf("0.4s of speech dragged the floor from %.4f to %.4f", base, g.Floor())
 	}
 }
+
+// A wake-end finder's lead replaces WakeLead for that wake: 100ms back from
+// the end of crossing frame 6 is 60ms into frame 5; 0 starts after it; a
+// negative lead is 0.
+func TestOpenLeadUsesThisWakesLead(t *testing.T) {
+	for _, c := range []struct {
+		lead  time.Duration
+		first byte
+		pad   int
+	}{
+		{100 * time.Millisecond, 5, FrameBytes * 3 / 4},
+		{0, 7, 0},
+		{-30 * time.Millisecond, 7, 0},
+		{160 * time.Millisecond, 5, 0},
+	} {
+		g := New(0, 0, 0)
+		fill(t, g, 10)
+		if _, ok := g.OpenLead(at(6), at(9), c.lead); !ok {
+			t.Fatalf("lead %v: not opened", c.lead)
+		}
+		out, _, _ := g.Push(pcm(10), at(10))
+		if tag(out[0]) != c.first {
+			t.Errorf("lead %v: starts at frame %d, want %d", c.lead, tag(out[0]), c.first)
+		}
+		for i := 0; i < len(out[0]) && i < c.pad; i++ {
+			if out[0][i] != 0 {
+				t.Fatalf("lead %v: byte %d not silenced", c.lead, i)
+			}
+		}
+		if c.pad == 0 && out[0][0] != c.first {
+			t.Errorf("lead %v: first frame silenced with no pad", c.lead)
+		}
+	}
+}
+
+// Recent is the ring up to and including the crossing frame, copied.
+func TestRecentStopsAtTheCrossing(t *testing.T) {
+	g := New(0, 0, 0)
+	fill(t, g, 10)
+	r := g.Recent(at(6))
+	if len(r) != 7*FrameBytes || r[len(r)-1] != 6 || r[0] != 0 {
+		t.Fatalf("Recent: %d bytes, last tag %d", len(r), r[len(r)-1])
+	}
+	r[0] = 99
+	if g.frames[0].pcm[0] != 0 {
+		t.Fatal("Recent shares the ring's buffers")
+	}
+}

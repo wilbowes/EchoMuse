@@ -154,7 +154,12 @@ def decide(*,
         # frame (2026-11-18, C95 at 3m: 4 of 9 misses peaked 0.53-0.73 on one
         # frame), and the reply alone never got near it (20 min of stories:
         # one frame at 0.30, otherwise <= 0.006).
-        if score >= wake_threshold:
+        # Only while the wake bar sits above the barge bar: at or under it,
+        # one frame at the wake bar is one frame at the pair bar, and the
+        # pair rule would never matter (office Dot 2026-11-20, both 0.25: one
+        # frame at 0.317 cut a reply nobody interrupted). The device's
+        # shadow.barsLocked keeps the same rule.
+        if wake_threshold > barge_threshold and score >= wake_threshold:
             return BargeDecision(
                 True, f"score={score:.3f} >= {wake_threshold:.2f} (one frame at the wake bar)")
         return BargeDecision(False, "")

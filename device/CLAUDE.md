@@ -261,8 +261,8 @@ in `pkg/board/hardware.go`, found once by `board.Resolve`, opened via
 Spec: `docs/listening.md`. Under `owwOnDevice=on`, with a controller announcing
 `listen_session` and a scorer loaded, the device is `local`: **nothing is
 sent** until a crossing opens a `listen.Gate` session, which sends `0x07` frames
-from `listen.WakeLead` (260ms) before the crossing until `listen_close` or a
-device limit. `listen.Resolve` decides the state; `syncListenState` reports
+from where the wake word ended (`internal/wakeend`; `listen.WakeLead`, 260ms
+before the crossing, without templates) until `listen_close` or a device limit. `listen.Resolve` decides the state; `syncListenState` reports
 `listen_state` on every config push and connect.
 
 - **The limits are the device's**: no `listen_ack` in 3s, 30s max, mute,
@@ -270,8 +270,15 @@ device limit. `listen.Resolve` decides the state; `syncListenState` reports
 - **Missing scorer is `degraded`, never `stream`.** The button still works.
 - **One timestamp per frame**, given to both `PushBytesAt` and `Gate.Push`;
   crossings carry CAPTURE time.
-- **`WakeLead` is counted in FRAMES back from the crossing frame**, not time;
+- **The lead is counted in FRAMES back from the crossing frame**, not time;
   the pre-lead part of the first frame is silenced on a copy (shared buffer).
+- **Wake end (#1173)**: `wakeend.Finder.Lead` runs on the scorer goroutine
+  over `Gate.Recent` (a copy), outside the gate's lock, then `OpenLead`.
+  Templates are an ONNX `metadata_props` entry (`echomuse.wakeend.v1`, base64
+  `.wakeend`) in the classifier: the forge stamps its models, the controller
+  stamps stock ones (`em_wakeend`). Reloaded when the classifier file changes
+  (`classifierSig`). Judge changes by Whisper's clean-start window, never by
+  distance to a marked end; `testdata/wakeend_ref.py` is the reference.
 - A crossing inside an open session is words — `Gate.Open` refuses.
 - **`mic_stop` ends only a lock_mic turn**, never local listening or a session
   (sessions end by id via `listen_close`). `mic_start` with lock_mic REPLACES
@@ -315,9 +322,13 @@ frames sent to the wire.
   measured in `enqueue`, and the first frame records NO gap.
 - **No WALL-CLOCK timestamps from the device**: ages, or the MONOTONIC clock.
 - **Thresholds must match**: `SetBargeThreshold` applies the lower bar while
-  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`), and never
-  raises it. `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has
-  agreed / missed / **not_comparable**.
+  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`); over
+  music alone it never raises it. **During a reply (`SetReplyAudible`) with
+  `owwThreshold` at or under `bargeInThreshold`, a crossing is two consecutive
+  frames at `bargeInThreshold` with no one-frame rule** (`shadow.barsLocked`,
+  `em_barge.decide` the same; #1281): fewer false wakes beats an easier barge.
+  `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has agreed /
+  missed / **not_comparable**.
 - Correlation (`em_shadow.ShadowTracker`) at turn-persist time: nearest crossing
   within `MATCH_WINDOW_S` (2.0s) wins and is **consumed**. `turns.dev_shadow`
   = was it scoring; `wake_counters.dev_*` = crossings with no turn.
