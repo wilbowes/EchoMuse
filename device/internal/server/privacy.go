@@ -24,6 +24,8 @@ const (
 	// out, so mute ourselves: both then say muted and the mic is off, and
 	// the next press unmutes both.
 	privacyMuteOurs
+	// gpio-privacy only: the button took the latch out of mute, so follow it.
+	privacyUnmuteOurs
 )
 
 func decidePrivacy(ours, driver bool) privacyAction {
@@ -41,7 +43,8 @@ const privacySettle = 700 * time.Millisecond
 
 // reconcilePrivacySoon checks the two agree once a press has settled.
 func (m *muteController) reconcilePrivacySoon() {
-	if !internalLed.PrivacyDriver() {
+	// gpio-privacy has its own checks (privacy_latch.go).
+	if !internalLed.PrivacyDriver() || internalLed.PrivacyLatch() {
 		return
 	}
 	time.AfterFunc(privacySettle, func() { m.reconcilePrivacy(5) })

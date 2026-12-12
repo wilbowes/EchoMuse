@@ -1,0 +1,15 @@
+{
+  "id": "wizard-install",
+  "title": "Wizard step 4: install EchoMuse",
+  "image": "wizard-install.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Install EchoMuse",
+      "target": {
+        "button": "Install latest from GitHub"
+      },
+      "label_drawn": true
+    }
+  ]
+}

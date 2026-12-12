@@ -2700,9 +2700,16 @@ def test_the_flash_step_verifies_against_the_partition():
     # Matched against shell CALLS, not against the text "of=" — the restore's
     # failure message quotes a dd command for the operator to run by hand, and
     # a guard that greps for the thing it forbids finds the prose explaining it
-    # and fails on a file that is correct. Three times now.
+    # and fails on a file that is correct. Three times now. A dd whose output
+    # is a scratch file under /tmp READS the partition (the restore reads its
+    # header to compare boards, #1345), so only an of= elsewhere is a write.
+    def writes_partition(line):
+        return "c.shell(" in line and re.search(r"\bof=(?!/tmp/)", line) is not None
+    assert writes_partition("await c.shell(`dd if=${img} of=${target} bs=2048`);")
+    assert writes_partition("await c.shell('dd if=/tmp/x.img of=/dev/block/mmcblk0p10');")
+    assert not writes_partition("await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1`);")
     for line in fn.splitlines():
-        assert not ("c.shell(" in line and "of=" in line), (
+        assert not writes_partition(line), (
             "no caller may issue its own partition write — the one dd that "
             f"does lives in _writeBootPartition: {line.strip()}")
 
@@ -2939,7 +2946,7 @@ def test_the_emos_release_workflow_asserts_what_it_publishes():
     # The off-target checks run against the source being published. Each one
     # drives a parser or an invariant whose failure is silent on hardware.
     for check in ("ringsim --check", "pwcheck", "tmoutcheck", "wpacheck",
-                  "cmdlinecheck", "dnscheck"):
+                  "cmdlinecheck", "dnscheck", "wifiundocheck", "dhcpcheck"):
         assert check in wf, f"the release must run {check}"
     # The bundle is what carries everything but the compat init, so a release
     # that skipped building it would publish an empty-handed payload.
@@ -2950,7 +2957,9 @@ def test_the_emos_release_workflow_asserts_what_it_publishes():
 
     published = set()
     for job in yaml.safe_load(wf)["jobs"].values():
-        for step in job["steps"]:
+        # A job that calls a reusable workflow (armv7-tools) has no steps of
+        # its own; it publishes nothing.
+        for step in job.get("steps", []):
             files = (step.get("with") or {}).get("files")
             if files:
                 published |= {f.strip() for f in files.split("\n") if f.strip()}

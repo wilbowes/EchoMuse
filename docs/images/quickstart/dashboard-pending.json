@@ -1,0 +1,23 @@
+{
+  "id": "dashboard-pending",
+  "title": "The new Echo, waiting for approval",
+  "image": "dashboard-pending.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Waiting for you",
+      "target": {
+        "text": "Pending Approval"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Open it",
+      "target": {
+        "selector": "xpath=//div[starts-with(normalize-space(text()),\"Pending Approval\")]/following-sibling::div[1]/*[1]"
+      },
+      "label_drawn": true
+    }
+  ]
+}

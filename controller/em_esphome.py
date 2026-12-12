@@ -1379,6 +1379,13 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 conversation_id=self._conversation_id,
                 flags=VOICE_REQUEST_FLAGS_WAKE_WORD_DONE,
                 wake_word_phrase=wake_word_phrase,
+                # HA 2026.12 scales the mic audio by volume_multiplier
+                # (core #190096). Left unset it decodes as 0.0, which is
+                # digital silence: no VAD start, then no text recognized.
+                # 1.0 is ESPHome's own default.
+                audio_settings=api_pb2.VoiceAssistantAudioSettings(
+                    volume_multiplier=1.0,
+                ),
             ))
 
             # ── Stream mic audio from device.voice_queue ──────────────────
@@ -1778,6 +1785,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # the turn streams ungated exactly as before.
         vad = em_speechgate.new_turn()
         gate = em_speechgate.SpeechGate() if vad is not None else None
+        # Whether the early beam lock in the gate branch below has fired
+        # this turn: at most one per turn, however many frames clear the
+        # room's noise floor while the gate is still holding.
+        early_locked = False
 
         def _is_speech(chunk: bytes) -> bool:
             samples = np.frombuffer(chunk, dtype=np.int16)
@@ -1938,6 +1949,26 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     if gate.open and not speech_seen:
                         speech_seen = True
                         log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f}")
+                        em_tasks.spawn(device.beam_lock())
+                    elif not gate.open and not early_locked and _is_speech(payload):
+                        # The stream this loop is scoring can be the quiet one
+                        # a mic restart leaves behind: mic_start without
+                        # lock_mic (continuation turns, the defensive
+                        # restarts, any TTS restart) resets the beam to ch6
+                        # omni, ~14 dB under a locked beam — quiet enough that
+                        # Silero never scores it as speech, so a lock that
+                        # waits for the gate to open never happens while the
+                        # gate waits for loud audio only a lock can give it:
+                        # deadlock, a turn in four no_speech on the Dot 2
+                        # (#1285). Lock on the first frame above the room's
+                        # noise floor — the same 3×-floor discriminator the
+                        # no-speech timeout uses; the device no-ops the lock
+                        # above when the gate later opens on a beam this
+                        # already locked. Must NOT set speech_seen: while the
+                        # gate holds, it owns the no-speech timeout, so a
+                        # stream the gate never opens still ends no_speech.
+                        early_locked = True
+                        log.info(f"[{self._log_name}] Early beam lock (RMS speech while gate held)")
                         em_tasks.spawn(device.beam_lock())
                 for payload in frames:
                     # Every frame, not just until the first hit: the controller's

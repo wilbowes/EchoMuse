@@ -47,11 +47,32 @@ jobs:
       - name: Coverage floors
         working-directory: controller
         run: python tools/coverage_floor.py check coverage.json
+      # The bench's scoring rules (#892). Its runs need captures, which stay
+      # off the repository; the rules that score them are tested here.
+      - name: Audio bench metrics
+        working-directory: tools/audio_bench
+        run: python -m pytest test_metrics.py -q
+
+  # Its own job so it runs beside the unit suite rather than after it: the
+  # two were 165 s + 80 s in one job, which set the whole run's wall time.
+  # Nothing couples them; they already needed separate pytest processes.
+  controller-scenarios:
+    name: Controller scenario tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The unit job's dependency set, held to requirements.txt the same way,
+      # so the controller process the harness starts imports what it imports.
+      - name: Install test dependencies
+        run: pip install -c controller/requirements.txt pytest numpy scipy pyyaml aiohttp websockets bcrypt zeroconf protobuf cryptography onnxruntime onnx==1.20.1
       # The real controller process, an Echo speaking the wire contract, and
       # Home Assistant played by aioesphomeapi, the library HA's ESPHome
-      # integration uses (scenarios/harness.py). Its own pytest run, after the
-      # unit suite: aioesphomeapi and our vendored esphome/ register the same
-      # protobuf messages, which one process refuses. TTS is served as wire-
+      # integration uses (scenarios/harness.py). Never in one pytest process
+      # with the unit suite: aioesphomeapi and our vendored esphome/ register
+      # the same protobuf messages, which one process refuses. TTS is served as wire-
       # rate WAV and passed through; ffmpeg decodes the timer alarm's FLAC.
       - name: Scenario tests
         working-directory: controller
@@ -59,11 +80,6 @@ jobs:
           command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
           pip install -c requirements.txt aioesphomeapi==36.0.1
           python -m pytest scenarios/ -v
-      # The bench's scoring rules (#892). Its runs need captures, which stay
-      # off the repository; the rules that score them are tested here.
-      - name: Audio bench metrics
-        working-directory: tools/audio_bench
-        run: python -m pytest test_metrics.py -q
 
   forge-metadata-tests:
     name: ONNX metadata round trip
@@ -129,6 +145,8 @@ jobs:
         run: |
           node controller/tests/wifi_scan.test.mjs
           node controller/tests/boot_target.test.mjs
+          node controller/tests/escrow_restore.test.mjs
+          node controller/tests/wizard_pickers.test.mjs
           node controller/tests/sysread.test.mjs
           node controller/tests/pm_verdict.test.mjs
           node controller/tests/wizard_log_class.test.mjs
@@ -146,6 +164,7 @@ jobs:
           node controller/tests/fetch_deadline.test.mjs
           node controller/tests/duplicate_device.test.mjs
           node controller/tests/our_boot_image.test.mjs
+          node controller/tests/fleet_overrides.test.mjs
           node controller/tests/donor_gate.test.mjs
           node controller/tests/device_line.test.mjs
           node controller/tests/link_row.test.mjs
@@ -793,6 +812,8 @@ jobs:
           /tmp/cmdlinecheck
           cc -O2 -o /tmp/serialcheck emos/init/serialcheck.c
           /tmp/serialcheck
+          cc -O2 -o /tmp/wifiundocheck emos/init/wifiundocheck.c
+          /tmp/wifiundocheck
       # DNS comes from the DHCP lease (#1066), by RFC 2131/2132/3396. A wrong
       # parse keeps the address and the controller and loses only names.
       - name: DNS is taken from the lease, by the spec
@@ -802,6 +823,13 @@ jobs:
       # Every node in /dev comes from the kernel's uevents. A node with the
       # wrong numbers opens something else: on the Echo Dot 3 the old table's
       # ttyGS0 was the jack detector, and the USB console sat silent.
+      # The DHCP client takes turns asking for broadcast and unicast replies
+      # (#1163, #714): a network that delivers only one leaves the other mode
+      # associated with no address, silently, and a WiFi change to it reverts.
+      - name: DHCP tries both reply modes and knows when it bound
+        run: |
+          cd emos/init && cc -O2 -o /tmp/dhcpcheck dhcpcheck.c
+          /tmp/dhcpcheck
       - name: Device nodes are made the way the kernel describes them
         run: |
           cc -O2 -o /tmp/devcheck emos/init/devcheck.c
@@ -947,3 +975,12 @@ jobs:
           } | sort -u > /tmp/shell-scripts
           cat /tmp/shell-scripts
           xargs shellcheck --severity=warning < /tmp/shell-scripts
+      # All five Dockerfiles, at the strictest threshold, since nothing was
+      # left once each exception had a written reason (#822). DL3008 is off
+      # in .hadolint.yaml, and the DL4006 exceptions sit on their own lines.
+      # hadolint-py for the same reason as shellcheck-py.
+      - name: Run hadolint
+        run: |
+          pip install hadolint-py==2.15.1.2
+          git ls-files '*Dockerfile*' | tee /dev/stderr \
+            | xargs hadolint --failure-threshold style

@@ -1,0 +1,15 @@
+{
+  "id": "wizard-usb-blocked",
+  "title": "Wizard on an http:// page: USB is blocked",
+  "image": "wizard-usb-blocked.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Page isn't secure",
+      "target": {
+        "text": "USB is blocked"
+      },
+      "label_drawn": true
+    }
+  ]
+}

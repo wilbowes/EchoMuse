@@ -1,0 +1,24 @@
+{
+  "id": "device-wake-word",
+  "title": "Kitchen's wake word settings",
+  "image": "device-wake-word.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Listens on the Echo",
+      "target": {
+        "text": "On this Echo",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Private until woken",
+      "target": {
+        "text": "Now: listening privately"
+      },
+      "label_drawn": true
+    }
+  ]
+}

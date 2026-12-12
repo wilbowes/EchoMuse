@@ -1,0 +1,15 @@
+{
+  "id": "wizard-flash",
+  "title": "Wizard step 6: flash and verify",
+  "image": "wizard-flash.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Writes to the Echo",
+      "target": {
+        "button": "Flash emOS"
+      },
+      "label_drawn": true
+    }
+  ]
+}

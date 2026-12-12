@@ -157,6 +157,9 @@ func main() {
 	// applyAecConfig from env defaults below and on every config push.
 	mics := board.CurrentLayout().Mics
 	canceller := aec.NewFrame(mics.NumMics(), mics.AECFrame)
+	// Before the speaker exists: its write loop feeds the de-aliasing ring
+	// from the first period, on the side the loopback carries (#273).
+	canceller.SetRefSide(mics.EchoRefSide)
 
 	// The level tap drives the energy-reactive LED ring ("meter" pattern).
 	// The Server doesn't exist yet when the speaker starts its pump loop,
@@ -484,6 +487,9 @@ func main() {
 		// A Bluetooth link's results have nowhere to go now, and a
 		// controller that comes back starts from no links.
 		bleBridge.DropAll()
+		// The controller's duck went with the link: it will not send
+		// `duck off` for that turn, so the local duck must not wait for it.
+		localDuck.Reset()
 		// Stop any device-local animation: the controller that owned it is
 		// gone, and the pulse below would otherwise fight its ticker. Safe to
 		// repeat — StopAnim only bumps the animator generation, and the pulse
@@ -678,7 +684,7 @@ func main() {
 	// The depth is read at duck time rather than latched, so a config change
 	// takes effect on the next turn without a restart.
 	controlClient.OnDuck(func(on bool) {
-		localDuck.Confirm()
+		localDuck.Confirm(on)
 		if on {
 			pcmSpeaker.SetDuck(config.Get().DuckDb)
 		} else {
@@ -1307,6 +1313,10 @@ var shadowState struct {
 	// streamSig is the streaming embedding file the running scorer was
 	// built beside (shadow.StreamFileSig), so one installed later is noticed.
 	streamSig string
+	// wakeEndSig is the classifier file the wake-end templates were read
+	// from (classifierSig): the controller re-sends a classifier with
+	// templates stamped in under the same name, and that must take effect.
+	wakeEndSig string
 }
 
 // applyShadowConfig starts, stops or re-points on-device wake word scoring from
@@ -1326,6 +1336,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	if mode == config.OnDeviceOff {
 		if dc.ShadowScorer() != nil {
 			dc.SetShadowScorer(nil)
+			dc.SetWakeEnd(nil)
 			log.Printf("[shadow] on-device wake word disabled")
 		}
 		shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
@@ -1343,10 +1354,16 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		sc.SetMinFrames(snap.OwwMinFrames)
 		if snap.BargeInEnabled != nil && *snap.BargeInEnabled && spk != nil {
 			sc.SetBargeThreshold(float32(snap.BargeInThreshold), speakerPlaying(spk))
+			sc.SetReplyAudible(replyAudible(spk))
 		} else {
 			sc.SetBargeThreshold(0, nil)
+			sc.SetReplyAudible(nil)
 		}
 		syncReplyTaps(dc, cc, spk, srv, model, threshold, false)
+		if sig := classifierSig(model); sig != shadowState.wakeEndSig {
+			dc.SetWakeEnd(openWakeEnd(model))
+			shadowState.wakeEndSig = sig
+		}
 		if shadowState.mode != mode {
 			shadowState.mode = mode
 			log.Printf("[shadow] mode now %q (%s)", mode, actsOnCrossings(mode))
@@ -1367,6 +1384,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			log.Printf("[shadow] not started: %v", err)
 		}
 		dc.SetShadowScorer(nil)
+		dc.SetWakeEnd(nil)
 		shadowState.mode, shadowState.model = mode, model
 		return
 	}
@@ -1376,11 +1394,14 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	// against the normal threshold would disagree on every barge-in.
 	if snap.BargeInEnabled != nil && *snap.BargeInEnabled && spk != nil {
 		sc.SetBargeThreshold(float32(snap.BargeInThreshold), speakerPlaying(spk))
+		sc.SetReplyAudible(replyAudible(spk))
 	}
 	if spk != nil && benchScorer != nil {
 		benchScorer(sc, spk)
 	}
 	dc.SetShadowScorer(sc)
+	dc.SetWakeEnd(openWakeEnd(model))
+	shadowState.wakeEndSig = classifierSig(model)
 	syncReplyTaps(dc, cc, spk, srv, model, threshold, true)
 	shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
 	shadowState.streamSig = streamSig
@@ -1414,6 +1435,7 @@ func syncReplyTaps(dc *client.DataClient, cc *client.ControlClient, spk *speaker
 		sc.SetMinFrames(snap.OwwMinFrames)
 		// Fed only while a reply plays, so always at the barge bar.
 		sc.SetBargeThreshold(bar, func() bool { return true })
+		sc.SetReplyAudible(func() bool { return true })
 	}
 	if have := dc.TapScorers(); !rebuild && len(have) == n {
 		for _, sc := range have {
@@ -1460,6 +1482,12 @@ func speakerPlaying(spk *speaker.PcmSpeaker) func() bool {
 	return func() bool {
 		return spk.VoiceAudible(wakeword.ScoreSpan) || spk.MusicAudible(wakeword.ScoreSpan)
 	}
+}
+
+// replyAudible is when the scorer applies the reply rules whatever the two
+// thresholds are: the voice plane only, never music (shadow.barsLocked).
+func replyAudible(spk *speaker.PcmSpeaker) func() bool {
+	return func() bool { return spk.VoiceAudible(wakeword.ScoreSpan) }
 }
 
 // benchScorer instruments a newly opened scorer; set only in bench builds

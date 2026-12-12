@@ -1,0 +1,32 @@
+# sha256 of every file the controller image downloads at build time, checked by
+# the Dockerfile right after the last download (sha256sum -c). A CDN can answer
+# 200 with an error page: ea.4's arm64 image shipped a 431-byte 'jwt:expired'
+# page as alexa_v0.1.onnx (#1325). Values agree across 2.27.2, ea.3 and ea.5
+# on amd64 and arm64. Changing a download means changing its line here.
+22b91cae3855e5a0620e66a917ca6c82c58db0e842c770f58d86751c5e8d4ae3  /app/models/dtln/model_1.onnx
+e20c92f9233fccf29cddf86970d0d0161a03aebccc26d6f4d5639c4d5ec2e639  /app/models/dtln/model_2.onnx
+6ff566a01d12670e8d9e3c59da32651db1575d17272a601b7f8a39283dfbae3e  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/alexa_v0.1.onnx
+7333a317a790070a7f3432b81d9439c779481cc4ebd67c73da7174ea3cf48397  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/alexa_v0.1.tflite
+70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/embedding_model.onnx
+c0aea21eb84a4ce90a08c870da41b7a7173b45269e6a3207c71d67c40f3a59d8  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/embedding_model.tflite
+94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_jarvis_v0.1.onnx
+14bff778604985e1b5c19f0f7bbe477a69cf281d8db34b232b3b972411f710e2  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_jarvis_v0.1.tflite
+c2a311e8fa1338de89c31b3b46dc4dffd4af2f9a8d6ddead48893c2d301b1f18  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_mycroft_v0.1.onnx
+bf9e43136afd3ca323698820a6e32a47f885ef4c30a3b8b577ec71688a9d64d8  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_mycroft_v0.1.tflite
+5a9b3ed3be2910e35780e097905aa9f35a9c10038df47914cf2b3ec4d670f6ea  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_rhasspy_v0.1.onnx
+01d2526b45068f565aa3849d6ec2b7abae099154fc1b496f9ef20de9ef241fe9  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/hey_rhasspy_v0.1.tflite
+ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/melspectrogram.onnx
+96fa0adccb6e8cf95cb14465409a1a2898ee4a96a85bb9ed3c7eb0e68bf163e8  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/melspectrogram.tflite
+a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/silero_vad.onnx
+371e44535470a29248b3b8f1bbbbaf2525c86417fd8f75c67fcf02ae0b9626df  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/timer_v0.1.onnx
+21d5b0267e97df64870b7aca312e2043ebed248d365698926a115a3694ff9626  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/timer_v0.1.tflite
+8441da8e746899e8d969528d5bad5651cdd563079c05962788f77753041f60e7  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/weather_v0.1.onnx
+4178991c7aeb76670f5a56559eb4129a6f3ae6207886db8bd8094fea7d362c3f  /usr/local/lib/python3.12/site-packages/openwakeword/resources/models/weather_v0.1.tflite
+a6a7bbb33569f16aa3e18d71425e34d035fc89a0b7e8cba084f8855f91aa38f1  /app/static/vendor/addon-fit.js
+9964608a849396bd00c4bfd7034afe03486469dcf20b4f6b8cbdfdd310369951  /app/static/vendor/fonts/dm-mono-400.woff2
+e1896b13b2b1bb112fac2f9571bd6c40e118746e77a4511edbf43fbb41bf3e1e  /app/static/vendor/fonts/dm-mono-500.woff2
+9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543  /app/static/vendor/fonts/dm-sans.woff2
+21758ed084cd0e37e735722ee4f3957ea960628a29dfa6c3ce1a1d47a2d6e4f7  /app/static/vendor/react-dom.min.js
+4b4969fa4ef3594324da2c6d78ce8766fbbc2fd121fff395aedf997db0a99a06  /app/static/vendor/react.min.js
+f7f724aea2bb620a6482bfb8e4bdecfae1152b0c7facef55fbda61f3b6cfedb2  /app/static/vendor/xterm.css
+4196e242ef1cf4c2adead8d97f4a772a69576076f70b095e004b4abbb049e7bf  /app/static/vendor/xterm.js

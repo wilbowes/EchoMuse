@@ -1,0 +1,33 @@
+{
+  "id": "wizard-reboot",
+  "title": "Wizard step 7: reboot and watch the first boot",
+  "image": "wizard-reboot.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Read first",
+      "target": {
+        "text": "What you do",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Reboot into emOS",
+      "target": {
+        "button": "Reboot and Connect Console"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "What the ring means",
+      "target": {
+        "text": "The ring",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

@@ -47,6 +47,32 @@ function isIngress() {
 
 // Why WebUSB is unavailable, or null when it is fine.
 //
+// The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
+// idProduct 2007 on every board. Filtering Web Serial's picker on it leaves
+// the Echo alone instead of every port the computer has (32 ttyS entries on
+// a typical x86 Linux box, #1346). `showAll` is the way out if a browser or
+// OS reports the IDs differently and the filtered picker comes up empty.
+const EMOS_CONSOLE_USB = { usbVendorId: 0x1949, usbProductId: 0x2007 };
+
+function serialPickerOptions(showAll) {
+  return showAll ? {} : { filters: [EMOS_CONSOLE_USB] };
+}
+
+// WebUSB will not claim an interface another program holds; webadb turns
+// Chrome's NetworkError into "already in used by another program". After an
+// unlock that program is nearly always the adb server, which keeps running
+// (#1346). null for any other failure, which keeps its own message.
+function usbClaimHint(e) {
+  const msg = String((e && e.message) || e || '');
+  const cause = e && e.cause;
+  if (/already in used? by another program|unable to claim/i.test(msg)
+      || (e && e.name === 'NetworkError') || (cause && cause.name === 'NetworkError')) {
+    return 'Another program holds the Echo\u2019s USB connection, usually an adb server '
+      + 'left running from the unlock. Run `adb kill-server` on this computer and connect again.';
+  }
+  return null;
+}
+
 // WebUSB needs a secure context and no amount of code changes that, so this
 // exists only to say so BEFORE somebody unboxes a device — it used to surface
 // at the first click of Connect, with a cable already in their hand.
@@ -191,11 +217,13 @@ const API = {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 // owwModel display label: stock names ("hey_jarvis_v0.1") and custom model
-// file paths ("/app/data/oww_models/hey_clara.onnx") both prettify.
+// file paths ("/app/data/oww_models/hey_clara.onnx") both prettify, in the
+// Config picker's casing ("Hey Jarvis", "Hey Clara").
 function wwModelLabel(v) {
   if (!v) return '—';
   if (v.endsWith('.onnx')) v = v.split('/').pop().replace(/\.onnx$/, '');
-  return v.replace(/_v[\d.]+$/, '').replace(/_/g, ' ');
+  return v.replace(/_v[\d.]+$/, '').replace(/_/g, ' ')
+    .replace(/\b[a-z]/g, c => c.toUpperCase());
 }
 
 function uptime(s) {
@@ -1420,7 +1448,7 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
 // device drops off while it switches, and the outcome arrives as a
 // device_update event carrying device.wifi.{pending,last_result}.
 
-function ConnectivityTab({ device, row }) {
+function ConnectivityTab({ device, row, isAdmin }) {
   const [networks, setNetworks]   = useState(null);   // null = never scanned
   const [scanning, setScanning]   = useState(false);
   const [scanError, setScanError] = useState('');
@@ -1513,6 +1541,7 @@ function ConnectivityTab({ device, row }) {
           {!s && <div style={{ fontFamily:mono, fontSize:'var(--fs-xs)', color:'var(--muted)', marginTop:'var(--space-4)' }}>waiting for device stats…</div>}
         </Panel>
 
+        {isAdmin ? (
         <Panel label="Visible networks">
           <div style={{ display:'flex', alignItems:'center', gap:'var(--space-5)', marginBottom:'var(--space-4)' }}>
             <Pill small disabled={scanning || !device.connected || busy} onClick={doScan}>
@@ -1537,8 +1566,16 @@ function ConnectivityTab({ device, row }) {
             </div>
           )}
         </Panel>
+        ) : (
+          /* The scan and switch routes are admin-only (em_routes_devices),
+             so a non-admin sees why instead of buttons the server refuses. */
+          <Panel label="Change network">
+            <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)' }}>Changing this Echo's WiFi needs an admin account.</div>
+          </Panel>
+        )}
       </div>
 
+      {isAdmin && (
       <Panel label="Change network">
         <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-6)' }}>
           The device applies the change itself and rolls back automatically if the new network doesn't
@@ -1580,6 +1617,7 @@ function ConnectivityTab({ device, row }) {
           <div style={{ fontFamily:mono, fontSize:'var(--fs-sm)', color:'var(--warn)', marginTop:'var(--space-4)' }}>Device offline — connect it before changing networks.</div>
         )}
       </Panel>
+      )}
     </div>
   );
 }
@@ -1591,6 +1629,16 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   // Seed from the EFFECTIVE config, not the raw stored one — see
   // effectiveConfig(). A migrated row's stored dict is not the truth.
   const [config, setConfig] = useState(() => effectiveConfig(globalConfig, device));
+  // An Echo can be opened before the fleet config has loaded. The form waits
+  // for it: seeded without it, one edit then saved a section with the rest of
+  // its settings missing. The seed and `configReady` change together, so the
+  // form never renders a partial config.
+  const [configReady, setConfigReady] = useState(!!globalConfig);
+  useEffect(() => {
+    if (configReady || !globalConfig) return;
+    setConfig(effectiveConfig(globalConfig, device));
+    setConfigReady(true);
+  }, [globalConfig]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   // Which config sections this device overrides (ids from CONFIG_SECTIONS).
@@ -2011,6 +2059,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
   }
 
   async function doRollback() {
+    const name = device.label || device.device_id;
+    if (!confirm(`Roll ${name} back to ${device.firmware_previous}?\n\nThe Echo restarts on that version and is offline for about a minute.`)) return;
     setPushing(true); setPushLog([`Rolling back to ${device.firmware_previous}…`]);
     try {
       await API.post(`/api/devices/${device.device_id}/rollback`, {});
@@ -2310,7 +2360,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                         in the row that describes its link rather than a new one. */}
                     {row('Link',
                          linkRow.refused
-                           ? <span title="Remove this Echo and approve it again to pair it.">{linkRow.label}</span>
+                           ? <span title="Hold the Echo's action button for 7 s, then select Approve pairing below. Delete it and approve it again only if no prompt appears.">{linkRow.label}</span>
                            : linkRow.label,
                          linkRow.color)}
                     {/* The eMMC's own wear report and how the current boot
@@ -2478,13 +2528,13 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               {/* Network (WiFi) — always per-device, kept above and visually
                   separate from the fleet-inheritable config below. */}
               <div style={{ paddingBottom: 'var(--space-12)', marginBottom: 'var(--space-12)', borderBottom: '1px solid var(--line, var(--track))' }}>
-                <ConnectivityTab device={device} row={row}/>
+                <ConnectivityTab device={device} row={row} isAdmin={isAdmin}/>
               </div>
 
               {/* Scoping summary. Each section below carries its own
                   Fleet/Device switch — this is just the roll-up plus a way
                   back to fully inheriting. */}
-              {isAdmin && globalConfig && (
+              {isAdmin && configReady && (
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-6)',
                   background: sections.length ? 'rgba(40,96,64,0.08)' : 'rgba(64,88,120,0.08)',
@@ -2512,7 +2562,10 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
               )}
 
               {/* Config form — each stage editable only when scoped to Device */}
-              <DeviceConfigForm
+              {!configReady && (
+                <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Loading settings…</div>
+              )}
+              {configReady && <DeviceConfigForm
                 config={config}
                 onChange={(k, v) => setConf(k, v)}
                 disabled={!isAdmin}
@@ -2549,7 +2602,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     : prev.filter(s => s !== id));
                   setDirty(true);
                 }}
-              />
+              />}
 
               {isAdmin && dirty && (
                 <div style={{ display: 'flex', gap: 'var(--space-5)', marginTop: 'var(--space-12)' }}>
@@ -2626,6 +2679,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                     {pushing && !localFile ? 'Updating…'
                       : needsUpdate ? `Update to ${release?.version || 'latest'}` : 'Up to date'}
                   </Pill>
+                  {needsUpdate && !device.connected && (
+                    <span style={{ fontSize:'var(--fs-sm)', color:'var(--warn)' }}>Echo offline — connect it to update.</span>
+                  )}
                   {device.firmware_previous && (
                     <Pill disabled={!device.connected || pushing} onClick={doRollback}>
                       Roll back to {device.firmware_previous}
@@ -2955,7 +3011,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
           {/* LOGS */}
           {tab === 'logs' && (
             <div>
-              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-8)' }}>Device logs</div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-xs)', color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-heading)', marginBottom: 'var(--space-8)' }}>Device and controller logs</div>
               {logsLoading ? (
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: 'var(--fs-base)', color: 'var(--muted)' }}>Loading…</div>
               ) : logs.length === 0 ? (
@@ -3193,14 +3249,21 @@ const _ADB = (() => {
         _lastUsbDevice = null;
       }
 
-      logFn('Requesting USB device — select the Echo Dot from the picker…');
+      logFn('Requesting USB device — select the Echo from the picker…');
       const usbDevice = await manager.BROWSER.requestDevice();
       if (!usbDevice) throw new Error('No device selected.');
       logFn(`Device selected: ${usbDevice.name ?? usbDevice.serial ?? 'unknown'}`);
       _lastUsbDevice = usbDevice;
 
       logFn('Opening USB connection…');
-      const connection = await usbDevice.connect();
+      let connection;
+      try {
+        connection = await usbDevice.connect();
+      } catch (e) {
+        const hint = usbClaimHint(e);
+        if (hint) throw new Error(hint);
+        throw e;
+      }
 
       logFn('Authenticating ADB…');
       // An adbd that does not know this browser's key waits forever: the Echo
@@ -3997,7 +4060,7 @@ function _wizardLogClass(msg, type) {
 // Code addresses these steps by id (_E below), never by position, so a step
 // can come or go without renumbering the runner and the panels.
 const _EMOS_STEPS = [
-  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo Dot via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" (Android) or "Echo" (TWRP) in the USB picker.' },
+  { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" or "AEORD" (Android) or "Echo" (TWRP) in the USB picker.' },
   { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
   { id: 'escrow_boot',     mode: 'twrp',    label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
   { id: 'install_em',      mode: 'twrp',    label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
@@ -4258,6 +4321,85 @@ function _downloadBytes(bytes, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+// Whose escrowed boot image is this (#1345). Two Dots of one model on one
+// FireOS build escrow byte-identical images, so the md5 alone named both files
+// the same and the browser saved the second as "(1)". The serial's last four
+// tell a person which Echo a file came from; em_escrow on the controller is
+// what actually stops a restore writing another Echo's image.
+const _SERIAL_RE = /^[A-Za-z0-9]{6,32}$/;
+
+function escrowFileName(prefix, serial, md5) {
+  const tag = _SERIAL_RE.test(serial || '') ? `${serial.slice(-4).toUpperCase()}-` : '';
+  return `${prefix}-${tag}${md5.slice(0, 8)}.img`;
+}
+
+// The parts of a v0 boot header that belong to the board, not the build:
+// where LK loads the kernel and tags, the page size, and the `bootopt=` that
+// kaeru reads to pick the kernel's width (an emOS image keeps all four from
+// the stock image it was built from, em_emos_build). Product name is empty in
+// every vendor image read so far (donut, radar), so it cannot help.
+function bootHeaderShape(bytes) {
+  if (!bytes || bytes.length < 576) return null;
+  if (new TextDecoder().decode(bytes.slice(0, 8)) !== 'ANDROID!') return null;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const cmd = new TextDecoder().decode(bytes.slice(64, 576)).split('\0')[0];
+  const opt = cmd.match(/(?:^|\s)bootopt=(\S+)/);
+  return { kernelAddr: v.getUint32(12, true), tagsAddr: v.getUint32(32, true),
+           pageSize: v.getUint32(36, true), bootopt: opt ? opt[1] : '' };
+}
+
+function sameBootShape(a, b) {
+  return !!a && !!b && a.kernelAddr === b.kernelAddr && a.tagsAddr === b.tagsAddr
+    && a.pageSize === b.pageSize && a.bootopt === b.bootopt;
+}
+
+// May a restore write, and what is the operator told? Pure, so the cases are
+// tested (escrow_restore.test.mjs).
+//   source 'session': the bytes this page escrowed; refused only when the
+//     Echo now connected is not the one they were read from.
+//   source 'file': the controller's record decides (em_escrow.check). match
+//     writes; foreign is refused with no override (Wil 2026-12-11) — `dd` from
+//     TWRP stays for someone sure of an odd case. With no record, a header
+//     that does not match the partition is refused, one that does is asked.
+// -> { write, confirm: text to ask or null, refuse: text or null }
+function decideRestore(i) {
+  const four = s => (s ? s.slice(-4).toUpperCase() : null);
+  const dev = four(i.deviceSerial);
+  const byHand = `\n\nIf you are certain, it can be written by hand from a TWRP shell:\n`
+    + `  dd if=<the .img> of=${i.target || '<boot partition>'}`;
+  if (i.source === 'session') {
+    if (i.sessionSerial && i.deviceSerial && i.sessionSerial !== i.deviceSerial) {
+      return { write: false, confirm: null,
+        refuse: `The image this page escrowed came from Echo ${four(i.sessionSerial)}, and the `
+          + `Echo connected now is ${dev}. Nothing has been written. Connect `
+          + `${four(i.sessionSerial)}, or choose this Echo's own file.` };
+    }
+    return { write: true, confirm: null, refuse: null };
+  }
+  const verdict = i.check && i.check.verdict;
+  const owner = i.check && i.check.owner;
+  if (verdict === 'match') return { write: true, confirm: null, refuse: null };
+  if (verdict === 'foreign') {
+    return { write: false, confirm: null,
+      refuse: `That file was not escrowed from Echo ${dev}`
+        + (owner ? `; this controller escrowed it from Echo ${owner}.` : '.')
+        + ` Nothing has been written. Choose the file whose name carries ${dev}.` + byHand };
+  }
+  if (i.fileShape && i.partShape && !sameBootShape(i.fileShape, i.partShape)) {
+    return { write: false, confirm: null,
+      refuse: 'That image was made for a different board: its kernel address, page size or '
+        + `bootopt differ from what is on ${i.target || 'the boot partition'} now. `
+        + 'Nothing has been written.' + byHand };
+  }
+  return { write: false, refuse: null,
+    confirm: `This controller has no record of escrowing that file from Echo ${dev || '(serial unreadable)'}`
+      + (owner ? `. It escrowed the same bytes from Echo ${owner}, which is right for this `
+               + 'Echo only if both are the same model on the same FireOS build' : '')
+      + '. ' + (i.partShape ? 'Its header matches this Echo\'s boot partition. '
+                            : 'The boot partition\'s header could not be read to compare. ')
+      + 'The wrong image can leave the Echo unable to start. Write it?' };
+}
+
 // The emOS USB console, over Web Serial.
 //
 // NOT EXERCISED ON HARDWARE — written from what emos/README.md records rather
@@ -4490,6 +4632,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [provBoard, setProvBoard] = useState('');
   const [initFile, setInitFile]     = useState(null);
   const [emosConsole, setEmosConsole] = useState(null);
+  // After a filtered serial picker was cancelled, the next one lists every
+  // port (serialPickerOptions).
+  const serialShowAll = useRef(false);
   const [wifiSsid, setWifiSsid] = useState('');
   const [wifiPsk, setWifiPsk]   = useState('');
   const [wifiNetworks, setWifiNetworks] = useState([]);
@@ -5907,9 +6052,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // index this flow hardcodes. emosRef/emosTarget are the restore's inputs in
     // both flows.
     const md5 = await _md5Hex(bootImg);
-    setEmosRef({ bytes: bootImg, md5, target: boot.target });
+    const serial = await _readSerial(c);
+    setEmosRef({ bytes: bootImg, md5, target: boot.target, serial });
     setEmosTarget(boot.target);
-    _downloadBytes(bootImg, `echomuse-boot-before-patch-${md5.slice(0, 8)}.img`);
+    _downloadBytes(bootImg, escrowFileName('echomuse-boot-before-patch', serial, md5));
+    await _recordEscrow(serial, md5, bootImg.length, 'before-patch');
     addLog(`Escrowed ${boot.target} as it is now, md5 ${md5}. A copy has been downloaded `
          + 'to your computer. KEEP IT — from TWRP it puts this partition back as it was.', 'warn');
 
@@ -7642,13 +7789,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     const md5 = await _md5Hex(ref);
     addLog(`Escrowed ${(ref.length / 1024 / 1024).toFixed(1)} MB, md5 ${md5}`, 'ok');
-    setEmosRef({ bytes: ref, md5, target: refDev });
+    const serial = await _readSerial(c);
+    setEmosRef({ bytes: ref, md5, target: refDev, serial });
+    await _recordEscrow(serial, md5, ref.length, 'stock');
 
     // Handed to the operator as a file as well as held in the page. The copy
     // in the browser is the convenient one; the one on their disk is the one
     // that survives this tab being closed, and it is the ten-second undo for
     // everything after this point.
-    _downloadBytes(ref, `echomuse-stock-boot-${md5.slice(0, 8)}.img`);
+    _downloadBytes(ref, escrowFileName('echomuse-stock-boot', serial, md5));
     addLog('A copy has been downloaded to your computer. KEEP IT — it is both '
          + 'the build input and the recovery image. Restoring it takes about '
          + 'ten seconds and leaves /data untouched.', 'warn');
@@ -8219,6 +8368,38 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
          + 'everything installed on /data alone.', 'warn');
   }
 
+  // The Echo's serial: the key em_escrow files an escrow under. TWRP sets
+  // ro.serialno from the bootloader's androidboot.serialno; the cmdline is
+  // read directly when it does not. null when none reads clean.
+  async function _readSerial(c) {
+    for (const cmd of ['getprop ro.serialno', 'getprop ro.boot.serialno']) {
+      const s = ((await c.shell(cmd)) || '').trim();
+      if (_SERIAL_RE.test(s)) return s;
+    }
+    const m = ((await c.shell('cat /proc/cmdline')) || '').match(/androidboot\.serialno=([A-Za-z0-9]{6,32})/);
+    return m ? m[1] : null;
+  }
+
+  // Tell the controller whose image was just escrowed (em_escrow). Never
+  // blocks the run: without a record a restore from the file asks first.
+  async function _recordEscrow(serial, md5, size, kind) {
+    const fallback = 'a restore from the downloaded file will ask before writing it.';
+    if (!serial) {
+      addLog(`Could not read the serial, so whose image this is was not recorded; ${fallback}`, 'warn');
+      return;
+    }
+    try {
+      const r = await fetch(ingressPath('/api/provision/escrow_record'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ serial, md5, size, kind }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    } catch (e) {
+      addLog(`Could not record whose image this is (${e.message}); ${fallback}`, 'warn');
+    }
+  }
+
   // Put the device back the way it was found — which is NOT necessarily stock.
   // On a device that has been through the FireOS flow the escrow carries our
   // own permissive cmdline patch (measured 2026-09-06: slot A reads exactly
@@ -8264,6 +8445,41 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         throw new Error(`That file does not start with "ANDROID!" `
           + `(got "${magic.replace(/[^\x20-\x7e]/g, '.')}"), so it is not a boot image. `
           + 'Nothing has been written.');
+      }
+      // Whose image is it (#1345)? An in-page escrow can be stale against a
+      // re-plugged Echo; a file can be any Echo's.
+      const deviceSerial = await _readSerial(c);
+      let check = null, fileShape = null, partShape = null;
+      if (file) {
+        if (deviceSerial) {
+          try {
+            const r = await fetch(ingressPath('/api/provision/escrow_check'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ serial: deviceSerial, md5 }),
+            });
+            if (r.ok) check = await r.json();
+            else addLog(`The controller could not say whose file this is (HTTP ${r.status}).`, 'warn');
+          } catch (e) {
+            addLog(`The controller could not say whose file this is (${e.message}).`, 'warn');
+          }
+        }
+        if (!check || check.verdict === 'no_record') {
+          fileShape = bootHeaderShape(bytes);
+          await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1 2>/dev/null`);
+          try { partShape = bootHeaderShape(await c.pull('/tmp/emos_hdr.img')); } catch (_) { /* compared as unreadable */ }
+          await c.shell('rm -f /tmp/emos_hdr.img');
+        }
+      }
+      const d = decideRestore({ source: file ? 'file' : 'session', deviceSerial,
+        sessionSerial: emosRef?.serial, check, fileShape, partShape, target });
+      if (d.refuse) throw new Error(d.refuse);
+      if (d.confirm) {
+        addLog(d.confirm, 'warn');
+        if (!window.confirm(d.confirm)) {
+          addLog('Restore cancelled. Nothing has been written.', 'warn');
+          return;
+        }
       }
       addLog('── RESTORE ESCROWED BOOT IMAGE ──', 'head');
       let err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image');
@@ -8316,13 +8532,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 
     let port;
     try {
-      port = await navigator.serial.requestPort();
+      port = await navigator.serial.requestPort(serialPickerOptions(serialShowAll.current));
     } catch (e) {
       // Cancelled, or the picker timed out before emOS's port appeared.
       if (e?.name === 'NotFoundError') {
+        const filtered = !serialShowAll.current;
+        serialShowAll.current = true;
         throw new Error('No serial port was chosen. The port appears as "emOS" '
           + 'and only once the emOS boot starts, which is the ring beginning to '
-          + 'fill — click Connect Console again once it is there.');
+          + 'fill — click Connect Console again once it is there.'
+          + (filtered ? ' The next picker lists every serial port, in case this '
+                        + 'computer reports the Echo differently.' : ''));
       }
       throw e;
     }
@@ -8965,8 +9185,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         {/* Header */}
         <div style={{ background: 'linear-gradient(180deg,var(--card),var(--bg))', borderBottom: '1px solid var(--border-hard)', padding: '20px 24px 16px', boxShadow: '0 1px 0 var(--sheen) inset', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision Echo Dot</div>
-            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome/Edge only · USB-A cable · amonet-biscuit prerequisite</div>
+            <div style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 22, fontWeight: 600, color: 'var(--text)', letterSpacing: '-0.02em' }}>Provision an Echo</div>
+            <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--muted)', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: 4 }}>Chrome or Edge · micro-USB data cable · unlocked Echo</div>
           </div>
           <CircleButton onClick={onClose} title="Close">×</CircleButton>
         </div>
@@ -9743,6 +9963,50 @@ function effectiveConfig(globalConfig, device) {
   return out;
 }
 
+// Which approved Echoes keep their own settings for each section:
+// { sectionId: [label, ...] }. A fleet save never reaches an Echo for a
+// section it overrides, and the fleet page used to give no sign of it.
+function fleetOverrides(devices) {
+  const out = {};
+  (devices || []).forEach(d => {
+    if (!d || !d.approved) return;
+    (d.config_sections || []).forEach(sid => {
+      if (!CONFIG_SECTIONS[sid]) return;
+      (out[sid] = out[sid] || []).push(d.label || d.device_id);
+    });
+  });
+  Object.values(out).forEach(names => names.sort((a, b) => a.localeCompare(b)));
+  return out;
+}
+
+// Who, in a few words: one or two names, then a count, so a fleet where
+// many Echoes keep their own settings never turns into a list.
+function echoesPhrase(names) {
+  if (!names || !names.length) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.length} Echoes`;
+}
+
+// One clause naming who a fleet change in a section does not reach.
+function overrideText(names) {
+  if (!names || !names.length) return '';
+  return `${echoesPhrase(names)} ${names.length === 1 ? 'has its' : 'have their'} own settings`;
+}
+
+// After a fleet save: the Echoes left unchanged, for the sections the save
+// actually changed. [] when every changed section reached everyone.
+function skippedBySave(before, after, overrides) {
+  const changed = new Set();
+  Object.keys({ ...(before || {}), ...(after || {}) }).forEach(k => {
+    const sid = KEY_SECTION[k];
+    if (sid && JSON.stringify((before || {})[k]) !== JSON.stringify((after || {})[k])) changed.add(sid);
+  });
+  const names = new Set();
+  changed.forEach(sid => (overrides[sid] || []).forEach(n => names.add(n)));
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
 // ScopeToggle — per-stage Fleet/Device switch. Shown only on a device's
 // config (the fleet view has nothing to inherit from).
 // The two states are filled SOLID rather than tinted. At the 0.12-0.16 alpha
@@ -9875,7 +10139,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             wakeMicCapable = true,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null }) {
+                            sshPanel = null, overrides = null }) {
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -9907,10 +10171,16 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 
   // Per-stage props: the Fleet/Device switch, and the dimming for a stage
   // that is currently inheriting.
+  // On the fleet page the slot says which Echoes a change here will not
+  // reach, because they keep their own settings for this section.
   const scopeEl = id => scoped
     ? <ScopeToggle local={isLocal(id)} disabled={disabled}
         onChange={local => onScopeChange && onScopeChange(id, local)}/>
-    : null;
+    : overrides?.[id]?.length
+      ? <span title={`Not changed by the fleet: ${overrides[id].slice(0, 8).join(', ')}${overrides[id].length > 8 ? ` and ${overrides[id].length - 8} more` : ''}`}
+          style={{ fontFamily: STAGE_MONO, fontSize: 'var(--fs-2xs)', letterSpacing: 'var(--tracking-label)',
+                   color: 'var(--muted)' }}>{overrideText(overrides[id])}</span>
+      : null;
   const secStyle = id => (disabled || !isLocal(id))
     ? { opacity: 0.45, pointerEvents: 'none' }
     : {};
@@ -10175,7 +10445,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Status tab)."
+        desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Activity tab)."
         scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
@@ -10228,7 +10498,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           </div>
           <div>
             <div style={inputStyle}>
-              <Slider label="Sensitivity" sub="wake confidence needed — raise it if ordinary speech wakes the Echo"
+              <Slider label="Sensitivity" sub="wake confidence needed — slide toward Precise if ordinary speech wakes the Echo"
                 value={wakeTrackFor(wakeT)}
                 min={WAKE_T_MIN} max={WAKE_T_MAX} step={WAKE_T_STEP}
                 formatValue={() => wakeT.toFixed(3)}
@@ -10924,7 +11194,8 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
 function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, isAdmin,
-                        emosFleet = true }) {
+                        emosFleet = true, devices = [] }) {
+  const overrides = fleetOverrides(devices);
   const [tab, setTab]             = useState('fleet');
   const [config, setConfig]       = useState({ ...globalConfig });
   const [dirty, setDirty]         = useState(false);
@@ -11053,12 +11324,16 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
     editedDuringSave.current = false;
     try {
       const res = await API.post('/api/global/config', config);
+      const skipped = skippedBySave(globalConfig, config, overrides);
       onGlobalConfigChange(config);
       setDirty(editedDuringSave.current);
       const n = res.pushed_to?.length ?? 0;
-      setSaveMsg({ ok: true, text: n > 0
+      const base = n > 0
         ? `Saved — pushed live to ${n} device${n === 1 ? '' : 's'} on fleet config`
-        : 'Saved' });
+        : 'Saved';
+      setSaveMsg({ ok: true, text: skipped.length
+        ? `${base}. Not changed on ${echoesPhrase(skipped)}: own settings`
+        : base });
     } catch(e) {
       setSaveMsg({ ok: false, text: e.error || 'Failed to save global config' });
     }
@@ -11113,7 +11388,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                 Default config applied to all devices unless overridden per-device.
               </div>
               <DeviceConfigForm config={config} onChange={setConf} disabled={false}
-                emosFleet={emosFleet}/>
+                emosFleet={emosFleet} overrides={overrides}/>
               {dirty && (
                 <div style={{ display:'flex', gap:'var(--space-5)', marginTop:'var(--space-12)' }}>
                   <Pill accent disabled={saving} onClick={saveGlobalConfig}>{saving ? 'Saving…' : 'Save & push to fleet'}</Pill>
@@ -11827,6 +12102,7 @@ function App() {
              said, which is not the same answer — see em_db.fleet_base_os. */
           emosFleet={!status?.fleet_base_os?.length
                      || status.fleet_base_os.includes('emos')}
+          devices={devices}
           onClose={() => setShowSettings(false)}
           username={role}
           isAdmin={isAdmin}

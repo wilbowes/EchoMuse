@@ -180,6 +180,15 @@ default strip deletes `#` heading lines from the notes):
 - **emOS** `emos-v*` → `emos-release.yml` → `init` (aarch64) as its own asset, which must keep that name (`em_releases.fetch_emos`), and `init32` (armv7a) in `emos-payload.zip`; both static. **Only an init is ever published** — an image would redistribute Amazon's kernel. The `emos-v*` prefix keeps it out of `fetch_firmware` and stamps `/etc/os-release`. EA is `emos-vX.Y-ea.N`.
 - **Controller** `controller-v*` → `controller-release.yml` → `ghcr.io/wilbowes/echomuse-controller` (amd64 + arm64). No GitHub Release: the annotation is the only copy of the notes. Newest by parsed version, never list order. The update notice is **advisory only** (`tests/test_deploy.py`).
 
+**A fault that got past our checks gets a test at the level that should have
+caught it**, in the same release, shown to fail without the fix. A save is
+tested on a new database and on ones the released code built
+(`tests/test_released_databases.py`; add a fixture per GA with
+`controller/tools/make_db_fixture.py`): replaying old migrations seeds today's
+defaults, so it is neither. **Before any EA or GA tag, run
+`tools/uat/rig.py up` on the image being tagged**: it applies the baseline,
+which is a fleet save on a new database (`run_controls.py` needs an Echo).
+
 **UAT gates GA, not EA**: full run (`tools/uat`, `docs/uat-results/<GA>.md`)
 on FireOS 5, emOS 32-bit and emOS 64-bit; a point release gets targeted
 checks in its notes instead. Echoes are named by their last four characters in
@@ -195,7 +204,10 @@ main as its own PR, bench-checked on the UAT rig before tagging; main's
 **Pipeline hygiene**: actions pinned by SHA, runners by release (never
 `-latest`), base images by digest (`tests/test_workflow_pins.py`); workflows
 default to `permissions: contents: read`; release workflows refuse a tag that
-is not a version; the apt layer is keyed on the ISO week (`APT_SNAPSHOT`).
+is not a version; the apt layer is keyed on the ISO week (`APT_SNAPSHOT`);
+**every file the controller image downloads is sha256-checked** (inline, or
+`controller/build-downloads.sha256`, which also refuses unlisted files;
+`tests/test_build_downloads.py`).
 Nothing checks build attestations before OTA yet.
 
 **The release workflow re-tags `:sha-<short>`, it does not build**, and refuses
@@ -271,11 +283,21 @@ cd emos/init && cc -O2 -o /tmp/serialcheck serialcheck.c && /tmp/serialcheck
 cd emos/init && cc -O2 -o /tmp/trialcheck trialcheck.c && /tmp/trialcheck
 cd emos/init && cc -O2 -o /tmp/devcheck devcheck.c && /tmp/devcheck
 cd emos/init && cc -O2 -o /tmp/sshcheck sshcheck.c && /tmp/sshcheck
+cd emos/init && cc -O2 -o /tmp/dhcpcheck dhcpcheck.c && /tmp/dhcpcheck
 sh emos/device/em-wifi-check.sh
 ```
 
 CI runs both suites, `go vet`, a headless-Chromium walk of every dashboard tab
 (`uat/`), and `test_design_tokens.py` for CSS the browser drops silently.
+
+**Any change to a user-facing page (README.md, docs/) gets a rendering check
+before it merges** (Wil, 2026-12-06): `python3 docs/screens/gh_preview.py
+<page>` renders it through GitHub's own Markdown API and screenshots it; look
+at every slice. github.com sizes each table from its own content, so a page
+that reads fine as source can render uneven. Pages follow
+`docs/style-guide.md` (wording and GitHub layout), and
+`tests/test_docs_layout.py` holds the styled pages (`STYLED`) to the rules a
+script can check; add a page to `STYLED` once it has been through the guide.
 
 **A source guard finds code through `tests/_sources.py`** (`MODULES`,
 `find_def`, `code_only`), never by reading one file by name — else moved code

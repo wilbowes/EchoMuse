@@ -11,52 +11,21 @@ faults worth checking before you file, and
 
 ## Rooting and unlocking
 
+**EchoMuse starts from an unlocked Echo, and
+[firebreak](rooting.md#unlocking-with-firebreak) does the unlock.** bboe, who
+wrote it, helps with unlocking in `#support-device-unlocking` on the
+[Discord](https://discord.gg/vAPHMDvREG). If a run fails or stalls, run
+`uvx firebreak@latest report` and paste what it prints there. R0rt1z2's
+[XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/)
+is the reference for the exploit underneath.
+
 ### Should I unlock my Dot to FireOS 5 or FireOS 6?
-**Either works.** firebreak's `unlock fireos5` leaves the Dot on FireOS 5,
-where you can install emOS or keep FireOS with root. `unlock fireos6`, the
-default, leaves it on FireOS 6, where EchoMuse offers emOS. An Echo 2nd gen
-has FireOS 6 only. [firebreak](rooting.md#unlocking-with-firebreak) moves a Dot
+**Either works**, and the wizard installs emOS on both. firebreak's
+`unlock fireos5` leaves the Dot on FireOS 5, and `unlock fireos6`, the
+default, on FireOS 6. An Echo 2nd gen has FireOS 6 only. [firebreak](rooting.md#unlocking-with-firebreak) moves a Dot
 between them.
 
 More in [rooting](rooting.md).
-
-### The unlock won't run on my Mac.
-**Use [firebreak](rooting.md#unlocking-with-firebreak).** It runs on macOS,
-Linux and Windows. Everything after it, including the
-provisioning wizard, runs from a Chromium-based browser on any OS.
-
-### `brick.sh` refuses with "restricted on locked hw", or `fastbrick.sh` sits at "Sending payload...".
-**Use [firebreak](rooting.md#unlocking-with-firebreak) instead.** amonet's
-scripts pick the exploit image from the Dot's LK, which fastboot reports as
-`lk_build_desc`, and know only one FireOS 6 LK, `63cb91b-20221007_072309`.
-FireOS 6 4310, 4313 and 4315 ship `41fb3ce-20221007_151724`, which then gets
-the wrong image and refuses it. amonet 2.0.0's `fastbrick.sh` hides the
-refusal: its retry loop swallows the error, so it waits at "Sending
-payload..." instead of failing.
-
-firebreak sends the right image for every LK in
-[its table](https://github.com/bboe/firebreak#bootloaders), so the Dot does
-not need a FireOS update first. With amonet's scripts, letting Amazon update
-the Dot to FireOS 6574.1 moves it to `63cb91b`
-([#567](https://github.com/wilbowes/EchoMuse/issues/567)).
-
-Turn **off** any file manager that auto-mounts USB devices. It grabs the
-handshake and makes later adb steps fail with unhelpful errors.
-
-### fastboot sees the Dot, but `getvar` never answers (Linux).
-**Check TLP's USB autosuspend.** On a laptop running TLP, the Dot's fastboot
-device can be suspended between commands, so a query that answered once then
-times out. Add the Dot's fastboot USB ID to TLP's denylist in
-`/etc/tlp.conf` and reboot:
-
-```
-USB_DENYLIST+="0bb4:0c01"
-```
-
-`0bb4:0c01` is what one Dot reported in fastboot; check yours with `lsusb`.
-`systemctl is-active tlp` reading `inactive` does not rule this out, because
-TLP's udev helper still applies the policy
-([#697](https://github.com/wilbowes/EchoMuse/issues/697)).
 
 ### The wizard stops at Escrow Boot Image and mentions `boot_a_x`.
 **The Echo has amonet v1's partition table under a v2 unlock.** Installing
@@ -69,14 +38,6 @@ Two owners got past it by installing amonet v2 again, as a zip from TWRP
 that ourselves and can't tell you it is safe:** it rewrites the partition
 table and the bootloader, and an Echo on which it fails partway may not
 start. Ask on the XDA thread first and quote the wizard's error line.
-
-### Sideloading FireOS 5.5.5.4 fails with a red flash of the ring.
-Sideload it again. It generally works on the second attempt.
-
-### Deeper questions about the unlock itself.
-For a failed firebreak run, run `uvx firebreak@latest report` and paste what it
-prints in `#support-device-unlocking` on the Discord. amonet itself is
-R0rt1z2's work, and the [XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/) is the reference for it.
 
 ### Did I brick it?
 **Probably not permanently.** A Dot stuck in preloader is usually
@@ -211,15 +172,13 @@ hidden network's name) and type the password
 
 ## emOS
 
-### emOS or FireOS: which should I pick in the wizard?
-The wizard offers **emOS** first. It replaces Android on the Echo entirely,
-keeping only Amazon's kernel, and it is why the 3.5mm jack behaves properly.
-**FireOS** is one labelled click away and is what most fielded devices run.
-Both flows save your original boot image before writing anything (the FireOS
-flow since controller 2.24.0), and restoring it from TWRP takes about ten
-seconds. emOS works after
-either amonet version; the FireOS flow needs **v1.1.0**. See the first
-question on this page.
+### Can I keep FireOS instead of emOS?
+Not for a new Echo: from controller 2.28.0 the wizard installs **emOS** only.
+It replaces Android on the Echo entirely, keeping only Amazon's kernel, and it
+is why the 3.5mm jack behaves properly. An Echo already set up on FireOS keeps
+working as it is. The wizard saves your original boot image before writing
+anything, and restoring it from TWRP takes about ten seconds. emOS works after
+either amonet version. See the first question on this page.
 
 ### How do I open the emOS console myself?
 Plug the Echo in by USB and open its serial port in a terminal, at 115200
@@ -305,9 +264,9 @@ Background: [#235](https://github.com/wilbowes/EchoMuse/issues/235).
 
 ### How do I update the controller?
 ```
-docker compose pull && docker compose up -d
+docker compose -f docker-compose.deploy.yml pull && docker compose -f docker-compose.deploy.yml up -d
 ```
-or update the add-on from Home Assistant. **The dashboard's update notice is
+(drop the `-f` option if you built from source), or update the add-on from Home Assistant. **The dashboard's update notice is
 advisory and always will be** — the controller is your container, and a
 process cannot restart itself mid-request and then tell you how it went.
 
@@ -338,10 +297,10 @@ config, activity history and the TLS CA.
 
 ### Can I move the controller to a different IP?
 Yes. Devices find it over mDNS and the TLS certificate deliberately identifies
-it by name, not address, so it can move freely. **Static endpoints for routed
-or tunnelled networks are in progress** —
-[#106](https://github.com/wilbowes/EchoMuse/issues/106) /
-[#166](https://github.com/wilbowes/EchoMuse/issues/166).
+it by name, not address, so it can move freely. Where mDNS cannot reach (a
+routed or tunnelled network), list the address under **Config → Advanced →
+Controller address**; see
+[static controller endpoint](configuration.md#static-controller-endpoint).
 
 ---
 
@@ -443,7 +402,8 @@ received, which makes it the right thing to listen to when transcription is
 wrong.
 
 ### The audio distorts when it's loud.
-Check **Config → Playback**: the limiter and bass guard should be on. If it
+Check **Config → Playback → Advanced**: **Speaker protection** (the bass
+guard and limiter) should be on. If it
 still distorts, report the volume percentage — the number is the diagnostic.
 
 ### The 3.5mm jack is very quiet, or only one channel plays.
@@ -652,10 +612,10 @@ still plaintext**, including mic audio —
 ## Hardware and scope
 
 ### Will this work on an Echo Dot Gen 3 / Show / Studio?
-Only Echo Dot Gen 2 ("biscuit") is supported today. Community ports are in
-progress for the Echo Show 8 ([#358](https://github.com/wilbowes/EchoMuse/pull/358)),
-the Echo Show 5 ([#36](https://github.com/wilbowes/EchoMuse/issues/36)) and
-the Echo 2 ([#687](https://github.com/wilbowes/EchoMuse/pull/687)), and
+The Echo Dot Gen 2 ("biscuit") and the Echo Gen 2 ("radar") are supported
+today. Community ports are in progress for the Echo Show 8
+([#358](https://github.com/wilbowes/EchoMuse/pull/358)) and the Echo Show 5
+([#36](https://github.com/wilbowes/EchoMuse/issues/36)), and
 @shortgame11 has EchoMuse running on an Echo Dot Gen 3 in a fork
 ([#527](https://github.com/wilbowes/EchoMuse/issues/527)).
 Only the original Gen 3 has a known unlock: the refreshed Gen 3, the Echo Dot

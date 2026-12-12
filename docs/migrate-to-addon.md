@@ -86,6 +86,8 @@ screen and you will re-enter these by hand:
 |---|---|
 | `SERVER_IP` | **Controller LAN IP address** |
 | `SERVER_HOST` | **Bind address** |
+| `SERVER_PORT` | **Device port** |
+| `SERVER_TLS_PORT` | **Encrypted device port** |
 | `MDNS_NAME` | **mDNS service name** |
 | `OWW_MODEL` | **Wake word model** |
 | `OWW_THRESHOLD` | **Wake word sensitivity** |
@@ -98,15 +100,12 @@ screen and you will re-enter these by hand:
 | `EM_EXTRA_CA_CERT` | **Private CA certificate** |
 | `EM_TTS_WAIT_TIMEOUT` | **Reply wait (seconds)** |
 
-Four have no option, deliberately or otherwise:
+Two have no option: `DB_PATH` and `API_PORT` are **fixed** in the add-on.
+The database has to live where Home Assistant keeps add-on storage, and the
+dashboard port has to match the one Home Assistant proxies.
 
-- `DB_PATH` and `API_PORT` are **fixed** in the add-on. The database has to
-  live where Home Assistant keeps add-on storage, and the dashboard port has
-  to match the one Home Assistant proxies.
-- `SERVER_PORT` and `SERVER_TLS_PORT` are **not yet exposed**
-  ([#163](https://github.com/wilbowes/EchoMuse/issues/163)). If you changed
-  either from the default, say so on that issue before migrating — your
-  devices are configured to reach those ports.
+If you changed `SERVER_PORT` or `SERVER_TLS_PORT` from the default, set the
+same values in the add-on: your devices are configured to reach those ports.
 
 **`SERVER_IP` will usually change**, because the controller is moving to your
 Home Assistant machine. Set it to that machine's LAN address, not the old
@@ -285,9 +284,8 @@ anything that happened in between. Decide within a day rather than a month.
   one-way.
 - **`.env` does not migrate.** Re-enter the options by hand, and update
   `SERVER_IP` to the Home Assistant machine.
-- **`SERVER_PORT` / `SERVER_TLS_PORT` have no add-on option yet**
-  ([#163](https://github.com/wilbowes/EchoMuse/issues/163)). If you changed
-  them, ask before migrating.
+- **Changed `SERVER_PORT` / `SERVER_TLS_PORT`?** Set the same values in the
+  add-on's **Device port** and **Encrypted device port** options.
 - **Open the dashboard yourself first** — the first Home Assistant user
   through the door becomes the admin.
 - **Early Access is a separate add-on with separate storage.** Installing it

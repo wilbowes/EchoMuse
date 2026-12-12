@@ -1,0 +1,48 @@
+{
+  "id": "wizard-wifi",
+  "title": "Wizard step 8: join WiFi",
+  "image": "wizard-wifi.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "Scan",
+      "target": {
+        "button": "Scan for networks"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Pick your network",
+      "target": {
+        "selector": "xpath=//div[@role=\"button\" and .//span[text()=\"HomeNet\"]]/.."
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "WiFi password",
+      "target": {
+        "field": "Password"
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 4,
+      "label": "Join",
+      "target": {
+        "button": "Connect",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 5,
+      "label": "Already on WiFi",
+      "target": {
+        "button": "Skip (already connected)"
+      },
+      "label_drawn": true
+    }
+  ]
+}

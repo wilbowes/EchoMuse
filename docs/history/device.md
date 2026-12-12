@@ -374,6 +374,32 @@ own files that informed it stay off the repo (Amazon's).
     Process call, a 160ms batch, so its time constant is ~32s, not the ~10s
     its comment says.
 
+## Building the listening layer: how we work (Wil, 2026-11-20)
+
+- **2026-11-20, why the rules exist.** For a week the donut and Dot 2 showed
+  "200 ppm" loopback drift, 16 ms slips, stale echoref locks and a mic clock
+  running 176-270 ppm fast. Each got a compensator or a tuning pass (aligner
+  follow, re-centre, governor, SCHED_FIFO readers). Hardware timestamps then
+  showed one cause: readers took audio at the hardware pointer, before the DMA
+  had written it. Reading a period behind (#1238) made both PCMs exactly
+  nominal and the aligner made 0 moves; SCHED_FIFO had made it worse (stale
+  reads every ~2 s). Measured at the source first, it was a day.
+- **2026-11-20, the lock as the stage that cannot be trusted.** One still
+  talker at 3 m on 15LE: the lock went ch4, ch0, then the ch1/3/5 side across
+  six tries. Adjacent taps beside it would have bet on a wrong side; evenly
+  spaced taps caught every announcement. The LED arc reads the same lock.
+- **2026-11-20, catches versus attempts.** The second 15LE round cut 6 of 6
+  announcements but took about 10 attempts. The first round's attempt count
+  was never taken. A protocol records each attempt.
+- **2026-11-20, CPU grows per idea.** Three reply taps took a Dot 2 reply
+  from 69% to 97% of a core (peak 126%); on the donut three taps plus four
+  filters were 107%, 149% peak. Each scorer runs its own melspec and
+  embedding; native melspec (#1216) took ~20 points off a donut reply on the
+  bench and is not merged.
+- **2026-11-20, sprawl.** Six worktrees held uncommitted bench code, one of
+  them ~1,000 lines across 33 files on a base a week old; `client/data.go`
+  1,669 lines, `cmd/server.go` 1,982.
+
 ## Key Go packages
 
 | Package | Role |
@@ -738,6 +764,33 @@ push and every connect.
   2026-10-23); anchoring on the score's peak was tried and is no better,
   since the score plateaus for 2-4 frames. The part of the first frame before
   the lead is silenced on a copy: the ring's buffer is shared.
+
+- **2026-12-10: the lead is now found per wake (`internal/wakeend`, #1173),
+  and `WakeLead` is the fallback.** Subsequence DTW of the ring's mel frames
+  against marked takes of the wake word (templates, stamped into the
+  classifier's ONNX metadata); the median of the templates' ends. Judged by
+  Whisper's clean-start window, not a marked end: cutting AT the aligner's
+  end gave a clean transcript on only 17 of 37 run-on clips, and 8 of 168
+  clips have no clean cut at all ("Jarvis is" -> "this is"). Chatterbox set,
+  7 cloned voices x Hey Jarvis/Hey Verona x 6 commands x 2 takes, decided at
+  the crossing with no lookahead: run-on 14/29 clean vs WakeLead's 12/29;
+  paused 44/46 vs 38/46. Tried and not used: a trained BiGRU end detector
+  (ties DTW, 18/31, only once the test engine is in its training; 54% at
+  ±30ms on an unseen engine), a silence-first rule (adds nothing once
+  templates are licensed Kokoro/Piper), extending through falling energy,
+  shifting the cut, averaging DTW with the detector, marking templates at
+  their own window centre (all flat or worse). Same-voice "enrolment"
+  templates did not beat 72 cross-voice ones. Piper x24 = x72. Scripts and
+  numbers: em-diag/wake-end-2026-12-09, notes plan-wake-end-2026-12-05.md.
+  15LE (armv7): 52 ms per wake with the C/NEON DTW (Go loops: 217 ms); fewer
+  templates or a 1.3 s ring cost accuracy. Bench 2026-12-10, 15LE, one real
+  speaker, Hey Verona (Piper x32 templates): 9 turns, no wake word in any
+  transcript (the fixed lead had let "Hey Verona" through); leads 75-325 ms.
+  3 of 7 transcripts began with a stray "Now"/"They": re-cutting the
+  recordings, two needed the cut 80-120 ms later and Whisper heard the third
+  clean (so possibly HA's STT). +120 ms would have cleaned all seven without
+  losing a first word, but the offline set says shifting does not help:
+  decide on a real-voice set judged with HA's own STT.
 
 - **A crossing inside an open session is words, not a wake** — `Gate.Open`
   refuses and `onWakeCrossing` drops it.
@@ -1215,6 +1268,21 @@ enabled it and nothing happened" this removes.
   11-11 put at 1-2/h only at bars of 0.15-0.20. The beams were learnt on 15LE
   itself on 11-06, so this is the same unit, room and talker: not yet shown on
   another Dot 2 or on the radar.
+- 2026-11-20, 15LE (Dot 2, emOS 32) with three reply taps (#1241, ch0/2/4
+  evenly spaced from the last lock): Wil barged 6 announcements at 3 m and
+  all 6 were cut, wakes 0.54-0.86; the wake stream's own mic (ch6) peaked
+  0.003-0.055 on every one, so each catch was a tap's. All six from one
+  spot, yet the tap set swung between ch0/2/4 and ch1/3/5 as the beam lock
+  wandered (ch4, ch0, the ch1/3/5 side): evenly spaced taps held up where
+  three beside the lock would have bet on a wrong direction. Second round,
+  one try from each button and both diagonals: all 6 announcements cut,
+  wakes 0.27-0.89, but two took three attempts each (Wil), so about 6 of 10
+  attempts; the stream alone would have missed two of the catches (peaks
+  0.16, 0.26). Round 1's attempt count was not recorded. Count attempts,
+  not announcements cut. Server CPU during a reply 69% ->
+  97% of a core (peak 126% at the reply's start, scorers primed), idle 33%
+  unchanged; 2 cores online. No false-barge figure yet: no reply played with
+  nobody talking.
 - 2026-11-20, donut beams offline on the 41C8 3 m round (per-mic speex
   outputs): plane-wave superdirective MVDR (diffuse,
   loading 0.1) for the four button mics, 12 azimuths. Two-frame barge catches
@@ -1319,6 +1387,8 @@ enabled it and nothing happened" this removes.
   the floor halves small's fires at the low bar but leaves 16-20/h, nowhere
   near forge's ~1.6/h: it does not unlock 0.15/0.3. Tracker item 3 closed,
   no.
+
+- **2026-12-12, replies keep the pair rule whatever the thresholds (#1281).** With `owwThreshold` at or under `bargeInThreshold` the playback rules switched off, so one frame of the Echo's own reply could barge: danielhernik's office Dot 2 (both 0.25, powered speakers on the jack, 1.5–3.8 dB of AEC) cut a reply at 0.317 with nobody talking, then opened a phantom `no_speech` turn, which is audio leaving the Echo on no wake word. The fix asks two consecutive frames at `bargeInThreshold` during a reply (`replyAudible`), no one-frame rule. This RAISES the reply bar when `owwThreshold` < `bargeInThreshold` (0.20/0.25: a pair at 0.25), against the 2026-07 rule that the barge bar "never raises" (JOURNAL.md:475). Chosen anyway: it matches `em_barge.decide`, which already paired at the barge bar, so only the Echo changed; and fewer false wakes during a reply fits "smarter, not more sensitive" (Wil, 2026-11-28). The alternative, a pair at the lower of the two, would have loosened the controller too. Music alone keeps the never-raises rule. The jack-AEC cause is open on our side.
 
 ## The external audio jack
 
@@ -1944,6 +2014,29 @@ offered a switch it will ignore.
 Volume is **state, not a setting** — it rides the config channel but has no dashboard control (the slider was removed 2026-07-25: `SeedVolume` ignores later pushes, so moving it did nothing until the device restarted and any real volume change overwrote it). It is listed in `em_config_sections.STATE_KEYS`, exempt from section scoping, and shown read-only on the Status tab.
 
 Volume persists through reboots **controller-side**: every device `volume_state` report is stored into the device's `startupVolume` config, and the device restores it via `Server.SeedVolume` on the **first config push per run only** (later pushes must not stomp live changes). Until seeded (or a local volume change makes the device authoritative), the device suppresses its connect-time `volume_state` report — reporting the boot-default level is what used to clobber the stored value on reboot. Mute is the opposite: **device-sovereign**, persisted locally in `/data/local/etc/echomuse/state.json` (survives OTA slot flips; written on toggle, restored at boot pre-connect — ADC mute immediately, red ring/button LED after LED init). **The write is synced, not only atomic (#849, 2026-10-11):** temp file, `Sync`, rename, then a sync of the directory. Write-then-rename alone survives a torn write but not a power cut: ext4 can commit the rename ahead of the data. In the 2.26.0 UAT a mute followed by pulling the power within seconds left VVV with a zero-length `state.json` ("unreadable, ignoring", boots unmuted) and 15LE with the previous `{"muted":false}`, twice each, while C95 kept its mute on timing; the same step had passed in the 2.25.0 UAT for the same reason. An unreadable file still boots unmuted. `sendspin/store.go`, `aec/persist.go` and `config/report.go` use the unsynced pattern and were left: losing them costs a re-pair, a re-learn or a snapshot.
+
+- **2026-12-02, Dot 3 mute follows the privacy latch, on 41C8.** Before the fix
+  (v2.20.0-ea.3), presses about 0.17 s apart left the ring and the button LED
+  opposite until a reboot: the gpio-privacy driver merges flips into one
+  `KEY_MUTE`, and we toggled per event. On the fix build (20261130-0751-dev):
+  6 slow presses, 5 double-taps, and runs of 3 and 4 quick presses all kept
+  `state` and `state.json` in agreement, the saved mute following within
+  ~0.25 s. A mute press raised the gpio-privacy interrupt count by 3 to 5, an
+  unmute by 1. **Presses faster than about 0.2 s are partly dropped by the
+  hardware**: three quick presses flipped the latch only twice (muted for
+  0.2 s), so neither LED showed anything; a deliberate press mutes. Wake word
+  ignored while muted, answered unmuted. Restart, reboot and power-cut checks
+  not yet done.
+- **2026-12-05, the Dot 3's privacy latch survives a warm reboot, on 41C8**
+  (same fix build, over the USB console). Muted, then: firmware restart (kill
+  `server`) came back muted ("restoring persisted muted state"), `mic_start`
+  rejected; a clean reboot came back with `state` still 1, muted restored
+  before registering, `mic_start` rejected, and the button LED red throughout.
+  Unmute cleared ring and button together and the wake word answered. A cold
+  boot (moved to the dock, so USB power cut) from UNMUTED came up 0 and
+  unmuted; a power cut while muted is untested. **`reboot` does nothing on
+  emOS** (Amazon's binary needs Android's property service): a clean reboot
+  from the console is `kill -TERM 1`, which runs init's `do_shutdown`.
 
 ## LED priority system
 

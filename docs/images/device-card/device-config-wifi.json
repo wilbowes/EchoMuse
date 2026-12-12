@@ -1,0 +1,34 @@
+{
+  "id": "device-config-wifi",
+  "title": "Kitchen's Config tab as it opens, its WiFi first",
+  "image": "device-config-wifi.png",
+  "callouts": [
+    {
+      "n": 1,
+      "label": "This Echo's WiFi",
+      "target": {
+        "text": "Current connection",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 2,
+      "label": "Scan",
+      "target": {
+        "text": "Visible networks",
+        "exact": true
+      },
+      "label_drawn": true
+    },
+    {
+      "n": 3,
+      "label": "Switch network",
+      "target": {
+        "text": "Change network",
+        "exact": true
+      },
+      "label_drawn": true
+    }
+  ]
+}

@@ -286,6 +286,7 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_tcp.py` | Thin-stream TCP, `TCP_INFO` loss, Link grade |
 | `em_health.py` | eMMC wear, boot reason (v28). MediaTek reboots through the watchdog, so a watchdog reason with a clean saved kernel log is a clean restart (`device_boots.prev_clean`, v33); a log never read stays a warning |
 | `em_dbwriter.py` | **No coroutine calls `db.*`** (`tests/test_db_off_loop.py`): `submit` writes, `run_in_executor` reads |
+| `em_shellplane.py` | Whose shell connection the Echo just opened (`route`): the terminal's only when the pending request IS its own future, never because a terminal entry exists (a transfer beside one was proxied to it and failed with `'NoneType' object has no attribute 'send'`, field 2026-10-13). A transfer refuses while a terminal is open; a terminal whose Echo never dials gives up after `TERMINAL_DIAL_TIMEOUT_S` (`tests/test_shell_terminal.py`) |
 | `em_tasks.py` | **No discarded `create_task`; `Event.wait()` tasks torn down in a `finally`** (`tests/test_tasks.py`) |
 | `em_output_mute.py` | HA mute = volume 0 + remembered level; 0 never persisted as `startupVolume` |
 | `em_ble_proxy.py` | BLE proxy device per Echo; `reconcile()` idempotent, per-device lock, logs never raises. **Connections never on a plaintext port**: `key is not None` alone decides encryption, `em_ble_gatt` handlers and ACTIVE_CONNECTIONS (`tests/test_ble_proxy_rules.py`); key only via one admin GET |
