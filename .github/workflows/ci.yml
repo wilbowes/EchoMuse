@@ -165,6 +165,7 @@ jobs:
           node controller/tests/duplicate_device.test.mjs
           node controller/tests/our_boot_image.test.mjs
           node controller/tests/fleet_overrides.test.mjs
+          node controller/tests/escrow_kind.test.mjs
           node controller/tests/donor_gate.test.mjs
           node controller/tests/device_line.test.mjs
           node controller/tests/link_row.test.mjs

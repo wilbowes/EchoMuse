@@ -5434,6 +5434,21 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         || c.includes('ramoops.mem_address=0x44400000');
   }
 
+  // Whose image the escrow read, so its file is named for what it holds. On
+  // amonet v2 the plan escrows a slot classifyBootSlots already called stock.
+  // v1 has no plan and reads other-boot, which on a second run holds the first
+  // run's emOS; saved as echomuse-stock-boot-*.img, that tells the operator
+  // the wrong file is their way back to FireOS. Read off the boot header's
+  // cmdline field (bytes 64..575, NUL-terminated), judged by isOurBootImage.
+  // Too short to hold the field reads as stock: the existing name and message.
+  function escrowKind(img) {
+    if (!img || img.length < 576) return 'stock';
+    const field = img.slice(64, 576);
+    const end = field.indexOf(0);
+    const cmdline = String.fromCharCode(...(end < 0 ? field : field.slice(0, end)));
+    return isOurBootImage(cmdline) ? 'ours' : 'stock';
+  }
+
   // What step 0 should do about a serial the controller may already know.
   //
   // 'proceed' — nobody has this serial, or the row has never registered
@@ -7707,9 +7722,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // emOS image, and the only way back to FireOS. Both are things we ship
     // neither of.
     //
-    // v1 is left alone. Its `other-boot` alias already names the slot that is
-    // not running, which is the same answer this arrives at, and it has no BCB
-    // to point afterwards.
+    // v1 is left out: it has no BCB of this shape to point afterwards, and its
+    // slot names differ (p17/p18 in Android's map against p10/p11 on v2). Which
+    // slot its `other-boot` names is not settled — docs/history/controller.md
+    // records the active one — so the escrow below checks what it read
+    // (escrowKind) rather than trusting the alias.
     let plan = null, slots = null;
     if (boot.layout === 'v2') {
       slots = classifyBootSlots(probe);
@@ -7811,10 +7828,18 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // in the browser is the convenient one; the one on their disk is the one
     // that survives this tab being closed, and it is the ten-second undo for
     // everything after this point.
-    _downloadBytes(ref, escrowFileName('echomuse-stock-boot', serial, md5));
-    addLog('A copy has been downloaded to your computer. KEEP IT — it is both '
-         + 'the build input and the recovery image. Restoring it takes about '
-         + 'ten seconds and leaves /data untouched.', 'warn');
+    if (escrowKind(ref) === 'ours') {
+      _downloadBytes(ref, escrowFileName('echomuse-emos-boot', serial, md5));
+      addLog('This is an EchoMuse image, not Amazon\'s: this Echo has been set up '
+           + 'before. Your way back to FireOS is the echomuse-stock-boot-*.img '
+           + 'file the first setup saved — keep it. The copy just downloaded only '
+           + 'undoes this run.', 'warn');
+    } else {
+      _downloadBytes(ref, escrowFileName('echomuse-stock-boot', serial, md5));
+      addLog('A copy has been downloaded to your computer. KEEP IT — it is both '
+           + 'the build input and the recovery image. Restoring it takes about '
+           + 'ten seconds and leaves /data untouched.', 'warn');
+    }
   }
 
   // How much of a whole-partition read is actually the boot image. The rest is
