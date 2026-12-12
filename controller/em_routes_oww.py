@@ -9,6 +9,7 @@ import asyncio
 import logging
 import os
 import tempfile
+from pathlib import Path
 
 from aiohttp import web
 
@@ -114,9 +115,13 @@ async def _delete_oww_model(request: web.Request) -> web.Response:
     fname = em_oww_models.safe_model_filename(request.match_info["file"])
     if fname is None:
         return em_http.error("invalid_filename", "Bad model filename", 400)
-    path = em_oww_models.models_dir() / fname
-    if not path.is_file():
+    # safe_model_filename keeps it a plain <stem>.onnx; the containment check
+    # makes that visible where the path is built (CodeQL py/path-injection).
+    base = os.path.realpath(em_oww_models.models_dir())
+    real = os.path.realpath(os.path.join(base, fname))
+    if not real.startswith(base + os.sep) or not os.path.isfile(real):
         return em_http.error("not_found", "No such model", 404)
+    path = Path(real)
 
     def _configs() -> dict[str, dict]:
         out = {"global": db.get_global_device_config()}
