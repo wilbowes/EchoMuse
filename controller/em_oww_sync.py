@@ -306,8 +306,13 @@ async def reconcile(device_id: str, live) -> bool:
     # (the mechanism install_then_switch relies on), or the streaming
     # embedding model, which a running scorer otherwise only picks up at the
     # next restart (#893).
-    stream_arrived = em_oww_assets.STREAM_NAME in (result.get("pushed") or [])
-    if action == "deaf" or stream_arrived:
+    pushed = set(result.get("pushed") or [])
+    stream_arrived = em_oww_assets.STREAM_NAME in pushed
+    # A scorer that failed to start is retried only on a config push, and the
+    # selected classifier being present ("repair", not "deaf") says nothing
+    # about whether the runtime it loads was (#1355).
+    scorer_arrived = bool(pushed & em_oww_assets.SCORER_NAMES)
+    if action == "deaf" or stream_arrived or scorer_arrived:
         await live.send_control({"type": "config", **em_config_types.well_typed(device_id, effective)})
     if action == "deaf":
         await em_events.push_log(
@@ -410,7 +415,8 @@ async def _sync_locked(live, device_id: str, progress=None) -> dict:
         res = await em_shell.run(live, (
             f'GOT=$(busybox md5sum {part} | busybox cut -d" " -f1); '
             f'if [ "$GOT" = "{asset.md5}" ]; then mv {part} {dest} && '
-            f'chmod 644 {dest} && echo OK; else rm -f {part}; echo "BAD:$GOT"; fi'
+            f'chmod 644 {dest} && {em_shell.FLUSH} && echo OK; '
+            f'else rm -f {part}; echo "BAD:$GOT"; fi'
         ), timeout=120.0)
         if "OK" not in res:
             await say("error", f"{asset.name} verify failed ({res.strip() or 'no output'})")

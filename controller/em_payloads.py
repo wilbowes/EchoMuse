@@ -85,7 +85,7 @@ async def sync_start_script(live, device_id: str) -> None:
     res = await em_shell.run(live,
         f'NEW=$(busybox md5sum {tmp} | busybox cut -d" " -f1); '
         f'if [ "$NEW" = "{want}" ]; then '
-        f'mv {tmp} {path} && chmod 755 {path} && echo SCRIPT_SYNCED; '
+        f'mv {tmp} {path} && chmod 755 {path} && {em_shell.FLUSH} && echo SCRIPT_SYNCED; '
         f'else rm -f {tmp}; echo SCRIPT_MD5_MISMATCH:$NEW; fi')
     if "SCRIPT_SYNCED" in res:
         await em_events.push_log(device_id, "info", "controller",
@@ -245,7 +245,7 @@ async def sync_debloat(live, device_id: str) -> None:
                     f'NEW=$(busybox md5sum {tmp} | busybox cut -d" " -f1); '
                     f'if [ "$NEW" = "{want}" ]; then '
                     f'mv {tmp} {DEBLOAT_SCRIPT_PATH} && chmod 755 {DEBLOAT_SCRIPT_PATH} '
-                    f'&& echo DEBLOAT_SYNCED; '
+                    f'&& {em_shell.FLUSH} && echo DEBLOAT_SYNCED; '
                     f'else rm -f {tmp}; echo DEBLOAT_MD5_MISMATCH:$NEW; fi')
                 await em_events.push_log(
                     device_id,

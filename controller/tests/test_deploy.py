@@ -2374,7 +2374,9 @@ def test_the_reconcile_is_debounced_and_claimed_before_the_work():
     multi-megabyte push, and a device that reconnects mid-run must not start a
     second one against the same shell plane.
     """
-    fn  = _strip_prose(_sources.def_source("em_reconcile.on_connect"))
+    # on_connect wraps _on_connect (#1355); the debounce is in either.
+    fn  = _strip_prose(_sources.def_source("em_reconcile.on_connect")
+                       + _sources.def_source("em_reconcile._on_connect"))
     assert "_due(" in fn, "the reconcile must be debounced per device"
 
     decide = _strip_prose(_sources.def_source("em_reconcile._due"))
@@ -2390,7 +2392,8 @@ def test_emos_crash_logs_are_checked_on_connect_before_the_debounce():
     only for a device that positively reported emOS, which is what saves the
     ram console.
     """
-    fn = _strip_prose(_sources.def_source("em_reconcile.on_connect"))
+    fn = _strip_prose(_sources.def_source("em_reconcile._on_connect"))
+    assert "_on_connect(" in _sources.def_source("em_reconcile.on_connect")
     assert "_collect_crash_log(" in fn
     assert fn.index("_collect_crash_log(") < fn.index("_due(")
     gate = fn[:fn.index("_collect_crash_log(")]
