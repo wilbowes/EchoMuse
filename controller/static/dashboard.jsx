@@ -4800,9 +4800,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
           await c.shell(`dd if=${lkDev} of=/tmp/em_lk.bin bs=8 count=1 2>/dev/null`);
           const e = await c.pull('/tmp/em_lk.bin');
           await c.shell('rm -f /tmp/em_lk.bin');
-          if (e && e.length >= 8) {
-            lk = [...e.subarray(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-          }
+          // pull() is `cat`, so a failed dd comes back as error text; keep
+          // only bytes that open with the MTK image magic.
+          const h = e && e.length >= 8
+            ? [...e.subarray(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('') : '';
+          if (h.startsWith('88168858')) lk = h;
         }
         twrp = pick('TWRP') || pick('TWRPLOG').replace(/^Starting TWRP /, '');
       }
