@@ -1388,6 +1388,8 @@ enabled it and nothing happened" this removes.
   near forge's ~1.6/h: it does not unlock 0.15/0.3. Tracker item 3 closed,
   no.
 
+- **2026-12-12, replies keep the pair rule whatever the thresholds (#1281).** With `owwThreshold` at or under `bargeInThreshold` the playback rules switched off, so one frame of the Echo's own reply could barge: danielhernik's office Dot 2 (both 0.25, powered speakers on the jack, 1.5–3.8 dB of AEC) cut a reply at 0.317 with nobody talking, then opened a phantom `no_speech` turn, which is audio leaving the Echo on no wake word. The fix asks two consecutive frames at `bargeInThreshold` during a reply (`replyAudible`), no one-frame rule. This RAISES the reply bar when `owwThreshold` < `bargeInThreshold` (0.20/0.25: a pair at 0.25), against the 2026-07 rule that the barge bar "never raises" (JOURNAL.md:475). Chosen anyway: it matches `em_barge.decide`, which already paired at the barge bar, so only the Echo changed; and fewer false wakes during a reply fits "smarter, not more sensitive" (Wil, 2026-11-28). The alternative, a pair at the lower of the two, would have loosened the controller too. Music alone keeps the never-raises rule. The jack-AEC cause is open on our side.
+
 ## The external audio jack
 
 Three separate faults, all fixed 2026-08-09 (#80), and one non-fault worth
