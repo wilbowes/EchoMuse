@@ -321,9 +321,13 @@ frames sent to the wire.
   measured in `enqueue`, and the first frame records NO gap.
 - **No WALL-CLOCK timestamps from the device**: ages, or the MONOTONIC clock.
 - **Thresholds must match**: `SetBargeThreshold` applies the lower bar while
-  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`), and never
-  raises it. `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has
-  agreed / missed / **not_comparable**.
+  `PcmSpeaker.VoiceAudible(wakeword.ScoreSpan)` (not `IsStreaming`); over
+  music alone it never raises it. **During a reply (`SetReplyAudible`) with
+  `owwThreshold` at or under `bargeInThreshold`, a crossing is two consecutive
+  frames at `bargeInThreshold` with no one-frame rule** (`shadow.barsLocked`,
+  `em_barge.decide` the same; #1281): fewer false wakes beats an easier barge.
+  `turns.wake_threshold` is the EFFECTIVE threshold; the rollup has agreed /
+  missed / **not_comparable**.
 - Correlation (`em_shadow.ShadowTracker`) at turn-persist time: nearest crossing
   within `MATCH_WINDOW_S` (2.0s) wins and is **consumed**. `turns.dev_shadow`
   = was it scoring; `wake_counters.dev_*` = crossings with no turn.
