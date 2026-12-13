@@ -1,12 +1,13 @@
 // Package sendspin is a Sendspin player: synchronised multi-room audio from
 // Music Assistant, played through the device's music plane (#89, #272).
 //
-// It speaks the wire of aiosendspin 9.1.1, the server library Music Assistant
-// ships, and was tested against that library rather than against the spec
-// alone. The two disagree in places (fragment framing, the audio chunk
-// header, the shape of supported_pair_methods, static_delay_ms against
-// output_delay_ms); where they do, this package sends 9.1.1's form and
-// accepts both. Each divergence is marked "9.1.1:" where it is handled.
+// It sends only the spec's forms (Sendspin/spec daf681a, 2026-12-13), so it
+// needs aiosendspin 10.x or later: Music Assistant 2.10.7+. aiosendspin 9.1.1
+// (MA 2.10.0-2.10.6) rejects the spec's supported_pair_methods object and
+// client/pair-init, and is no longer supported (Wil, 2026-12-13). What it
+// RECEIVES still tolerates 9.1.1's forms (fragment framing, the 9-byte audio
+// chunk header), marked "9.1.1:" where handled; harmless, and removable.
+// tools/sendspin_interop fails on any aiosendspin "non-compliant client".
 package sendspin
 
 import (

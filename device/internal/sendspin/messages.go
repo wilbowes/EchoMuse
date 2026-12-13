@@ -55,38 +55,30 @@ type audioFormat struct {
 type playerSupport struct {
 	SupportedFormats []audioFormat `json:"supported_formats"`
 	BufferCapacity   int           `json:"buffer_capacity"`
-	// 9.1.1: required here, and only "volume"/"mute" are valid. The current
-	// spec moved it into client/state.
-	SupportedCommands []string `json:"supported_commands"`
 }
 
-// pairMethod is one entry of supported_pair_methods. 9.1.1: a LIST of
-// {method, ...}; the current spec has an object keyed by method. 9.1.1
-// rejects the object form, so the list is what gets sent.
-type pairMethod struct {
-	Method string `json:"method"`
-}
+// pairMethod is one value of supported_pair_methods, an object keyed by
+// method identifier (pairing.md, pair-method descriptor). `locations` is an
+// optional hint and the token is shown by the controller, not printed, so
+// none is given.
+type pairMethod struct{}
 
 type unpairedAccess struct {
 	Enabled bool `json:"enabled"`
 }
 
 type clientHello struct {
-	Name                 string         `json:"name"`
-	SupportedRoles       []string       `json:"supported_roles"`
-	DeviceInfo           *deviceInfo    `json:"device_info,omitempty"`
-	PlayerSupport        *playerSupport `json:"player@v1_support,omitempty"`
-	SupportedPairMethods []pairMethod   `json:"supported_pair_methods"`
-	UnpairedAccess       unpairedAccess `json:"unpaired_access"`
+	Name                 string                `json:"name"`
+	SupportedRoles       []string              `json:"supported_roles"`
+	DeviceInfo           *deviceInfo           `json:"device_info,omitempty"`
+	PlayerSupport        *playerSupport        `json:"player@v1_support,omitempty"`
+	SupportedPairMethods map[string]pairMethod `json:"supported_pair_methods"`
+	UnpairedAccess       unpairedAccess        `json:"unpaired_access"`
 }
 
 type playerState struct {
-	Volume int  `json:"volume"`
-	Muted  bool `json:"muted"`
-	// The same delay under both names: 9.1.1 reads static_delay_ms, 10.x
-	// output_delay_ms (it maps the old key, flags it, and plans to stop:
-	// aiosendspin #393). Neither handshake says which server this is.
-	StaticDelayMs     int      `json:"static_delay_ms"`
+	Volume            int      `json:"volume"`
+	Muted             bool     `json:"muted"`
 	OutputDelayMs     int      `json:"output_delay_ms"`
 	RequiredLeadMs    int      `json:"required_lead_time_ms"`
 	MinBufferMs       int      `json:"min_buffer_ms"`
@@ -104,6 +96,10 @@ type clientTime struct {
 
 type clientGoodbye struct {
 	Reason string `json:"reason"`
+}
+
+type pairInit struct {
+	PairingIndex int `json:"pairing_index"`
 }
 
 type pairFinalize struct {
@@ -165,13 +161,10 @@ type groupUpdate struct {
 }
 
 type playerCommand struct {
-	Command string `json:"command"`
-	Volume  *int   `json:"volume"`
-	Mute    *bool  `json:"mute"`
-	// 9.1.1 names it static_delay_ms with command set_static_delay; the
-	// current spec output_delay_ms with set_output_delay. Both are taken.
-	StaticDelayMs *int `json:"static_delay_ms"`
-	OutputDelayMs *int `json:"output_delay_ms"`
+	Command       string `json:"command"`
+	Volume        *int   `json:"volume"`
+	Mute          *bool  `json:"mute"`
+	OutputDelayMs *int   `json:"output_delay_ms"`
 }
 
 type serverCommand struct {
