@@ -14,6 +14,7 @@ from websockets.asyncio.server import ServerConnection as WebSocketServerProtoco
 import websockets
 
 import em_ble_proxy
+import em_call
 import em_db as db
 import em_esphome as esphome
 import em_link_gate
@@ -179,6 +180,11 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     continue
                 _now = asyncio.get_event_loop().time()
                 pcm = raw[em_wire.MIC_HEADER_LEN:]
+                call = em_call.active(device)
+                if call is not None:   # its audio reaches no scorer, turn or wake clip
+                    device.frames_seen_this_connection = True
+                    call.feed_mic(pcm)
+                    continue
                 # Keep bounded pre-roll only while capture is enabled. The
                 # capture object owns the ring and post-roll limits.
                 if device.wake_clip_capture or device.wake_capture.active is not None:

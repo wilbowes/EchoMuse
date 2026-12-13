@@ -111,6 +111,7 @@ import em_link_gate
 import em_turn
 import em_wake_listen
 import em_button_events
+import em_call
 import em_planes
 import em_control_handlers
 
@@ -603,6 +604,11 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             # 12:02:32 killed the next seven announcements over three
             # minutes. An announcement is a new action and nothing that set
             # that flag earlier has any claim on it.
+            if em_call.active(_d) is not None:
+                # The call has the speaker and the microphone (docs/calls.md):
+                # not played, and reported to Home Assistant as not played.
+                log.info(f"[{_d.device_id}] announcement not played — the Echo is in a call")
+                return False
             _d.cancel_event.clear()
             await em_player.interrupt(_d.device_id)
             await _d.mic_stop()
@@ -660,6 +666,8 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
                     _d.device_id, "info", "controller",
                     "Home Assistant asked a question while the mic was muted"
                 )
+            # After a call, never during one: the microphone is the call's.
+            await em_call.wait_over(_d)
             _d.cancel_event.clear()
             _d.oww_paused.set()
             _d.oww_paused_since = asyncio.get_event_loop().time()
@@ -936,6 +944,8 @@ async def _route(ws: WebSocketServerProtocol, secure: bool):
         await em_planes.handle_data(ws, secure)
     elif path.startswith("/shell/"):
         await em_planes.handle_shell(ws, path, secure)
+    elif path.startswith(em_call.PATH_PREFIX):
+        await em_call.handle(ws, path)
     else:
         log.warning(f"Unknown WebSocket path: {path} from {ws.remote_address}")
         await ws.close()
