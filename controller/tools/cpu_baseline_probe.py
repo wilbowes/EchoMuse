@@ -79,4 +79,10 @@ from speexdsp_ns import NoiseSuppression  # noqa: E402
 ns = NoiseSuppression.create(160, 16000)
 ns.process(bytes(320))
 print("speexdsp noise suppression ran")
+
+from pywebrtc_audio import EchoCanceller  # noqa: E402
+aec = EchoCanceller(sample_rate=16000)
+for i in range(0, len(pcm) - 1280, 1280):
+    aec.process(pcm[i:i + 1280], pcm[i:i + 1280])
+print("WebRTC echo canceller ran")
 print("OK")

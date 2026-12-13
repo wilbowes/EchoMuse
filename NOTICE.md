@@ -48,6 +48,9 @@ Listed because they end up in the published container image:
   models the controller image downloads at build time, pinned to a commit in
   `controller/Dockerfile`. Baked into the published image, so they are
   redistributed with it.
+- **pywebrtc-audio** (Apache-2.0, strands-labs) — Python bindings that bundle
+  the WebRTC audio processing module (BSD-3-Clause, The WebRTC project
+  authors); the echo canceller on a call's microphone path.
 - **ffmpeg** (LGPL-2.1+ as packaged by Debian) — invoked as a separate
   process, never linked.
 - The Python dependencies in `controller/requirements.txt`, all permissive.

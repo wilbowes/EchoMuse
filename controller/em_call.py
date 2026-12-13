@@ -40,6 +40,15 @@ Speaker latency: the firmware holds a new stream until about 1s is queued
 unless that stream's EOS is already in. Each period is therefore sent with
 its own EOS, after a lead of LEAD_PERIODS, so playback starts at once and a
 WiFi drain never re-arms the prime.
+
+Echo: the device's own canceller (speex, 80ms hardware-reference tail) leaves
+12-22 dB of echo return loss on a Dot 2, whose speaker distorts, and a
+full-duplex call wants 35-40 dB. EchoStage runs WebRTC's AEC3 (linear filter
+plus residual echo suppressor) on the device's already-cancelled mic, against
+the 16 kHz audio sent to the speaker. AEC3 finds delays of roughly 60-400ms by
+itself; the controller-to-speaker-to-mic path is longer than that, so the
+reference is first delayed by `delay_ms`, which a GCC-PHAT estimate keeps in
+AEC3's window. EM_CALL_ECHO_FILTER=false turns the stage off.
 """
 
 from __future__ import annotations
@@ -71,6 +80,15 @@ log = logging.getLogger("echomuse.call")
 USERNAME = os.environ.get("EM_CALL_USERNAME", "")
 PASSWORD = os.environ.get("EM_CALL_PASSWORD", "")
 
+
+def _on(value: str) -> bool:
+    """An on-by-default switch: em_start writes a false add-on option as "0",
+    and a container user's .env may say it in words."""
+    return value.strip().lower() not in {"0", "false", "no", "off"}
+
+
+ECHO_FILTER = _on(os.environ.get("EM_CALL_ECHO_FILTER", "1"))
+
 PATH_PREFIX = "/call/"
 ANSWER_DIGIT = "A"                   # DTMF that answers a ringing Echo
 LEAD_PERIODS = 3                     # ~128ms of jitter lead before playback starts
@@ -82,6 +100,23 @@ MAX_FRAME_BYTES = 32000              # 1s of it; chan_websocket sends one ptime 
 RESTORE_RETRY_S = 2.0                # the Echo's own mode not confirmed by then: push it again
 TAIL_QUIET_S = 0.25                  # no late call frame for this long: the data plane is clear
 SPEAKER_WAIT_S = 5.0                 # how long a new call lets what is playing finish
+
+# EchoStage: AEC3 cancels a residual delay of about 60-400ms; aim the
+# pre-alignment at TARGET and move it only when a measurement leaves WINDOW.
+ECHO_INITIAL_DELAY_MS = 300
+ECHO_TARGET_MS = 150
+ECHO_WINDOW_MS = (80, 350)
+ECHO_HISTORY_S = 6                   # analysis window for the delay estimate
+ECHO_CHECK_S = 4                     # how often to re-estimate
+ECHO_BACKLOG_S = 1.0                 # far-end audio with no microphone frame: the mic is away
+ECHO_FAR_MIN_RMS = 200.0             # skip estimates while the far end is silent
+ECHO_PEAK_RATIO = 8.0                # GCC-PHAT peak over the median to trust it
+# The echo path (controller → Echo speaker → mic → controller) measures
+# 300-350ms on a Dot 2. A correlation peak implying a path outside PATH_MS is
+# something else (the far-end talker heard directly, or a loop through a phone
+# in the same room) and is ignored.
+ECHO_PATH_MS = (150, 700)
+ECHO_BAND_HZ = (200, 3400)           # narrowband far ends (G.711) have nothing above
 
 SETUP, DIALING, RINGING, CONNECTED, ENDED = (
     "setup", "dialing", "ringing", "connected", "ended")
@@ -214,6 +249,137 @@ def ring_pcm() -> bytes:
     return np.clip(sig, -32768, 32767).astype("<i2").tobytes()
 
 
+# ─── second-stage echo cancellation ─────────────────────────────────────────
+
+def estimate_lag(near, far, sr: int, min_s: float = -0.5, max_s: float = 1.0):
+    """GCC-PHAT delay of `near` behind `far`, in samples, or None if no clear peak.
+
+    Negative means near leads far: the reference is delayed too much."""
+    n = min(len(near), len(far))
+    if n < sr:
+        return None
+    size = 1 << int(np.ceil(np.log2(2 * n)))
+    cross = np.fft.rfft(near[:n], size) * np.conj(np.fft.rfft(far[:n], size))
+    phat = cross / (np.abs(cross) + 1e-9)
+    freqs = np.fft.rfftfreq(size, 1 / sr)
+    phat[(freqs < ECHO_BAND_HZ[0]) | (freqs > ECHO_BAND_HZ[1])] = 0   # speech band only
+    cc = np.fft.irfft(phat, size)
+    lo, hi = int(min_s * sr), int(max_s * sr)
+    lags = np.arange(lo, hi)
+    window = np.abs(cc[lags % size])
+    best = int(np.argmax(window))
+    if window[best] < ECHO_PEAK_RATIO * (np.median(window) + 1e-12):
+        return None
+    return int(lags[best])
+
+
+class EchoStage:
+    """Second-stage echo canceller for the call's mic path (see module doc).
+
+    Timeline: every mic chunk pulls the same number of reference samples from
+    a FIFO the downlink feeds, so the reference runs on the device's mic
+    clock; `delay_ms` of silence at the FIFO head is the pre-alignment.
+    Microphone audio ahead of the first reference leaves that silence alone,
+    and a microphone that stops (a muted Echo) does not let the FIFO grow:
+    either would move the alignment away from `delay_ms`."""
+
+    def __init__(self, aec, sr: int = 16000, delay_ms: int = 0):
+        self.aec = aec
+        self.sr = sr
+        self.delay_ms = 0
+        self._far = bytearray()
+        self._far_seen = False
+        self._unheard = 0                # far-end bytes since the last microphone frame
+        self._hist_near: list = []
+        self._hist_far: list = []
+        self._hist_len = 0
+        self._since_check = 0
+        self.realigns = 0
+        self.shift(delay_ms)
+
+    def push_far(self, pcm: bytes) -> None:
+        self._far_seen = True
+        self._far.extend(pcm)
+        self._unheard += len(pcm)
+        backlog = int(ECHO_BACKLOG_S * self.sr) * 2
+        keep = int(self.delay_ms * self.sr / 1000) * 2
+        if self._unheard > backlog or len(self._far) > keep + backlog:
+            # No microphone audio for that long (a muted Echo), so nothing
+            # takes the reference out; or microphone frames went missing on
+            # the way and it has fallen that far behind. Keep the newest
+            # `delay_ms`, which is what the next microphone frame is the echo
+            # of, and not an hour of what the far end said.
+            del self._far[:max(0, len(self._far) - keep)]
+
+    def shift(self, delta_ms: int) -> None:
+        """Delay the reference by delta_ms more (negative: less)."""
+        delta_ms = max(delta_ms, -self.delay_ms)
+        nbytes = int(abs(delta_ms) * self.sr / 1000) * 2
+        if delta_ms > 0:
+            self._far[:0] = bytes(nbytes)
+        else:
+            del self._far[:nbytes]
+        self.delay_ms += delta_ms
+        self._hist_near, self._hist_far, self._hist_len = [], [], 0
+
+    def process(self, pcm: bytes) -> bytes:
+        near = np.frombuffer(pcm, dtype="<i2")
+        self._unheard = 0
+        need = len(pcm) if self._far_seen else 0     # nothing played yet: keep the pre-delay
+        chunk = bytes(self._far[:need])
+        del self._far[:need]
+        need = len(pcm)
+        far = np.frombuffer(chunk + bytes(need - len(chunk)), dtype="<i2")
+        self._hist_near.append(near)
+        self._hist_far.append(far)
+        self._hist_len += len(near)
+        self._since_check += len(near)
+        while self._hist_len - len(self._hist_near[0]) >= ECHO_HISTORY_S * self.sr:
+            self._hist_len -= len(self._hist_near.pop(0))
+            self._hist_far.pop(0)
+        out = self.aec.process(near, far)
+        return np.asarray(out, dtype="<i2").tobytes()
+
+    def due(self) -> bool:
+        """Time for a delay check: enough history, and the far end talked."""
+        if self._since_check < ECHO_CHECK_S * self.sr or self._hist_len < ECHO_HISTORY_S * self.sr // 2:
+            return False
+        self._since_check = 0
+        far = np.concatenate(self._hist_far).astype(np.float64)
+        return float(np.sqrt(np.mean(far ** 2))) > ECHO_FAR_MIN_RMS
+
+    def snapshot(self):
+        return (np.concatenate(self._hist_near).astype(np.float64),
+                np.concatenate(self._hist_far).astype(np.float64))
+
+    def realign(self, lag) -> bool:
+        """Apply a measured residual lag (samples); True if the delay moved."""
+        if lag is None:
+            return False
+        lag_ms = lag * 1000 // self.sr
+        if ECHO_WINDOW_MS[0] <= lag_ms <= ECHO_WINDOW_MS[1]:
+            return False
+        path_ms = self.delay_ms + lag_ms
+        if not ECHO_PATH_MS[0] <= path_ms <= ECHO_PATH_MS[1]:
+            log.info(f"call echo: ignoring a {path_ms}ms path (not the echo)")
+            return False
+        self.shift(lag_ms - ECHO_TARGET_MS)
+        self.realigns += 1
+        return True
+
+
+def make_echo_stage(sr: int = 16000):
+    """An EchoStage, or None if switched off or AEC3 is not installed."""
+    if not ECHO_FILTER:
+        return None
+    try:
+        from pywebrtc_audio import EchoCanceller
+    except ImportError:
+        log.warning("call echo filter unavailable: pywebrtc-audio is not installed")
+        return None
+    return EchoStage(EchoCanceller(sample_rate=sr), sr=sr, delay_ms=ECHO_INITIAL_DELAY_MS)
+
+
 # ─── what a call borrows from the rest of the controller ────────────────────
 
 async def _restore(device) -> None:
@@ -271,11 +437,20 @@ class CallSession:
         # _connect and _cleanup, one at a time: the button answers from
         # another task, and the microphone must be given back last.
         self._op = asyncio.Lock()
+        self._echo: EchoStage | None = None
+        self._echo_busy = False
 
     def feed_mic(self, pcm: bytes) -> None:
         """One 80ms mic frame, from the data plane. Dropped unless connected."""
         self._last_frame = asyncio.get_running_loop().time()
-        if self.state != CONNECTED or self._xoff:
+        if self.state != CONNECTED:
+            return
+        if self._echo is not None:
+            # Every frame that arrives, before flow control or a full queue
+            # drops any: each frame the stage did not see would leave its
+            # reference one frame further behind the microphone.
+            pcm = self._cancel_echo(pcm)
+        if self._xoff:
             return
         try:
             self._mic_q.put_nowait(pcm)
@@ -478,7 +653,8 @@ class CallSession:
                 ring.cancel()
                 await asyncio.gather(ring, return_exceptions=True)
                 await dev.send_control({"type": "speaker_flush"})
-            if self.state == ENDED:      # the leg closed while the ring was stopped
+            self._echo = await asyncio.to_thread(make_echo_stage)
+            if self.state == ENDED:      # the leg closed meanwhile
                 return
             await self._open_mic()
             await self._led(LED_CONNECTED)
@@ -497,6 +673,8 @@ class CallSession:
         await self.device.send_control({"type": "mic_start"})
 
     async def _downlink(self, pcm16: bytes) -> None:
+        if self._echo is not None:
+            self._echo.push_far(pcm16)
         periods = self._packer.feed(self._upsampler.process(pcm16))
         if not self._playing:
             self._held.extend(periods)
@@ -514,6 +692,29 @@ class CallSession:
                 await self.ws.send(pcm)
             except Exception:
                 return
+
+    def _cancel_echo(self, pcm: bytes) -> bytes:
+        echo = self._echo
+        try:
+            out = echo.process(pcm)
+        except Exception:
+            log.exception(f"[{self.device.device_id}] call echo filter failed — off for this call")
+            self._echo = None
+            return pcm
+        if not self._echo_busy and echo.due():
+            self._echo_busy = True
+            self._tasks = [t for t in self._tasks if not t.done()]
+            self._tasks.append(asyncio.create_task(self._realign(echo, *echo.snapshot())))
+        return out
+
+    async def _realign(self, echo: EchoStage, near, far) -> None:
+        try:
+            lag = await asyncio.to_thread(estimate_lag, near, far, echo.sr)
+            if echo is self._echo and echo.realign(lag):
+                log.info(f"[{self.device.device_id}] call echo: measured {lag * 1000 // echo.sr}ms "
+                         f"→ reference delay {echo.delay_ms}ms")
+        finally:
+            self._echo_busy = False
 
     async def _ring(self) -> None:
         pcm = ring_pcm()
@@ -678,7 +879,9 @@ class CallSession:
                 dev.speaker_busy -= 1
             if dev.voice_lock.locked():
                 dev.voice_lock.release()
-            log.info(f"[{dev.device_id}] call ended (was {was})")
+            echo = ("off" if self._echo is None
+                    else f"delay {self._echo.delay_ms}ms, {self._echo.realigns} realign(s)")
+            log.info(f"[{dev.device_id}] call ended (was {was}; echo filter {echo})")
 
 
 # ─── the route ───────────────────────────────────────────────────────────────

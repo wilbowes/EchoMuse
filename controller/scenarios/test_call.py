@@ -18,7 +18,10 @@ import harness
 from harness import wait_for
 from test_voice_turn import SPEECH, _reply, _turn_row, room
 
-LOGIN = {"EM_CALL_USERNAME": "pbx", "EM_CALL_PASSWORD": "a-long-random-value"}
+# The echo filter is off so the scenario can compare microphone audio byte for
+# byte; tests/test_call.py covers the filter.
+LOGIN = {"EM_CALL_USERNAME": "pbx", "EM_CALL_PASSWORD": "a-long-random-value",
+         "EM_CALL_ECHO_FILTER": "0"}
 AUTH = {"Authorization": "Basic " + base64.b64encode(
     f"{LOGIN['EM_CALL_USERNAME']}:{LOGIN['EM_CALL_PASSWORD']}".encode()).decode()}
 

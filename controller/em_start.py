@@ -47,6 +47,7 @@ OPTION_ENV_VARS = {
     "tts_wait_timeout": "EM_TTS_WAIT_TIMEOUT",
     "call_username": "EM_CALL_USERNAME",
     "call_password": "EM_CALL_PASSWORD",
+    "call_echo_filter": "EM_CALL_ECHO_FILTER",
 }
 
 if OPTIONS_PATH.is_file():

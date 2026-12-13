@@ -244,6 +244,12 @@ def _short_waits(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_echo_filter_by_default(monkeypatch):
+    # The session tests compare audio byte for byte; the echo tests opt back in.
+    monkeypatch.setattr(em_call, "ECHO_FILTER", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_call_left_behind():
     yield
     assert em_call._calls == {}, "a test left a call registered"
@@ -1192,3 +1198,259 @@ def test_the_wake_listener_waits_out_a_call(monkeypatch):
         await asyncio.wait_for(task, 2)
         assert reports == []
     asyncio.run(main())
+
+
+# ─── the second echo stage ───────────────────────────────────────────────────
+
+class PassAEC:
+    """Records what the stage hands the canceller; returns near unchanged."""
+
+    def __init__(self):
+        self.calls = []
+
+    def process(self, near, far):
+        self.calls.append((near.copy(), far.copy()))
+        return near
+
+
+def _noise(n, seed):
+    return (np.random.default_rng(seed).standard_normal(n) * 3000).astype(np.int16)
+
+
+def test_the_switch_reads_what_the_addon_and_a_dotenv_write():
+    """em_start writes a false add-on option as "0", never "false"."""
+    assert all(em_call._on(v) for v in ("1", "true", "True", "on", ""))
+    assert not any(em_call._on(v) for v in ("0", "false", "False", " off ", "no"))
+
+
+def test_estimate_lag_finds_a_delay_in_band():
+    sr = 16000
+    far = _noise(6 * sr, 1).astype(float)
+    near = np.concatenate([np.zeros(4800), far[:-4800]]) * 0.3 + _noise(6 * sr, 2) * 0.05
+    assert abs(em_call.estimate_lag(near, far, sr) - 4800) <= 2
+    # near ahead of the reference (delayed too much) comes out negative
+    assert abs(em_call.estimate_lag(far[4800:], far[:-4800], sr) + 4800) <= 2
+
+
+def test_estimate_lag_refuses_unrelated_or_short_signals():
+    sr = 16000
+    assert em_call.estimate_lag(_noise(6 * sr, 3).astype(float),
+                                _noise(6 * sr, 4).astype(float), sr) is None
+    assert em_call.estimate_lag(np.ones(100), np.ones(100), sr) is None
+
+
+def test_echo_stage_delays_the_reference():
+    aec = PassAEC()
+    st = em_call.EchoStage(aec, sr=16000, delay_ms=10)          # 160 samples of silence
+    st.push_far(np.arange(1, 1281, dtype="<i2").tobytes())
+    out = st.process(_noise(1280, 5).tobytes())
+    assert len(out) == 2560
+    far = aec.calls[0][1]
+    assert not far[:160].any() and far[160] == 1 and far[-1] == 1120
+    # An underrun is silence, never stale reference.
+    st.process(_noise(1280, 6).tobytes())
+    assert list(aec.calls[1][1][:160]) == list(range(1121, 1281)) and not aec.calls[1][1][160:].any()
+
+
+def test_echo_stage_keeps_its_delay_when_the_microphone_starts_first():
+    """The Echo streams before the far end's first audio arrives. Those
+    frames must not use up the pre-delay, or `delay_ms` is no longer true."""
+    aec = PassAEC()
+    st = em_call.EchoStage(aec, sr=16000, delay_ms=10)          # 160 samples
+    for seed in range(3):
+        st.process(_noise(1280, seed).tobytes())
+    st.push_far(np.arange(1, 1281, dtype="<i2").tobytes())
+    st.process(_noise(1280, 9).tobytes())
+    far = aec.calls[-1][1]
+    assert not far[:160].any() and far[160] == 1
+
+
+def test_echo_stage_keeps_only_what_the_next_frame_needs_while_muted(monkeypatch):
+    """A muted Echo sends no microphone audio, so nothing takes the reference
+    out. It stays bounded, and aligned for the moment the Echo is unmuted."""
+    monkeypatch.setattr(em_call, "ECHO_BACKLOG_S", 0.05)         # 800 samples
+    aec = PassAEC()
+    st = em_call.EchoStage(aec, sr=16000, delay_ms=10)
+    for i in range(0, 4000, 320):
+        st.push_far(np.arange(i + 1, i + 321, dtype="<i2").tobytes())
+        assert len(st._far) <= (160 + 800 + 320) * 2
+    st.process(_noise(1280, 1).tobytes())                        # unmuted; 4160 samples were sent
+    far = aec.calls[0][1]
+    # Its first frame is the echo of the newest `delay_ms`, not of what was
+    # said while it was muted.
+    assert far[:160].tolist() == list(range(4001, 4161)) and not far[160:].any()
+
+
+def test_echo_stage_stays_bounded_when_microphone_frames_go_missing():
+    """One microphone frame in ten never arrives. The reference must not grow
+    by that frame each time (8s behind after 80s, before this was bounded)."""
+    st = em_call.EchoStage(PassAEC(), sr=16000, delay_ms=300)
+    frame, most = bytes(2560), 0
+    for i in range(1000):                                         # 80s
+        st.push_far(frame)
+        if i % 10:
+            st.process(frame)
+        most = max(most, len(st._far))
+    assert most <= int((0.3 + em_call.ECHO_BACKLOG_S) * 16000) * 2 + len(frame)
+
+
+def test_echo_stage_leaves_the_reference_alone_through_ordinary_jitter():
+    aec = PassAEC()
+    st = em_call.EchoStage(aec, sr=16000, delay_ms=10)
+    st.push_far(np.arange(1, 8001, dtype="<i2").tobytes())       # 0.5s, under the backlog
+    st.process(_noise(1280, 1).tobytes())
+    assert not aec.calls[0][1][:160].any() and aec.calls[0][1][160] == 1
+
+
+def test_echo_stage_shift_and_realign():
+    st = em_call.EchoStage(PassAEC(), sr=16000, delay_ms=300)
+    assert st.delay_ms == 300
+    assert not st.realign(None)
+    assert not st.realign(200 * 16)                              # inside the window
+    assert st.realign(380 * 16) and st.delay_ms == 300 + 380 - em_call.ECHO_TARGET_MS
+    assert st.realign(-200 * 16) and st.delay_ms == 530 - 200 - em_call.ECHO_TARGET_MS
+    st.shift(-5000)
+    assert st.delay_ms == 0 and st.realigns == 2
+
+
+def test_echo_stage_ignores_paths_that_are_not_the_echo():
+    """Field, 2026-12-01, with the phone in the Echo's room: peaks at -343ms
+    (the caller heard directly) and +770ms (a loop through the phone) walked
+    the delay to 0 and to 2s. Neither may move it."""
+    st = em_call.EchoStage(PassAEC(), sr=16000, delay_ms=300)
+    assert not st.realign(-343 * 16)
+    assert not st.realign(770 * 16)
+    assert st.delay_ms == 300 and st.realigns == 0
+    assert st.realign(38 * 16) and st.delay_ms == 188          # the real echo
+
+
+def test_echo_stage_checks_only_when_the_far_end_spoke():
+    sr = 16000
+    st = em_call.EchoStage(PassAEC(), sr=sr, delay_ms=0)
+    for _ in range(int(em_call.ECHO_HISTORY_S * sr / 1280) + 1):
+        st.process(bytes(2560))                                   # far end silent
+    assert not st.due()
+    st = em_call.EchoStage(PassAEC(), sr=sr, delay_ms=0)
+    for i in range(int(em_call.ECHO_HISTORY_S * sr / 1280) + 1):
+        st.push_far(_noise(1280, i).tobytes())
+        st.process(bytes(2560))
+    assert st.due() and not st.due()                              # and then waits again
+    near, far = st.snapshot()
+    assert len(near) == len(far) <= em_call.ECHO_HISTORY_S * sr
+
+
+def test_no_echo_stage_when_switched_off_or_not_installed(monkeypatch):
+    assert em_call.make_echo_stage() is None                      # the fixture's off
+    monkeypatch.setattr(em_call, "ECHO_FILTER", True)
+    import sys
+    monkeypatch.setitem(sys.modules, "pywebrtc_audio", None)      # import raises ImportError
+    assert em_call.make_echo_stage() is None
+
+
+def test_a_call_runs_its_mic_through_the_echo_stage(monkeypatch):
+    aec = PassAEC()
+    monkeypatch.setattr(em_call, "make_echo_stage",
+                        lambda sr=16000: em_call.EchoStage(aec, sr=sr, delay_ms=0))
+
+    async def main():
+        dev, ws, hooks, s = _session("out")
+        task = asyncio.create_task(s.run())
+        await ws.inbox.put(_media_start())
+        await _until(lambda: s.state == "connected" and s._echo is not None)
+        await ws.inbox.put(b"\x07\x00" * 1280)                    # the downlink is the reference
+        await _settle()
+        s.feed_mic(b"\x10" * 2560)
+        await _until(lambda: aec.calls)
+        assert aec.calls[0][1][0] == 7
+        await ws.close()
+        await asyncio.wait_for(task, 2)
+    asyncio.run(main())
+
+
+def test_frames_that_flow_control_drops_still_pass_the_echo_stage(monkeypatch):
+    """A frame the stage never saw would leave its reference a frame behind."""
+    aec = PassAEC()
+    monkeypatch.setattr(em_call, "make_echo_stage",
+                        lambda sr=16000: em_call.EchoStage(aec, sr=sr, delay_ms=0))
+
+    async def main():
+        dev, ws, hooks, s = _session("out")
+        task = asyncio.create_task(s.run())
+        await ws.inbox.put(_media_start())
+        await _until(lambda: s.state == "connected" and s._echo is not None)
+        await ws.inbox.put(json.dumps({"event": "MEDIA_XOFF"}))
+        await _until(lambda: s._xoff)
+        s.feed_mic(b"\x10" * 2560)
+        assert len(aec.calls) == 1 and s._mic_q.empty()
+        for i in range(em_call.MIC_QUEUE_MAX + 5):                # and so do those a full queue drops
+            s._xoff = False
+            s._mic_q = asyncio.Queue(maxsize=1)
+            s.feed_mic(b"\x10" * 2560)
+        assert len(aec.calls) == em_call.MIC_QUEUE_MAX + 6
+        await ws.close()
+        await asyncio.wait_for(task, 2)
+    asyncio.run(main())
+
+
+def test_a_call_realigns_the_reference_off_the_event_loop(monkeypatch):
+    aec = PassAEC()
+    stage = em_call.EchoStage(aec, sr=16000, delay_ms=300)
+    monkeypatch.setattr(em_call, "make_echo_stage", lambda sr=16000: stage)
+    monkeypatch.setattr(stage, "due", lambda: True)
+    monkeypatch.setattr(stage, "snapshot", lambda: (np.zeros(1), np.zeros(1)))
+    monkeypatch.setattr(em_call, "estimate_lag", lambda near, far, sr: 380 * 16)
+
+    async def main():
+        dev, ws, hooks, s = _session("out")
+        task = asyncio.create_task(s.run())
+        await ws.inbox.put(_media_start())
+        await _until(lambda: s.state == "connected" and s._echo is not None)
+        s.feed_mic(b"\x10" * 2560)
+        await _until(lambda: stage.realigns == 1 and not s._echo_busy)
+        assert stage.delay_ms == 300 + 380 - em_call.ECHO_TARGET_MS
+        await ws.close()
+        await asyncio.wait_for(task, 2)
+    asyncio.run(main())
+
+
+def test_a_call_survives_a_failing_echo_stage(monkeypatch):
+    class Boom:
+        def process(self, near, far):
+            raise RuntimeError("aec")
+    monkeypatch.setattr(em_call, "make_echo_stage",
+                        lambda sr=16000: em_call.EchoStage(Boom(), sr=sr, delay_ms=0))
+
+    async def main():
+        dev, ws, hooks, s = _session("out")
+        task = asyncio.create_task(s.run())
+        await ws.inbox.put(_media_start())
+        await _until(lambda: s.state == "connected" and s._echo is not None)
+        s.feed_mic(b"\x10" * 2560)
+        await _until(lambda: b"\x10" * 2560 in ws.sent)            # the raw mic still flows
+        assert s._echo is None
+        await ws.close()
+        await asyncio.wait_for(task, 2)
+    asyncio.run(main())
+
+
+def test_aec3_cancels_a_delayed_echo():
+    """The real canceller, where it is installed (the image; not CI's unit job)."""
+    pytest.importorskip("pywebrtc_audio")
+    from pywebrtc_audio import EchoCanceller
+    sr, f = 16000, 1280
+    far = _noise(12 * sr, 7)
+    echo_delay = int(0.55 * sr)                                   # longer than AEC3 finds alone
+    near = (np.concatenate([np.zeros(echo_delay), far[:-echo_delay]]) * 0.5).astype(np.int16)
+    st = em_call.EchoStage(EchoCanceller(sample_rate=sr), sr=sr, delay_ms=0)
+    out = []
+    for i in range(0, len(far), f):
+        st.push_far(far[i:i + f].tobytes())
+        out.append(np.frombuffer(st.process(near[i:i + f].tobytes()), "<i2"))
+        if st.due():
+            st.realign(em_call.estimate_lag(*st.snapshot(), sr))
+    out = np.concatenate(out).astype(float)
+    tail = slice(-3 * sr, None)
+    erle = 20 * np.log10(np.sqrt(np.mean(near[tail].astype(float) ** 2))
+                         / np.sqrt(np.mean(out[tail] ** 2)))
+    assert st.realigns >= 1
+    assert erle > 20

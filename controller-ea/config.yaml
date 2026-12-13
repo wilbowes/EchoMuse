@@ -123,6 +123,10 @@ options:
   # can ring an Echo or open its microphone this way until both are set.
   call_username: ""
   call_password: ""
+  # A second echo canceller (WebRTC AEC3) on the Echo's microphone during a
+  # call, after the Echo's own, so the far end does not hear itself back
+  # (docs/calls.md). Off only to compare, or if it misbehaves.
+  call_echo_filter: true
 schema:
   server_host: "str"
   server_port: "int(1,65535)"
@@ -141,3 +145,4 @@ schema:
   tts_wait_timeout: "int(5,120)"
   call_username: "str?"
   call_password: "password?"
+  call_echo_filter: "bool?"

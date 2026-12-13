@@ -96,8 +96,10 @@ privacy](listening.md#calls) has the exact rules. In short:
 An Echo Dot's speaker and microphones sit a few centimetres apart. The Echo
 removes most of the caller's voice from what it sends back, and how much depends
 on the volume: about 12 dB at volume 55% on a Dot 2, about 22 dB at 30%. A
-comfortable two-way call needs more than that, so keep the Echo's volume low
-for calls.
+comfortable two-way call needs more than that, so the controller runs a second
+echo canceller on the Echo's microphone during a call. With it, the same Dot 2
+at volume 55% removes about 24 dB. Some echo remains at high volume, so a
+lower volume still helps. **Call echo filter** turns the second canceller off.
 
 #### The Echo does one thing at a time
 
