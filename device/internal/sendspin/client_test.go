@@ -57,3 +57,16 @@ func TestWithoutADeviceVolumeTheServerVolumeIsAGain(t *testing.T) {
 		t.Errorf("gain %d, want %d", c.player.gainTarget, volumeGain(50, false))
 	}
 }
+
+// The goodbye reason for stopping follows the spec's meanings
+// (messaging.md, client/goodbye): switching the player off is going
+// offline ('shutdown', server reconnects when it reappears), never
+// 'user_request', which tells that server to stay away for good.
+func TestStopReason(t *testing.T) {
+	if got := StopReason(false); got != "shutdown" {
+		t.Fatalf("switched off: got %q, want shutdown", got)
+	}
+	if got := StopReason(true); got != "restart" {
+		t.Fatalf("restarting: got %q, want restart", got)
+	}
+}

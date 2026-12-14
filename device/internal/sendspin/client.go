@@ -165,6 +165,21 @@ func (c *Client) Start() error {
 	return nil
 }
 
+// StopReason is the client/goodbye reason for stopping the player
+// (spec messaging.md, client/goodbye). A rename or other restart sends
+// 'restart'. Switching the player off takes it offline for every server,
+// which the spec calls 'shutdown' (the server SHOULD auto-reconnect), not
+// 'user_request': that one means "disconnect from THIS server", and
+// aiosendspin then blocks redialling even after the player re-advertises,
+// so Music Assistant never came back when Sendspin was switched on again
+// (seen 2026-12-12 on C95, cleared only by restarting MA).
+func StopReason(restarting bool) string {
+	if restarting {
+		return "restart"
+	}
+	return "shutdown"
+}
+
 // Stop says goodbye to every server and stops listening.
 func (c *Client) Stop(reason string) {
 	c.mu.Lock()

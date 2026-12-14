@@ -114,10 +114,7 @@ func applySendspinConfig(spk *speaker.PcmSpeaker, cc *client.ControlClient, vol 
 	defer ss.mu.Unlock()
 	if ss.c != nil && (!on || name != ss.name) {
 		spk.SetMusicSource(nil)
-		reason := "user_request"
-		if on {
-			reason = "restart"
-		}
+		reason := sendspin.StopReason(on)
 		ss.c.Stop(reason)
 		ss.c = nil
 		log.Printf("[sendspin] player stopped (%s)", reason)
