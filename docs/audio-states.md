@@ -280,39 +280,37 @@ interop test confirms Music Assistant redials by itself after that goodbye.
 Not built: telling Home Assistant's media player entity that the Echo is
 playing synced music (S1's "controller told"). It shows idle meanwhile.
 
-### 6.4 Where aiosendspin 9.1.1 and the spec disagree
+### 6.4 What the device sends, and what it still accepts
 
-The device has to work with the library Music Assistant runs, and in several
-places that is not what the spec (main, 2026-09-17) says. The device sends
-9.1.1's form and accepts both wherever the two can be told apart:
+Since 2026-12-13 the device sends only the spec's forms (Sendspin/spec
+`daf681a`), so it needs aiosendspin 10.x or later: **Music Assistant 2.10.7
+or newer**. aiosendspin 9.1.1 (MA 2.10.0–2.10.6) rejects the spec's
+`supported_pair_methods` object and `client/pair-init`, and is not
+supported. Newer aiosendspin logs every replaced form as a "non-compliant
+client" and plans to refuse them (aiosendspin #393); the interop harness
+runs a strict server, so any of them fails it.
 
-- **Fragments**: 9.1.1 uses type bytes 2 ("more") and 3 ("end"); the spec a
-  type 1 with a flags byte. Both are accepted; the device never sends one.
-- **Audio chunk header**: 9 bytes in 9.1.1, 13 in the spec and in 10.x
-  (Music Assistant 2.10 ships 10.2.1) (adds `send_ahead`). FLAC: told apart
-  by where the frame sync sits. Opus has none, so by byte 9: zero is
-  `send_ahead`'s top byte (any lead under 16.7s), anything else is the
-  packet's TOC, and a TOC of zero (SILK narrowband 10ms mono) is not what an
-  encoder makes of 48kHz stereo music.
-- **`supported_pair_methods`**: a list in 9.1.1, an object in the spec.
-  9.1.1 rejects the object, so the list is sent.
-- **Pairing PSK flow**: `client/pair-finalize` alone in 9.1.1; the spec puts
-  `client/pair-init` first, which 9.1.1 rejects as out of sequence.
-- **After a re-handshake** 9.1.1 re-sends `server/hello` and waits for a new
-  `client/hello`; the spec says neither is re-sent. The device answers one if
-  it comes, and says nothing else (no `client/time`) from the start of the
-  exchange until the `server/activate` that ends it — a stray message there
-  fails the pairing.
-- **`available: false`** means "an external source has the speaker" to 9.1.1,
-  which ungroups the client. The spec also says never to report `true` before
-  the clock converges. Both hold by delaying the first `client/state` until it
-  has (~0.4s, inside 9.1.1's 5s allowance).
-- **Delay field**: `static_delay_ms` / `set_static_delay` in 9.1.1,
-  `output_delay_ms` / `set_output_delay` in the spec. Both commands accepted.
+- **`client/hello`**: `supported_pair_methods` is an object,
+  `{"pairing_psk": {}}`; `player@v1_support` carries no `supported_commands`.
+- **`client/state`**: the delay is `output_delay_ms` alone, and
+  `supported_commands` (the list a server reads) is `volume`, `mute`,
+  `set_output_delay`, without `set_output_delay` on an unpaired session once
+  the Echo holds a pairing record. A command not on the list is ignored.
+- **Pairing PSK flow**: `client/pair-init` (with `pairing_index`), then
+  `client/pair-finalize`, without waiting in between.
+- **`available`** is never reported before the clock converges: the first
+  `client/state` waits until it has (~0.4s).
+
+Still accepted from a 9.1.1-era server, since each can be told apart and
+costs nothing: fragments as type bytes 2/3 (the spec's is type 1 with a flags
+byte; the device never sends one), the 9-byte audio chunk header (13 in the
+spec; FLAC told apart by where the frame sync sits, Opus by byte 9: zero is
+`send_ahead`'s top byte, anything else the packet's TOC), and a `server/hello`
+re-sent after a re-handshake (answered; nothing else is said from the start
+of that exchange until its `server/activate`).
 
 When Music Assistant moves to a newer aiosendspin, re-run the interop harness
-against it first: the list-shaped `supported_pair_methods` and the pairing
-sequence are the two that cannot be sent both ways.
+against it first (`device/tools/sendspin_interop/run.sh <version>`).
 
 ### 6.5 What is not yet known
 
@@ -329,7 +327,7 @@ sequence are the two that cannot be sent both ways.
   unexplained.
 - **Sync against another brand's player.** Every Echo shares the same fixed
   DAC latency, so Echoes agree with each other; another player needs
-  `static_delay_ms` set by ear.
+  `output_delay_ms` set by ear.
 
 ---
 

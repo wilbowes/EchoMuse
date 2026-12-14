@@ -455,6 +455,17 @@ own files that informed it stay off the repo (Amazon's).
   2.10.7 (2026-10-17); 2.10.0-2.10.6 run 9.1.1. Drop the old names when
   supporting those stops being worth the warnings. Interop now checks the
   delay round trip on both.
+- **2026-12-13, 9.1.1 dropped: the device sends the spec's forms only (Wil).**
+  MA 2.10.16's log flagged C95 (and GA Office) "non-compliant client" on four
+  forms; the interop run found a fifth (`pair-finalize` without `pair-init`).
+  aiosendspin is at 13.1.0 (2026-12-09) and #393 (open) removes acceptance of
+  all of them, which would leave every Echo unpairable on a current MA; MA
+  2.10.0-2.10.6 (9.1.1, before 2026-10-17) is the only server that needs
+  them. Also fixed with it: `client/state` listed only `set_static_delay`, so
+  under the current spec (the state's list is the one a server reads) a strict
+  server must treat volume and mute as read-only. Interop: 13.1.0 and 10.2.1,
+  both with `allow_noncompliant_clients=False`, every scenario PASS and no
+  warning; the same harness on main's code fails with all five.
 - **2026-11-10, left/right pairs survive a stereo request.** MA 2.10.9
   (`controllers/streams/audio.py`) pans a left or right player with
   `pan=stereo|c0=FL|c1=FL` when the format is stereo, so the Echo gets its own

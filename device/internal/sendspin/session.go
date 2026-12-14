@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -376,10 +377,27 @@ func (s *session) onPairing(p *activatePairing) error {
 	}
 	s.stagedPSK = psk
 	s.setQuiet(true)
-	// 9.1.1: the Pairing PSK flow is client/pair-finalize alone. The current
-	// spec puts a client/pair-init before it, which 9.1.1 rejects as out of
-	// sequence and fails the pairing.
-	return s.sendJSON("client/pair-finalize", pairFinalize{LongTermPSK: b64u(psk)}, true)
+	for _, m := range pskFlow(s.pairingIndex, psk) {
+		if err := s.sendJSON(m.typ, m.payload, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type outMsg struct {
+	typ     string
+	payload any
+}
+
+// pskFlow is the client's half of the Pairing PSK flow (pairing.md): pair-init
+// then pair-finalize, without waiting for the server in between. index is
+// the count of pairing server/activate messages since the last handshake.
+func pskFlow(index int, psk []byte) []outMsg {
+	return []outMsg{
+		{"client/pair-init", pairInit{PairingIndex: index}},
+		{"client/pair-finalize", pairFinalize{LongTermPSK: b64u(psk)}},
+	}
 }
 
 func (s *session) playerRole() bool {
@@ -434,11 +452,10 @@ func (s *session) sendState() {
 		Player: &playerState{
 			Volume:            set.Volume,
 			Muted:             set.Muted,
-			StaticDelayMs:     set.StaticDelayMs,
 			OutputDelayMs:     set.StaticDelayMs,
 			RequiredLeadMs:    requiredLeadMs,
 			MinBufferMs:       s.c.minBufferMs(),
-			SupportedCommands: []string{"set_static_delay"},
+			SupportedCommands: s.playerCommands(),
 		},
 	})
 }
@@ -537,7 +554,32 @@ func (s *session) onAudio(msg []byte) {
 	s.mu.Unlock()
 }
 
+// playerCommands is this session's client/state supported_commands.
+func (s *session) playerCommands() []string {
+	s.mu.Lock()
+	cat := s.psk.cat
+	s.mu.Unlock()
+	return playerCommands(cat, len(s.c.store.paired()) > 0)
+}
+
+// playerCommands: what a server may set (roles/player/v1.md, Supported
+// commands). The list in client/state is the only one a server reads.
+// 'set_output_delay' is withheld on an unpaired session (pairing or
+// Sentinel PSK) once the device holds any pairing record: the spec's MUST
+// NOT, so a server without a record cannot move a paired Echo's delay.
+func playerCommands(cat pskCategory, hasRecord bool) []string {
+	cmds := []string{"volume", "mute"}
+	if cat == catLongTerm || !hasRecord {
+		cmds = append(cmds, "set_output_delay")
+	}
+	return cmds
+}
+
 func (s *session) onCommand(c playerCommand) {
+	// A command absent from the latest supported_commands is ignored.
+	if !slices.Contains(s.playerCommands(), c.Command) {
+		return
+	}
 	set := s.c.store.settings()
 	switch c.Command {
 	case "volume":
@@ -548,13 +590,9 @@ func (s *session) onCommand(c playerCommand) {
 		if c.Mute != nil {
 			set.Muted = *c.Mute
 		}
-	case "set_static_delay", "set_output_delay":
-		v := c.StaticDelayMs
-		if v == nil {
-			v = c.OutputDelayMs
-		}
-		if v != nil {
-			set.StaticDelayMs = clamp(*v, 0, 5000)
+	case "set_output_delay":
+		if c.OutputDelayMs != nil {
+			set.StaticDelayMs = clamp(*c.OutputDelayMs, 0, 5000)
 		}
 	default:
 		return

@@ -817,7 +817,8 @@ Assistant is connected and receiving.
 **Sendspin player** makes the Echo a [Sendspin](https://github.com/Sendspin/spec)
 player, so Music Assistant can put it in a group with other speakers and play
 to all of them in sync. Music Assistant connects to the Echo directly; the
-controller only turns the player on and shows its status.
+controller only turns the player on and shows its status. It needs Music
+Assistant 2.10.7 or later.
 
 To set it up:
 

@@ -411,11 +411,10 @@ func (c *Client) hello() clientHello {
 			SoftwareVersion: c.cfg.Version,
 		},
 		PlayerSupport: &playerSupport{
-			SupportedFormats:  offered(c.cfg.Codecs),
-			BufferCapacity:    bufferCapacity,
-			SupportedCommands: []string{"volume", "mute"},
+			SupportedFormats: offered(c.cfg.Codecs),
+			BufferCapacity:   bufferCapacity,
 		},
-		SupportedPairMethods: []pairMethod{{Method: methodPSK}},
+		SupportedPairMethods: map[string]pairMethod{methodPSK: {}},
 		UnpairedAccess:       unpairedAccess{Enabled: c.unpairedAccess()},
 	}
 }
