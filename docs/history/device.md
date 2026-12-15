@@ -466,6 +466,20 @@ own files that informed it stay off the repo (Amazon's).
   server must treat volume and mute as read-only. Interop: 13.1.0 and 10.2.1,
   both with `allow_noncompliant_clients=False`, every scenario PASS and no
   warning; the same harness on main's code fails with all five.
+- **2026-12-15, Opus turned to noise 15-30s into a track on 2.21.0-ea.1.**
+  Reported on an Echo 2nd gen with Music Assistant 2.11.0rc10 (aiosendspin
+  14.0.0), Spotify through MA's Opus; firmware 2.20.0 played the same thing
+  cleanly. Cause: the hello change above. aiosendspin sends 9.1.1's 9-byte
+  chunk header to a client whose hello lists player `supported_commands`
+  (`_legacy_hello`, `connection.py`), so 2.20.0 got 9 bytes; the spec hello
+  gets 13. The device guessed the length for Opus from byte 9, the top byte
+  of `send_ahead` (µs), which is zero only under 2^24µs = 16.78s ahead. MA
+  sends a non-live stream up to 30s ahead, so once it got past 16.78s every
+  packet reached libopus with four header bytes in front. FLAC was safe (told
+  apart by its sync code). The interop Opus scenario never got past ~3s
+  ahead. Fix: the header is always 13 bytes; new interop scenario
+  `scenario_opus_far_ahead` sends 23.5s ahead and fails on the old parser
+  (decode error), passes on 14.0.0, 13.1.0 and 10.2.1.
 - **2026-11-10, left/right pairs survive a stereo request.** MA 2.10.9
   (`controllers/streams/audio.py`) pans a left or right player with
   `pan=stereo|c0=FL|c1=FL` when the format is stereo, so the Echo gets its own

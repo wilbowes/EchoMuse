@@ -5,8 +5,9 @@
 // needs aiosendspin 10.x or later: Music Assistant 2.10.7+. aiosendspin 9.1.1
 // (MA 2.10.0-2.10.6) rejects the spec's supported_pair_methods object and
 // client/pair-init, and is no longer supported (Wil, 2026-12-13). What it
-// RECEIVES still tolerates 9.1.1's forms (fragment framing, the 9-byte audio
-// chunk header), marked "9.1.1:" where handled; harmless, and removable.
+// RECEIVES still tolerates 9.1.1's fragment framing, marked "9.1.1:" where
+// handled; harmless, and removable. The audio chunk header is the spec's 13
+// bytes only (see chunkPayload).
 // tools/sendspin_interop fails on any aiosendspin "non-compliant client".
 package sendspin
 

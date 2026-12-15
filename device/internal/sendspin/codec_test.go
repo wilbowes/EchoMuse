@@ -61,22 +61,44 @@ func TestFlacChunksFromTheServerEncoderDecodeBitExact(t *testing.T) {
 	}
 }
 
-// 9.1.1 sends a 9-byte chunk header; the current spec a 13-byte one with
-// send_ahead. Either must find the payload.
-func TestChunkPayloadFindsTheFlacFrameUnderEitherHeader(t *testing.T) {
-	frame := []byte{0xFF, 0xF8, 0x69, 0x08}
-	old := append([]byte{4, 0, 0, 0, 0, 0, 0, 0x30, 0x39}, frame...)
-	ts, p, err := chunkPayload(old, "flac")
-	if err != nil || ts != 12345 || p[0] != 0xFF {
-		t.Fatalf("9-byte header: ts=%d payload=% x err=%v", ts, p, err)
+// The header is always the spec's 13 bytes, whatever the codec and however
+// far ahead the chunk was sent. Byte 9 (send_ahead's top byte) used to pick
+// the header length for Opus, and stopped being zero 2^24us (16.78s) ahead.
+func TestChunkPayloadSkipsThe13ByteHeaderAtAnyLead(t *testing.T) {
+	payloads := map[string][]byte{
+		"flac": {0xFF, 0xF8, 0x69, 0x08},
+		"opus": opusPackets(t)[3],
+		"pcm":  {0x01, 0x02, 0x03, 0x04},
 	}
-	cur := append([]byte{4, 0, 0, 0, 0, 0, 0, 0x30, 0x39, 0, 1, 0, 0}, frame...)
-	ts, p, err = chunkPayload(cur, "flac")
-	if err != nil || ts != 12345 || len(p) != len(frame) || p[0] != 0xFF {
-		t.Fatalf("13-byte header: ts=%d payload=% x err=%v", ts, p, err)
+	leads := []uint32{
+		0,         // saturated low: the chunk is already late
+		250_000,   // a lead MA uses
+		1<<24 - 1, // the last lead the old Opus rule read correctly
+		1 << 24,   // the first it did not: 16.78s
+		20_000_000,
+		30_000_000, // MA's in-flight ceiling for a buffered stream
+		0xFFFFFFFF, // saturated high
 	}
-	if _, _, err := chunkPayload([]byte{4, 0, 0}, "flac"); err == nil {
-		t.Error("a truncated header must be an error")
+	for codec, p := range payloads {
+		for _, ahead := range leads {
+			ts, got, err := chunkPayload(audioChunk(12345, ahead, p))
+			if err != nil || ts != 12345 || !bytes.Equal(got, p) {
+				t.Errorf("%s, send_ahead %dus: ts=%d payload % x (want % x), err=%v",
+					codec, ahead, ts, got, p, err)
+			}
+		}
+	}
+}
+
+func TestChunkPayloadRefusesAShortChunk(t *testing.T) {
+	for _, m := range [][]byte{
+		{4, 0, 0},
+		{4, 0, 0, 0, 0, 0, 0, 0x30, 0x39, 0xFF, 0xF8, 0x69}, // 12 bytes: 9.1.1's header and a FLAC frame
+		audioChunk(1, 250_000, nil),                         // a header with no payload
+	} {
+		if _, _, err := chunkPayload(m); err == nil {
+			t.Errorf("% x: want an error", m)
+		}
 	}
 }
 
@@ -146,52 +168,19 @@ func opusPackets(t *testing.T) [][]byte {
 	return out
 }
 
-func opusChunk(header int, ts int64, sendAhead uint32, p []byte) []byte {
-	m := make([]byte, header, header+len(p))
+// audioChunk is a player audio chunk with the spec's 13-byte header.
+func audioChunk(ts int64, sendAhead uint32, p []byte) []byte {
+	m := make([]byte, 13, 13+len(p))
 	m[0] = 4
 	binary.BigEndian.PutUint64(m[1:9], uint64(ts))
-	if header == 13 {
-		binary.BigEndian.PutUint32(m[9:13], sendAhead)
-	}
+	binary.BigEndian.PutUint32(m[9:13], sendAhead)
 	return append(m, p...)
 }
 
-// Opus has no sync code, so the header length is read from byte 9: zero is
-// send_ahead's top byte (13 bytes), anything else is the packet's TOC (9).
-func TestChunkPayloadFindsTheOpusPacketUnderEitherHeader(t *testing.T) {
-	p := opusPackets(t)[3]
-	for _, c := range []struct {
-		name      string
-		header    int
-		sendAhead uint32
-	}{
-		{"9.1.1, 9 bytes", 9, 0},
-		{"10.x, 13 bytes, 250ms ahead", 13, 250_000},
-		{"10.x, 13 bytes, nothing ahead", 13, 0},
-		{"10.x, 13 bytes, 16.7s ahead", 13, 1<<24 - 1},
-	} {
-		ts, got, err := chunkPayload(opusChunk(c.header, 12345, c.sendAhead, p), "opus")
-		if err != nil || ts != 12345 || !bytes.Equal(got, p) {
-			t.Errorf("%s: ts=%d payload %d bytes (want %d), err=%v", c.name, ts, len(got), len(p), err)
-		}
-	}
-	if _, _, err := chunkPayload(opusChunk(13, 1, 250_000, nil), "opus"); err == nil {
-		t.Error("a 13-byte header with no packet must be an error")
-	}
-}
-
-// The rule rests on no music packet having a TOC of zero (SILK narrowband
-// 10ms mono). Holds for every packet libopus made for the fixture.
-func TestNoOpusMusicPacketStartsWithZero(t *testing.T) {
-	for i, p := range opusPackets(t) {
-		if p[0] == 0 {
-			t.Fatalf("packet %d has TOC 0, which the header rule reads as send_ahead", i)
-		}
-	}
-}
-
 // A whole stream through the session's decoder, as 10.x sends it: mono out,
-// both sides' tones present at the average's level.
+// both sides' tones present at the average's level. Half of it is sent more
+// than 16.78s ahead, as Music Assistant does once a buffered stream has been
+// playing for a while: under the old header rule that half decoded to noise.
 func TestOpusStreamDecodesToMono(t *testing.T) {
 	d, err := newDecoder(streamFormat{Codec: "opus", SampleRate: 48000, Channels: 2, BitDepth: 16})
 	if err != nil {
@@ -200,7 +189,11 @@ func TestOpusStreamDecodesToMono(t *testing.T) {
 	defer d.close()
 	var pcm []int16
 	for i, p := range opusPackets(t) {
-		_, payload, err := chunkPayload(opusChunk(13, int64(i)*20000, 250_000, p), "opus")
+		ahead := uint32(250_000)
+		if i%2 == 1 {
+			ahead = 20_000_000
+		}
+		_, payload, err := chunkPayload(audioChunk(int64(i)*20000, ahead, p))
 		if err != nil {
 			t.Fatal(err)
 		}

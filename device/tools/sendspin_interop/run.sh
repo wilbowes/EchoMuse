@@ -4,8 +4,9 @@
 #
 #   sh device/tools/sendspin_interop/run.sh [version ...]
 #
-# Default versions: 13.1.0 (newest, 2026-12-09) and 10.2.1 (the oldest the
-# device supports: Music Assistant 2.10.7+; 9.1.1 is not, since 2026-12-13).
+# Default versions: 14.0.0 (newest, 2026-12-14; Music Assistant 2.11.0rc10
+# pins it) and 10.2.1 (the oldest the device supports: Music Assistant
+# 2.10.7+; 9.1.1 is not, since 2026-12-13).
 # A "non-compliant client" warning from either fails the run. The player
 # links libopus, so it is built with cgo.
 set -eu
@@ -18,7 +19,7 @@ docker run --rm -v "$dev/..:/src" -v "$out:/out" -w /src/device -e CGO_ENABLED=1
   golang:1.27.5 go build -o /out/interop ./tools/sendspin_interop
 cp "$here/server.py" "$out/"
 status=0
-[ $# -gt 0 ] || set -- 13.1.0 10.2.1
+[ $# -gt 0 ] || set -- 14.0.0 10.2.1
 for v in "$@"; do
   echo "#### aiosendspin $v"
   docker run --rm -v "$out:/w" -w /w python:3.13-slim sh -c \
