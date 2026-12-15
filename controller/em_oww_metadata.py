@@ -19,6 +19,10 @@ _LANGUAGE = re.compile(r"^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$")
 class WakeWord:
     name: str
     languages: tuple[str, ...] = ("en",)
+    # The bar the model's trainer recommends (oww_forge `recommended_threshold`),
+    # or None: models from different heads score on different scales, so one
+    # fleet-wide 0.5 is wrong for some of them (#112, livekit ~0.70).
+    recommended_threshold: float | None = None
 
 
 def from_metadata(model_name: str, metadata: dict) -> WakeWord:
@@ -30,7 +34,18 @@ def from_metadata(model_name: str, metadata: dict) -> WakeWord:
     languages = (language.replace("_", "-"),) if (
         isinstance(language, str) and _LANGUAGE.fullmatch(language)
     ) else ("en",)
-    return WakeWord(name.strip(), languages)
+    return WakeWord(name.strip(), languages, _threshold(metadata.get("recommended_threshold")))
+
+
+def _threshold(value) -> float | None:
+    """A usable recommended bar, or None. The forge writes it as a string;
+    anything that is not a finite number in (0, 1) is ignored, as an absent
+    one is: a bar of 0 fires on silence, and 1 never fires."""
+    try:
+        bar = float(value)
+    except (TypeError, ValueError):
+        return None
+    return bar if 0.0 < bar < 1.0 else None
 
 
 @lru_cache(maxsize=32)

@@ -27,6 +27,7 @@ import em_ota
 import em_shadow
 import em_shell
 import em_state
+import em_wake_bar
 
 log = logging.getLogger("echomuse.api")
 
@@ -179,7 +180,7 @@ async def install_then_switch(device_id: str, model: str) -> None:
                  f"— dropping the switch to {model}")
         return
 
-    await live.send_control({"type": "config", **em_config_types.well_typed(device_id, effective)})
+    await live.send_control({"type": "config", **em_wake_bar.apply(em_config_types.well_typed(device_id, effective))})
     live.oww_model = model
     await em_esphome.update_oww_model(device_id, model)
     await em_events.push_log(
@@ -200,7 +201,7 @@ async def push_config(device_id: str, live) -> None:
     effective = await loop.run_in_executor(
         None, db.get_effective_device_config, device_id
     )
-    await live.send_control({"type": "config", **em_config_types.well_typed(device_id, effective)})
+    await live.send_control({"type": "config", **em_wake_bar.apply(em_config_types.well_typed(device_id, effective))})
 
 
 async def reconcile(device_id: str, live) -> bool:
@@ -313,7 +314,7 @@ async def reconcile(device_id: str, live) -> bool:
     # about whether the runtime it loads was (#1355).
     scorer_arrived = bool(pushed & em_oww_assets.SCORER_NAMES)
     if action == "deaf" or stream_arrived or scorer_arrived:
-        await live.send_control({"type": "config", **em_config_types.well_typed(device_id, effective)})
+        await live.send_control({"type": "config", **em_wake_bar.apply(em_config_types.well_typed(device_id, effective))})
     if action == "deaf":
         await em_events.push_log(
             device_id, "info", "controller",

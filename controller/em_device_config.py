@@ -18,6 +18,7 @@ import em_oww_sync
 import em_scenes
 import em_shadow
 import em_tasks
+import em_wake_bar
 
 log = logging.getLogger("echomuse.api")
 
@@ -39,6 +40,8 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
     """
     effective = em_config_types.well_typed(device_id, effective)
     effective, pending_model = em_oww_sync.hold_back_model(live, effective)
+    # After the hold-back, so the bar is the one for the model actually sent.
+    effective = em_wake_bar.apply(effective)
     await live.send_control({"type": "config", **effective})
     if "owwThreshold" in effective:
         live.oww_threshold = float(effective["owwThreshold"])
