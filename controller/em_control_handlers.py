@@ -21,6 +21,7 @@ import em_esphome as esphome
 import em_events
 import em_health
 import em_listen
+import em_reconcile
 import em_shadow
 import em_volume
 import em_wake_claim
@@ -522,6 +523,7 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
         if after.state == em_listen.STATE_DEGRADED:
             em_dbwriter.submit(db.log_device, device_id, "warning", "device",
                           f"Wake word unavailable, button only: {after.reason}")
+            em_reconcile.on_degraded(device_id, device, after.reason)
     # #776: a wake word stored OFF, on firmware that
     # cannot stop at the crossing, opens a session on every
     # wake that the controller then closes — while Home

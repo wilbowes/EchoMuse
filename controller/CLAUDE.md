@@ -409,7 +409,15 @@ system`/`Power down`; marker after a complete read; SSIDs dropped.
   sequential, each step caught alone, debounced 15 min with the stamp claimed
   first and given back on an unfinished run (`_after_failure`, `RETRY_S`);
   probes carry `em_shell.OK_MARK`. **Every device carries the full wake word
-  asset set; the reconcile never changes the mode** (AST tests).
+  asset set; the reconcile never changes the mode** (AST tests). **The Echo's
+  `degraded` report naming a wake word file overrides the debounce**
+  (`em_reconcile.on_degraded`, `is_asset_fault`; left to an on_connect in
+  flight, one per `RETRY_S`), and a repair delivering a `SCORER_NAMES` file
+  is followed by the config — the Echo retries a failed scorer only on a push
+  (#1355).
+- **Every verified rename is flushed** (`em_shell.FLUSH`, before and after
+  the `mv`): md5 reads the page cache, and a reboot inside writeback left a
+  new libonnxruntime.so at 0 bytes (#1355). Always exits 0.
 
 ## emOS update (`em_emos_update.py`, #573)
 

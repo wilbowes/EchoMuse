@@ -56,6 +56,27 @@ RUNTIME_NAME = "libonnxruntime.so"
 # once and never re-pushed when the model changes.
 SHARED_NAMES = ("melspectrogram.onnx", "embedding_model.onnx")
 
+# What the Echo's scorer cannot start without besides its classifier. A
+# scorer that failed to start is retried only on a config push, so a repair
+# that delivers any of these owes one (#1355: libonnxruntime.so came back as
+# a 0-byte file, was re-pushed with the classifier already in place, and the
+# Echo stayed deaf until restarted by hand).
+SCORER_NAMES = frozenset((RUNTIME_NAME, *SHARED_NAMES))
+
+
+def is_asset_fault(reason: str) -> bool:
+    """
+    Whether a `degraded` listen_state reason is the Echo failing to load its
+    wake word files, which a reinstall can fix.
+
+    The reason is shadow.Open's error (device/internal/wakeword/shadow/open.go):
+    every failure is prefixed "shadow:" and all but one are a file missing or
+    unloadable (not installed, ORT's dlopen, a model ORT refuses). The one
+    exception is no model configured, which is the config's, not the files'.
+    """
+    r = (reason or "").strip()
+    return r.startswith("shadow:") and "no wake word model configured" not in r
+
 # Where the vendored ARM runtime lands in the image (see Dockerfile).
 # EM_OWW_RUNTIME_DIR moves it for a controller run from source, where /app
 # does not exist — on macOS the sealed root volume cannot even create it.

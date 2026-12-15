@@ -23,6 +23,17 @@ import em_state
 
 log = logging.getLogger("echomuse.api")
 
+# Run on the device around the rename of a verified file. md5 reads the page
+# cache, so it proves the bytes arrived, not that they reached flash: a
+# power cut or reboot in the ~30 s before writeback leaves a NEW file at 0
+# bytes. The Dot 3 in #1355 lost libonnxruntime.so this way 59 s after a
+# verified install, and stayed deaf until someone pressed Install by hand.
+# Flush before the rename (data on flash first, so a crash can lose the rename
+# but never leave dest empty) and after it (the rename itself). busybox first,
+# a bare `sync` for the busybox-less branch; it always exits 0, because a
+# failed flush must not fail a transfer that has verified.
+FLUSH = "{ busybox sync 2>/dev/null || sync 2>/dev/null || :; }"
+
 # How long to wait before asking again when the shell plane did not answer:
 # seconds after a register it is often not up yet.
 CONNECT_RETRY_S = 10.0
@@ -471,7 +482,7 @@ async def stream_file(live, data: bytes, dest: str,
             None, lambda: hashlib.md5(data).hexdigest())
         await ws.send(
             f'GOT=$({md5_cmd} {landing} 2>/dev/null); '
-            f'case "$GOT" in {want}*) mv {landing} {dest} && echo VERIFY_OK ;; '
+            f'case "$GOT" in {want}*) {FLUSH}; mv {landing} {dest} && {FLUSH}; echo VERIFY_OK ;; '
             f'*) rm -f {landing}; echo "VERIFY_BAD:$GOT" ;; esac\n'
         )
 

@@ -20,6 +20,7 @@ import em_db as db
 import em_dbwriter
 import em_emos_ota
 import em_events
+import em_oww_assets
 import em_oww_sync
 import em_payloads
 import em_shell
@@ -48,6 +49,26 @@ RETRY_S = 60
 
 # device_id -> monotonic time of the last connect-time reconcile.
 stamps: dict[str, float] = {}
+
+# The Echo's own report overrides the debounce (#1355). A Dot 3 lost
+# libonnxruntime.so to a restart 59 s after a verified install; it reconnected
+# twice inside the 15 minutes reporting `degraded` with a dlopen error naming
+# the file, and nothing looked until someone pressed Install by hand. The
+# debounce rests on "a reconnect changes nothing installed", and a degraded
+# report naming a file is the Echo saying that it has.
+#
+# connecting: devices inside on_connect. A report that arrives then is left
+#             to it (owed), so a first connect does not install twice.
+# owed:       reported during on_connect; repaired at its end if its
+#             debounced steps did not run.
+# repairing:  a report-driven repair is in flight.
+# reported:   monotonic time of the last report-driven repair, at most one
+#             per RETRY_S, so an Echo that cannot be fixed (a full /data)
+#             cannot push on every redial.
+connecting: set[str] = set()
+owed: set[str] = set()
+repairing: set[str] = set()
+reported: dict[str, float] = {}
 
 
 def _due(device_id: str, now: float,
@@ -138,7 +159,9 @@ async def on_connect(device_id: str, live) -> None:
       models. Each is best-effort in its own right, and this only stops them
       taking each other down.
     - **Debounced per device** (`DEBOUNCE_S`), because reconnects are
-      routine on this fleet and the payloads are not.
+      routine on this fleet and the payloads are not. The one override is
+      the Echo's own `degraded` report naming a wake word file
+      (`on_degraded`, #1355).
 
     Runs as a background task off the connect handler: nothing about the
     handshake should wait on a shell round trip over a link measured at 5-7%
@@ -148,6 +171,20 @@ async def on_connect(device_id: str, live) -> None:
     that crashed and came back inside the window is exactly the one to look
     at, and the on-device marker already makes a repeat check one round trip.
     """
+    connecting.add(device_id)
+    ran = False
+    try:
+        ran = await _on_connect(device_id, live)
+    finally:
+        connecting.discard(device_id)
+    if device_id in owed:
+        owed.discard(device_id)
+        if not ran:
+            await _repair_assets(device_id, live)
+
+
+async def _on_connect(device_id: str, live) -> bool:
+    """on_connect's work. Returns whether the debounced steps ran."""
     if not live.android_userspace:
         try:
             await _collect_crash_log(live, device_id)
@@ -160,9 +197,42 @@ async def on_connect(device_id: str, live) -> None:
         except Exception as e:
             log.warning(f"[api] [{device_id}] emOS status check failed ({e})")
     if not _due(device_id, time.monotonic()):
-        return
+        return False
     if not await _reconcile_payloads(device_id, live):
         _after_failure(device_id, live)
+    return True
+
+
+def on_degraded(device_id: str, live, reason: str) -> None:
+    """
+    The Echo has just reported `degraded`. If the reason is a wake word file
+    it cannot load, check and repair its assets now, whatever the debounce.
+    """
+    if not em_oww_assets.is_asset_fault(reason):
+        return
+    if device_id in connecting:
+        owed.add(device_id)
+        return
+    now = time.monotonic()
+    last = reported.get(device_id)
+    if device_id in repairing or (last is not None and now - last < RETRY_S):
+        return
+    reported[device_id] = now
+    em_tasks.spawn(_repair_assets(device_id, live), name=f"oww-repair-{device_id}")
+
+
+async def _repair_assets(device_id: str, live) -> None:
+    if device_id in repairing:
+        return
+    repairing.add(device_id)
+    try:
+        log.info(f"[api] [{device_id}] reconcile: the Echo cannot load a wake "
+                 f"word file — checking its assets now")
+        await em_oww_sync.reconcile(device_id, live)
+    except Exception as e:
+        log.warning(f"[api] [{device_id}] reconcile: asset repair failed ({e})")
+    finally:
+        repairing.discard(device_id)
 
 
 async def _reconcile_payloads(device_id: str, live) -> bool:
@@ -245,3 +315,4 @@ def forget(device_id: str) -> None:
     silence of the row that was removed.
     """
     stamps.pop(device_id, None)
+    reported.pop(device_id, None)
