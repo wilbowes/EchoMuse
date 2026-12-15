@@ -300,3 +300,44 @@ An MT8167 board with its own layout; no input device or PCM shares the Dot
   into the chip at the start of every Bluetooth session; without it every
   Dot 2 shares one default address. A new board gets this if its idme has
   the address.
+
+## The Echo Spot 1st gen (`rook`)
+
+Read from one unit (05EU, stock FireOS 5.1.1, 304.6.9.0) on 2026-10-19 and
+2026-12-15 (#991). It is the Dot 2's SoC and codec family, with four
+microphones and a round 480×480 screen in place of the LED ring. The PCMs
+and input devices have the Dot 2's names, though the volume keys enumerate
+as `event4`. The fixture is `device/pkg/board/testdata/rook-fireos5/`.
+
+- **Buttons.** `keys` carries the volume pair. The top button is mute and
+  arrives on `mtk-kpd` as `KEY_POWER`; the board translates it to mute
+  (`KeyCodes`). There is no action button, so there is no button-only turn
+  and no 7 s hold to ask for pairing yet.
+- **Mute.** A hardware latch: the microphones read bit-exact zero, the
+  button lights red and the camera powers off. The kernel reports it in
+  `privacy_state` on the keypad (`/sys/devices/soc/10010000.keypad/`), the
+  same one-way driver as the Dot 2's FireOS 6 `amz_privacy`: software can
+  enter it and only the button leaves it. GPIO 444 is the latch's input, so
+  no mute LED GPIO is stated.
+- **Microphones.** `TLV320AIC3101 Capture`, 6 channels of S24_3LE at 16kHz
+  on two tlv320aic3101 (ADC_A and ADC_B only). The four holes are a 2×2 grid
+  on the top; clockwise from above, 0° being the way the screen faces: ch0
+  front left (45°), ch1 back left (135°), ch2 back right (225°), ch3 front
+  right (315°), each found by tapping its hole. ch4 and ch5 are the playback
+  loopback, left and right, at unity; the speaker plays the right channel,
+  so ch5 is the echo reference.
+- **Speaker.** The Dot 2's DAC and `Ext_Speaker_Amp_Switch`, which stock
+  leaves Off until Android's audio HAL plays. The speaker path from the
+  unit's own `/system/etc/audio_device.xml` raises `HP Driver Gain` to 9
+  and sets `Right Channel Only`; the jack path is 11 and both channels. Its
+  biquad filter is loaded only on the jack path, as a pass-through. Band 1
+  of its MBCL is 0 to 200Hz from -30dB.
+- **Light sensor.** An OPT3001, named `alsps` on i2c and IIO,
+  `in_illuminance_input`, decimal lux.
+- **No LED ring and no Bluetooth the firmware drives.** The board states
+  neither, so the Echo does not announce `leds`, `led_anim`,
+  `identify_ring` or `ble_connect`. Its Bluetooth is a Broadcom BCM43569A2
+  on the UART `/dev/ttyMT1`, which needs H4 and a firmware download.
+
+Not yet run on rook: the firmware itself (emOS boot comes next), the jack,
+and the speaker under our own amp switch. No thermal profile.

@@ -50,6 +50,51 @@ var tlvInputGains = []Ctl{
 	{"ADC_D DIF1_R Input Gain", []string{"0"}},
 }
 
+// rookRoutes: tlvRoutes for the two ADCs rook has (its mixer lists ADC_A and
+// ADC_B only, 05EU 2026-10-19). Stock read DIF1 routed into both and the DAC
+// into both output mixers, as biscuit does.
+var rookRoutes = []Ctl{
+	{"ADC_B Right Ip Select ADC_B DIF1_R switch", []string{"1"}},
+	{"ADC_B Left Ip Select ADC_B DIF1_L switch", []string{"1"}},
+	{"ADC_A Right Ip Select ADC_A DIF1_R switch", []string{"1"}},
+	{"ADC_A Left Ip Select ADC_A DIF1_L switch", []string{"1"}},
+
+	{"HPR Output Mixer R_DAC Switch", []string{"1"}},
+	{"HPL Output Mixer L_DAC Switch", []string{"1"}},
+}
+
+// rookInputGains: stock's initial settings (/system/etc/audio_device.xml on
+// 05EU): the DIF1 level switches Off and the mic PGA at 40.
+var rookInputGains = []Ctl{
+	{"ADC_A MICPGA Volume Ctrl", []string{"40", "40"}},
+	{"ADC_B MICPGA Volume Ctrl", []string{"40", "40"}},
+	{"ADC_A DIF1_L Input Gain", []string{"0"}},
+	{"ADC_A DIF1_R Input Gain", []string{"0"}},
+	{"ADC_B DIF1_L Input Gain", []string{"0"}},
+	{"ADC_B DIF1_R Input Gain", []string{"0"}},
+}
+
+// rookJack is stock's ext_headphone_output path and its speaker path back
+// (/system/etc/audio_device.xml on 05EU). Its biquad load is left out: stock
+// writes a pass-through there and nothing on the speaker path, so the codec's
+// reset state is what the speaker has always played through (owed: confirm
+// on the bench that the jack is not silent without it). A plug test is owed.
+var rookJack = Jack{
+	Insert: []Ctl{
+		{tlvAmp, []string{"Off"}},
+		{"HP Driver Gain Volume", []string{"11", "11"}},
+		{"Right Channel Only", []string{"Off"}},
+	},
+	Remove: []Ctl{
+		{"Right Channel Only", []string{"On"}},
+		{"HP Driver Gain Volume", []string{"9", "9"}},
+		{tlvAmp, []string{"On"}},
+	},
+}
+
+// rookMicMutes are its two ADCs' mutes, beside the hardware latch.
+var rookMicMutes = tlvMicMutes[:4]
+
 // tlvVolume is the DAC digital volume: 0.5dB steps, 127 = 0dB.
 var tlvVolume = Volume{Control: "PCM Playback Volume", Mute: "0", Unity: "127"}
 

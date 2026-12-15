@@ -23,6 +23,11 @@ type Hardware struct {
 	// the device it came from: biscuit splits action+mute from volume, the
 	// Dot 3 splits action+volume from mute.
 	Keys []Input
+	// KeyCodes translates a key code the kernel sends to the one it means on
+	// this board, nil for none: rook's mute button sends KEY_POWER. Applied
+	// before anything reads the code, so a translated key is the button it
+	// names everywhere downstream.
+	KeyCodes map[uint16]uint16
 	// LEDRing is the ring driver's i2c client, by its sysfs `name`.
 	LEDRing I2C
 	// RingLED0 is where the ring's LED 0 sits, in degrees clockwise from
@@ -322,6 +327,88 @@ var donutMics = MicArray{
 	ReplyTaps: 3,
 }
 
+// rookMics: four microphones on two tlv320aic3101s (ADC_A, ADC_B) and a
+// stereo loopback of the playback on ch4 (left) and ch5 (right), in one
+// 6-channel S24_3LE frame. No centre microphone.
+//
+// The holes sit in a 2x2 grid on the top, two behind the button row and two
+// in front of it by the screen. Angles are clockwise seen from above, 0 being
+// the way the screen faces. Tapped one by one on 05EU (stock FireOS, 2026-12-15),
+// each landed on one channel 3-24dB above the rest: front left ch0, back
+// left ch1, back right ch2, front right ch3.
+//
+// Loopback: a -15.1dBFS tone written to the playback PCM read back at -15.3
+// (2026-10-19), so unity; 440Hz left / 1200Hz right came back on ch4 / ch5
+// each about 45dB over the other (2026-12-15). The speaker path plays the
+// right channel only ("Right Channel Only" On), so ch5 is the reference.
+var rookMics = MicArray{
+	Channels: 6,
+	Perimeter: []Mic{
+		{0, 45}, {1, 135}, {2, 225}, {3, 315},
+	},
+	Centre:      -1,
+	EchoRef:     5,
+	EchoRefSide: 1,
+	// Every other microphone, as on the Dot 3's four.
+	ReplyTaps: 3,
+}
+
+// rookHardware: names read off 05EU (FireOS 5.1.1 304.6.9.0, 3.18 aarch64)
+// on 2026-10-19, issue #991. The PCMs, the input devices and the codec's
+// control names are biscuit's; what differs is two ADCs instead of four, the
+// mute, no LED ring, the light sensor and Bluetooth. No number fallbacks:
+// rook has no builds from before boards were told apart, and its volume keys
+// enumerate as event4 where biscuit's fallback is event2.
+var rookHardware = &Hardware{
+	// keys: volume up and down. mtk-kpd: the top button, which is mute and
+	// sends KEY_POWER (KEY_HELP and its KEY_VOLUMEDOWN are declared and never
+	// sent). There is no action button.
+	Keys:     []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
+	KeyCodes: map[uint16]uint16{keyPower: keyMute},
+	// No ring; the screen takes its place later (#32). Not stated, so the
+	// resolver reports it not available and no LED driver is written.
+	// Mute is a hardware latch that lights the button red and cuts the mics
+	// to bit-exact zero; gpio444 is its input (amz_mute_pin), which biscuit's
+	// firmware drives as an output, so none is stated. The kernel reports it
+	// in the keypad's privacy_state (internal/bindings/led/privacy.go).
+	Capture:    PCM{Name: "TLV320AIC3101 Capture"},
+	Playback:   PCM{Name: "TLV320AIC3204 Playback"},
+	Mics:       rookMics,
+	MicMutes:   rookMicMutes,
+	Routes:     rookRoutes,
+	InputGains: rookInputGains,
+	// TI OPT3001 at i2c 0-0044, whose driver names itself alsps on i2c and
+	// IIO alike (read under TWRP's 3.18.19 kernel, 2026-12-15: 4.9 lux at
+	// the bench; stock's i2c name is the same, 2026-10-19).
+	LightSensors: []LightSensor{{Driver: "alsps", Attr: "in_illuminance_input", Bus: BusIIO}},
+	// Broadcom BCM43569A2 over the UART /dev/ttyMT1: H4 plus a firmware
+	// download, which the raw-HCI path does not do. None stated.
+	Speaker: Speaker{
+		// Stock's initial state has it Off and only the HAL turns it on: the
+		// 10-19 tone, played with mediaserver stopped, reached the loopback
+		// at -18dBFS and never the room.
+		AmpSwitch: tlvAmp,
+		Volume:    tlvVolume,
+		Jack:      rookJack,
+		// Stock's ext_speaker_output path (/system/etc/audio_device.xml):
+		// the driver gain starts at 0 and the speaker path raises it to 9.
+		Setup: []Ctl{
+			{"HP Driver Gain Volume", []string{"9", "9"}},
+			{"Right Channel Only", []string{"On"}},
+			{"Amp Fault Enable", []string{"On"}},
+		},
+		// Band 1 of rook's own MBCL (vendor/etc/audio-algorithms, the same
+		// in its 1W, 1.5W and 2W Audio files): 0-200Hz, 4:1 from -30dB.
+		BassGuard: BassBand{CrossoverHz: 200, ThresholdDb: -30},
+	},
+}
+
+// Key codes the kernel sends (linux/input-event-codes.h).
+const (
+	keyMute  = 113
+	keyPower = 116
+)
+
 // biscuitHardware: names read off VVV (FireOS 5.5.5.4) on 2026-10-04, numbers
 // as every build before this one opened them.
 var biscuitHardware = &Hardware{
@@ -460,7 +547,12 @@ type Layout struct {
 
 	// Keys are the input devices found, /dev/input/eventN, in the board's
 	// order; a device not found is left out and reported.
-	Keys    []string
+	Keys []string
+	// KeyCodes is the board's; see Hardware.
+	KeyCodes map[uint16]uint16
+	// Ring is whether the board has an LED ring at all, found or not: what
+	// the firmware may announce, where LEDRing is what it could open.
+	Ring    bool
 	LEDRing string // sysfs directory, "" when not found
 	// RingLED0 is the board's; see Hardware.
 	RingLED0 float64
@@ -500,7 +592,7 @@ func Resolve(root string, b *Board) *Layout {
 	if b != nil && b.Hardware != nil {
 		hw = b.Hardware
 	}
-	l := &Layout{Board: b, MuteLEDGPIO: hw.MuteLEDGPIO, LightSensors: hw.LightSensors,
+	l := &Layout{Board: b, KeyCodes: hw.KeyCodes, MuteLEDGPIO: hw.MuteLEDGPIO, LightSensors: hw.LightSensors,
 		HCI: hw.HCI, HCIPollRead: hw.HCIPollRead,
 		Routes: hw.Routes, InputGains: hw.InputGains, Speaker: hw.Speaker}
 	note := func(part, want, got string, err error) {
@@ -548,6 +640,7 @@ func Resolve(root string, b *Board) *Layout {
 	}
 	note("led ring", hw.LEDRing.Driver, dir, err)
 	l.LEDRing = dir
+	l.Ring = hw.LEDRing.Driver != ""
 	l.RingLED0 = hw.RingLED0
 	l.Capture = pcm("capture", hw.Capture, true)
 	l.Mics = hw.Mics

@@ -20,6 +20,7 @@ func writeAttr(t *testing.T, path, value string) {
 func TestFindPrivacy(t *testing.T) {
 	const amz = "soc/10010000.keypad/amz_privacy"
 	const latch = "platform/gpio-privacy"
+	const keypad = "soc/10010000.keypad"
 	cases := []struct {
 		name  string
 		files map[string]string
@@ -28,6 +29,9 @@ func TestFindPrivacy(t *testing.T) {
 	}{
 		{"neither (FireOS 5)", nil, "", false},
 		{"amz_privacy", map[string]string{amz + "/privacy_state": "0\n"}, amz, false},
+		{"rook keypad", map[string]string{keypad + "/privacy_state": "0\n"}, keypad, false},
+		{"amz_privacy first", map[string]string{amz + "/privacy_state": "0\n", keypad + "/privacy_state": "0\n"}, amz, false},
+		{"biscuit FireOS 5 keypad", map[string]string{keypad + "/uevent": ""}, "", false},
 		{"latch unmuted", map[string]string{latch + "/state": "0\n"}, latch, true},
 		{"latch muted", map[string]string{latch + "/state": "1\n"}, latch, true},
 		{"unknown state", map[string]string{latch + "/state": "on\n"}, "", false},
