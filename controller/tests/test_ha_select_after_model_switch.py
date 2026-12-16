@@ -87,3 +87,23 @@ def test_a_switch_with_the_wake_word_off_reads_once_and_stays_off():
                              ha_select_stale=False)
     assert connect(server, "Hey Jarvis") == (NO_WAKE_WORD, 0)
     assert connect(server, NO_WAKE_WORD) == (NO_WAKE_WORD, 0)
+
+
+def test_a_second_wake_word_is_never_offered_to_ha(monkeypatch):
+    # #112: HA's select adopts the device's word only when ONE is active (the
+    # reduction above), and its "Wake word 2" select never adopts. Offering
+    # word 2 left both selects on "No wake word" against HA 2026.12 (probe
+    # 2026-12-16), so HA sees word 1 alone until select N adopts active[N]
+    # upstream; the dashboard owns word 2 and it routes to pipeline 0.
+    import em_state
+    echo = SimpleNamespace(capabilities=["wake_word_2"], oww_model="hey_computer_v2",
+                           oww_model2="/m/hey_robot.onnx")
+    monkeypatch.setitem(em_state.devices, "G090LF0000000001", echo)
+    server = SimpleNamespace(device_id="G090LF0000000001", wake_word_enabled=True,
+                             wake_word_told=None, ha_select_stale=False)
+    s = satellite(server)
+    (config,) = list(s.handle_message(api_pb2.VoiceAssistantConfigurationRequest()))
+    assert [w.id for w in config.available_wake_words] == ["hey_computer_v2"]
+    assert list(config.active_wake_words) == ["hey_computer_v2"]
+    assert config.max_active_wake_words == 1
+    assert ha_select_update(None, config) == "Hey Computer"
