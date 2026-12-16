@@ -109,3 +109,27 @@ def test_phrase_is_the_word_that_fired(monkeypatch):
     assert metadata.fired_phrase(None, d, "Hey Jarvis") == "Hey Jarvis"
     assert metadata.fired_phrase({"model": key2}, _device("hey_jarvis_v0.1"), "Hey Jarvis") == "Hey Jarvis"
 
+
+# ─── Controller-scored Echoes (owwOnDevice=off) ─────────────────────────────
+
+def test_pick_word():
+    import em_wake_model as wm
+    p = {"one": 0.55, "two": 0.9}
+    assert wm.pick_word(p, "one", "", 0.55, 0.5, 0.7) == (0.55, 0.5, "one")
+    assert wm.pick_word(p, "one", "two", 0.55, 0.5, 0.7) == (0.9, 0.7, "two")   # further over
+    assert wm.pick_word({"two": 0.6}, "one", "two", 0.1, 0.5, 0.7) == (0.1, 0.5, "one")  # under its bar
+    assert wm.pick_word({"two": 0.75}, "one", "two", 0.9, 0.5, 0.7) == (0.9, 0.5, "one")
+    assert wm.pick_word(p, "one", "one", 0.55, 0.5, 0.7) == (0.55, 0.5, "one")
+
+
+def test_both_bars_lower_while_our_speaker_plays(monkeypatch):
+    import em_wake_listen
+    monkeypatch.setattr(em_wake_listen.em_player, "is_playing", lambda d: False)
+    d = SimpleNamespace(device_id="x", barge_in_enabled=True, barge_threshold=0.25,
+                        oww_threshold=0.5, oww_threshold2=0.7)
+    assert em_wake_listen._bars(d, False) == (0.5, 0.7)
+    assert em_wake_listen._bars(d, True) == (0.25, 0.25)
+    monkeypatch.setattr(em_wake_listen.em_player, "is_playing", lambda d: True)
+    assert em_wake_listen._bars(d, False) == (0.25, 0.25)
+    d.barge_in_enabled = False
+    assert em_wake_listen._bars(d, False) == (0.5, 0.7)
