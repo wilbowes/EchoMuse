@@ -34,6 +34,7 @@ import em_shell
 import em_ssh_keys
 import em_state
 import em_wifi
+import em_wled_effects
 
 log = logging.getLogger("echomuse.api")
 
@@ -57,6 +58,8 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/devices/{id}/wifi",         _post_device_wifi)
     app.router.add_post("/api/devices/{id}/wifi/scan",    _post_device_wifi_scan)
     app.router.add_post("/api/devices/{id}/ssh",          _post_device_ssh)
+    app.router.add_post("/api/devices/{id}/wled_effect",   _post_wled_effect)
+    app.router.add_delete("/api/devices/{id}/wled_effect", _delete_wled_effect)
 
 
 @auth.require_auth
@@ -658,3 +661,53 @@ async def _post_device_ssh(request: web.Request) -> web.Response:
                           "state": {"config": config}})
     return em_http.ok({"device_id": device_id, "enabled": enabled,
                        "authorized_keys": stored, "pushed": pushed})
+
+
+@auth.require_admin
+async def _post_wled_effect(request: web.Request) -> web.Response:
+    """
+    POST /api/devices/{id}/wled_effect
+    Body: {"effect": "confetti", "speed": 160, "intensity": 140,
+           "colors": [[255,90,0],[0,160,255]]}  (speed/intensity/colors optional)
+
+    Starts a named WLED-style ring effect (em_wled_effects) on this Echo,
+    for any harness with an admin token rather than only the HA-facing
+    wled_next/wled_stop buttons. Replaces whatever effect is already
+    running. Refused, with the reason, when the Echo is offline, lacks
+    led_anim, or the effect name isn't in em_wled_effects.EFFECTS.
+    """
+    device_id = request.match_info["id"]
+    live = em_state.devices.get(device_id)
+    if live is None:
+        return em_http.error("not_connected", "This Echo is not connected.", 409)
+    if not live.led_anim_capable:
+        return em_http.error(
+            "not_capable", "This Echo's firmware does not support led_anim.", 409
+        )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    effect = body.get("effect")
+    if effect not in em_wled_effects.EFFECTS:
+        return em_http.error(
+            "unknown_effect",
+            f"Unknown effect {effect!r}. Known: {sorted(em_wled_effects.EFFECTS)}",
+            400,
+        )
+    speed = int(body.get("speed", 160))
+    intensity = int(body.get("intensity", 140))
+    colors_in = body.get("colors") or []
+    colors = [tuple(int(v) for v in c) for c in colors_in]
+    started = await em_wled_effects.start(live, effect, speed=speed,
+                                          intensity=intensity, colors=colors)
+    return em_http.ok({"device_id": device_id, "effect": effect, "started": started})
+
+
+@auth.require_admin
+async def _delete_wled_effect(request: web.Request) -> web.Response:
+    """DELETE /api/devices/{id}/wled_effect -- stop whichever effect is running."""
+    device_id = request.match_info["id"]
+    live = em_state.devices.get(device_id)
+    stopped = bool(live) and await em_wled_effects.stop(live)
+    return em_http.ok({"device_id": device_id, "stopped": stopped})

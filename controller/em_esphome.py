@@ -101,6 +101,7 @@ import em_turnclock
 import em_volume
 import em_wakeword
 import em_output_mute
+import em_wled_effects
 
 # ── VAD sentinels ──────────────────────────────────────────────────────────────
 # Queue items marking end-of-speech in mic_queue/voice_queue, in place of
@@ -178,6 +179,8 @@ AMBIENT_LUX_KEY  = 3   # TSL2540 ambient light, as an HA sensor
 MIC_MUTED_KEY    = 4   # the mic mute button, as a read-only binary sensor (#438)
 CPU_TEMP_KEY     = 5   # the CPU thermal zone (cpuTempC), as an HA sensor
 MAX_TEMP_KEY     = 6   # the hottest thermal zone now (maxTempC), as an HA sensor
+WLED_NEXT_KEY    = 7   # cycle to the next WLED-style ring effect (em_wled_effects)
+WLED_STOP_KEY    = 8   # stop the WLED effect, ring off
 
 # Press types the event entity advertises. double/triple were parked because
 # detecting them means delaying the single press by the multi-tap window to
@@ -469,6 +472,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
     def _mic_capable(self) -> bool:
         return self._device_has("mic")
 
+    @property
+    def _led_anim_capable(self) -> bool:
+        return self._device_has("led_anim")
+
     def _voice_assistant_flags(self) -> int:
         """
         Feature flags for DeviceInfoResponse, gated on what the device has.
@@ -625,6 +632,25 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Microphone Muted",
                     icon="mdi:microphone-off",
                 )
+            # WLED-style ring effects (em_wled_effects): a growing
+            # library of classic WLED animations pushed as raw frames.
+            # No per-effect entity -- "Next" cycles through all of them
+            # (wrapping), "Stop" turns the ring back off. A name-
+            # addressable admin route also exists (em_routes_devices)
+            # for anything that wants a specific effect by name.
+            if self._led_anim_capable:
+                yield api_pb2.ListEntitiesButtonResponse(
+                    object_id="wled_next",
+                    key=WLED_NEXT_KEY,
+                    name="WLED Next Effect",
+                    icon="mdi:led-strip-variant",
+                )
+                yield api_pb2.ListEntitiesButtonResponse(
+                    object_id="wled_stop",
+                    key=WLED_STOP_KEY,
+                    name="WLED Stop",
+                    icon="mdi:led-off",
+                )
             yield api_pb2.ListEntitiesDoneResponse()
             return
 
@@ -754,6 +780,24 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 )
             else:
                 yield self._media_state_msg()
+            return
+
+        if isinstance(msg, api_pb2.ButtonCommandRequest):
+            device_id = (self._owning_server.device_id
+                         if self._owning_server is not None else None)
+            live = em_state.devices.get(device_id) if device_id else None
+            if msg.key == WLED_NEXT_KEY and live is not None:
+                log.info(f"[{self._log_name}] wled_next button: pressed")
+                em_tasks.spawn(em_wled_effects.next_effect(live))
+            elif msg.key == WLED_STOP_KEY and live is not None:
+                log.info(f"[{self._log_name}] wled_stop button: pressed")
+                em_tasks.spawn(em_wled_effects.stop(live))
+            else:
+                log.debug(
+                    f"[{self._log_name}] ButtonCommandRequest: "
+                    f"key={msg.key} (unhandled or device not connected)"
+                )
+            yield _HANDLED
             return
 
         if isinstance(msg, api_pb2.SubscribeHomeassistantServicesRequest):
