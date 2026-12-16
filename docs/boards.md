@@ -316,7 +316,8 @@ kernel booted in RAM on 2026-10-29; fixture
   amplifier, and `DL1_AWB_Record` (48 kHz / 2 ch) as the loopback opened
   before capture. A 4-channel tap test (2026-10-30) confirmed ch0 by Vol+
   (0 deg), ch1 by Action (90), ch2 by Vol- (180), ch3 by Mute (270), matching
-  `donutMics`. The speaker plays `donutVoicing` with `BassGuard{70, -24}`
+  `donutMics`; with `wakeMic` 0 the wake word listens on ch2 by Vol-
+  (`MicArray.DefaultWakeMic` 2; `donut` keeps its first edge mic). The speaker plays `donutVoicing` with `BassGuard{70, -24}`
   (stock NS65741-8149 `EQ_70.cfg` matches `donutVoicing` to 0.53 dB RMS across
   100 Hz–16 kHz; stock's -50 dB threshold pumps).
 - **LED ring.** `is31fl3236` at `0-003f` with `RingLED0` 210 degrees clockwise

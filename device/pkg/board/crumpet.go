@@ -18,7 +18,7 @@ var crumpetHardware = &Hardware{
 	Playback: PCM{Name: "DL1_Playback"},
 	// Four-channel tap test on this C78MP8, 2026-10-30: ch0 by plus,
 	// ch1 by action, ch2 by minus, ch3 by mute, matching donut's layout.
-	Mics:         donutMics,
+	Mics:         dot3VolMinusMics,
 	Loopback:     PCM{Name: "DL1_AWB_Record"},
 	LoopbackRate: 48000,
 	LoopbackChs:  2,

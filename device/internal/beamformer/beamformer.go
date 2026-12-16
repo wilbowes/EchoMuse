@@ -24,8 +24,9 @@
 // gets a meaningful onset ratio the instant beamforming is turned on.
 //
 // Output channel is determined by lock state, not by the config flag:
-//   - Unlocked: the wake microphone, the centre one unless wakeMic picks an
-//     edge one. Covers OWW listening and any turn where Lock() was a no-op
+//   - Unlocked: the wake microphone, the centre one (or, on a board without
+//     one, its DefaultWakeMic / first edge one) unless wakeMic picks an edge
+//     one. Covers OWW listening and any turn where Lock() was a no-op
 //     (beamforming disabled).
 //   - Locked: the perimeter mic selected at Lock() time, or the mic nearest
 //     to BeamAngle if a fixed steering direction is configured.
@@ -111,10 +112,13 @@ type Beamformer struct {
 	historyIdx    int
 	historyCount  int
 
-	// wakeMic selects the unlocked output: 0 = the centre microphone, 1-N =
-	// the edge microphones in steering order (MK1-MK6 on biscuit). Set from
-	// the streaming goroutine that calls Process, so it needs no lock.
-	wakeMic int
+	// wakeMic is the controller's wake-microphone choice: 0 = the board's
+	// default (the centre microphone, or defaultWakeMic / the first edge one
+	// on a board with none), 1..nDirections = the edge microphones in
+	// steering order (MK1-MK6 on biscuit). Set from the streaming goroutine
+	// that calls Process, so it needs no lock.
+	wakeMic        int
+	defaultWakeMic int
 
 	// lockedChannel is the ALSA channel selected at gate open.
 	// -1 means unlocked (use live best-direction selection).
@@ -156,6 +160,7 @@ func New(a board.MicArray) *Beamformer {
 		frameSize:          a.Channels * a.Format.Bytes(),
 		sampleBytes:        a.Format.Bytes(),
 		centreCh:           a.Centre,
+		defaultWakeMic:     a.DefaultWakeMic,
 		echoRefCh:          a.EchoRef,
 		candidateAngles:    make([]float64, n),
 		directionToChannel: make([]int, n),
@@ -323,9 +328,9 @@ func (b *Beamformer) burstRatio(di int) float64 {
 	return burst / baseline
 }
 
-// SetWakeMic picks the mic the unlocked path reads: 0 = centre, 1-N = the
-// edge microphones in steering order. Anything else keeps the centre. Call
-// from the goroutine that calls Process.
+// SetWakeMic picks the mic the unlocked path reads: 0 = the board's default
+// (see omniChannel), 1-N = the edge microphones in steering order. Anything
+// else falls back to the default. Call from the goroutine that calls Process.
 func (b *Beamformer) SetWakeMic(m int) {
 	if m < 0 || m > b.nDirections {
 		m = 0
@@ -334,12 +339,15 @@ func (b *Beamformer) SetWakeMic(m int) {
 }
 
 // omniChannel is the ALSA channel the unlocked path reads. A board with no
-// centre microphone listens on its first edge one.
+// centre microphone listens on its DefaultWakeMic (or first edge one).
 func (b *Beamformer) omniChannel() int {
 	if b.wakeMic >= 1 && b.wakeMic <= b.nDirections {
 		return b.directionToChannel[b.wakeMic-1]
 	}
 	if b.centreCh < 0 {
+		if b.defaultWakeMic >= 1 && b.defaultWakeMic <= b.nDirections {
+			return b.directionToChannel[b.defaultWakeMic-1]
+		}
 		return b.directionToChannel[0]
 	}
 	return b.centreCh
