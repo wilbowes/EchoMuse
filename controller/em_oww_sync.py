@@ -74,10 +74,17 @@ def wanted_models(device_id: str) -> list[str]:
     """
     cfg = db.get_effective_device_config(device_id) or {}
     model = (cfg.get("owwModel") or "").strip()
-    return [model] if model else []
+    # The second wake word (#112) is required too, never evictable: an Echo
+    # missing it scores only the first, silently to whoever picked it.
+    model2 = (cfg.get("owwModel2") or "").strip()
+    return list(dict.fromkeys(m for m in (model, model2) if m))
 
 
-def hold_back_model(live, effective: dict):
+# The Device attribute holding what each model key was last sent as.
+LIVE_ATTR = {"owwModel": "oww_model", "owwModel2": "oww_model2"}
+
+
+def hold_back_model(live, effective: dict, key: str = "owwModel"):
     """
     Keep a NEW wake word off a device until it has the model for it.
 
@@ -107,8 +114,9 @@ def hold_back_model(live, effective: dict):
     in the same save that changes the wake word would otherwise slip through
     on the strength of the old mode being "off".
     """
-    new_model = (effective.get("owwModel") or "").strip()
-    if not new_model or new_model == live.oww_model:
+    new_model = (effective.get(key) or "").strip()
+    current = getattr(live, LIVE_ATTR[key], "")
+    if not new_model or new_model == current:
         return effective, None
     if not live.oww_shadow_capable:
         return effective, None
@@ -121,11 +129,11 @@ def hold_back_model(live, effective: dict):
         return effective, None
 
     held = dict(effective)
-    held["owwModel"] = live.oww_model
+    held[key] = current
     return held, new_model
 
 
-async def install_then_switch(device_id: str, model: str) -> None:
+async def install_then_switch(device_id: str, model: str, key: str = "owwModel") -> None:
     """
     Install a wake word classifier, then move the device onto it.
 
@@ -164,16 +172,17 @@ async def install_then_switch(device_id: str, model: str) -> None:
             device_id, "error", "controller",
             f"Could not install wake word model {model} "
             f"({result.get('error')}) — this device is still using "
-            f"{live.oww_model}"
+            f"{getattr(live, LIVE_ATTR[key]) or 'one wake word'}"
         )
         log.error(f"[api] [{device_id}] wake word switch to {model} abandoned: "
-                  f"{result.get('error')} — device left on {live.oww_model}")
+                  f"{result.get('error')} — device left on "
+                  f"{getattr(live, LIVE_ATTR[key]) or 'one wake word'}")
         return
 
     effective = await asyncio.get_event_loop().run_in_executor(
         None, db.get_effective_device_config, device_id
     )
-    if (effective.get("owwModel") or "").strip() != model:
+    if (effective.get(key) or "").strip() != model:
         # Changed again while the push was running; that save owns the
         # outcome and has its own install task.
         log.info(f"[api] [{device_id}] wake word changed again during install "
@@ -181,8 +190,9 @@ async def install_then_switch(device_id: str, model: str) -> None:
         return
 
     await live.send_control({"type": "config", **em_wake_bar.apply(em_config_types.well_typed(device_id, effective))})
-    live.oww_model = model
-    await em_esphome.update_oww_model(device_id, model)
+    setattr(live, LIVE_ATTR[key], model)
+    if key == "owwModel":
+        await em_esphome.update_oww_model(device_id, model)
     await em_events.push_log(
         device_id, "info", "controller",
         f"Wake word model {model} installed — device switched"

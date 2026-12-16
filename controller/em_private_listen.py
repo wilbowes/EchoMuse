@@ -138,7 +138,7 @@ async def _private_wake_turn(device: em_device.Device, ev: dict) -> None:
         await em_alarm.hold_alarms()
     device.last_wake_mono = em_shadow.now() - age_s
     device.last_wake = {
-        "model":       em_oww_models.prediction_key(device.oww_model),
+        "model":       em_oww_models.prediction_key(device.wake_model(ev.get("model"))),
         "score":       round(float(score), 4),
         "threshold":   round(float(threshold), 4),
         "noise_floor": round(device.noise_floor, 5),
@@ -244,7 +244,7 @@ async def _private_barge(device: em_device.Device, ev: dict) -> None:
     if ev["floor"] is not None:
         device.noise_floor = float(ev["floor"])
     device.last_wake = {
-        "model":       em_oww_models.prediction_key(device.oww_model),
+        "model":       em_oww_models.prediction_key(device.wake_model(ev.get("model"))),
         "score":       round(float(score), 4),
         "threshold":   float(threshold),
         "noise_floor": round(device.noise_floor, 5),

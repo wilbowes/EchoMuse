@@ -200,6 +200,8 @@ DEFAULT_DEVICE_CONFIG = {
     # Controller-side only, read per turn; the device ignores the key.
     "streamReply":      False,
     "owwModel":         "hey_jarvis_v0.1",
+    "owwModel2":        "",   # a second wake word (#112); "" is one word
+    "owwThreshold2":    0.5,  # its bar, resolved like owwThreshold's (em_wake_bar)
     # Multi-device wake SUPPRESSION window (ms), not a wait. The first
     # device to detect answers immediately; any other device detecting
     # within this window stands down. 0 disables. Costs no latency to
@@ -2012,17 +2014,17 @@ def _clamp_wake_threshold(config: dict, where: str) -> dict:
     explicitly because it is a subclass of int in Python, so True would
     otherwise clamp to a plausible-looking 0.975.
     """
-    value = config.get("owwThreshold")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return config
-    if value <= OWW_THRESHOLD_MAX:
-        return config
-    log.warning(
-        f"[db] {where}: owwThreshold {value} cannot fire — openwakeword's "
-        f"score never reaches 1.0 and the comparison is >=. Storing "
-        f"{OWW_THRESHOLD_MAX}."
-    )
-    return {**config, "owwThreshold": OWW_THRESHOLD_MAX}
+    for key in ("owwThreshold", "owwThreshold2"):  # the second word's too (#112)
+        value = config.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= OWW_THRESHOLD_MAX:
+            continue
+        log.warning(
+            f"[db] {where}: {key} {value} cannot fire — openwakeword's "
+            f"score never reaches 1.0 and the comparison is >=. Storing "
+            f"{OWW_THRESHOLD_MAX}."
+        )
+        config = {**config, key: OWW_THRESHOLD_MAX}
+    return config
 
 
 def _clamp_wake_sample_minimum(config: dict, where: str) -> dict:

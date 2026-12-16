@@ -73,3 +73,15 @@ def resolve(model_name: str) -> WakeWord:
         log.warning("Cannot read wake-word metadata for %s: %s", model_name, exc)
         metadata = {}
     return from_metadata(model_name, metadata)
+
+
+def fired_phrase(wake_info: dict | None, device, first_name: str) -> str:
+    """The phrase of the wake word that fired (#112): HA routes the pipeline
+    by it. The second word's when the wake's model key is the second model's,
+    else the first's (`first_name`, already resolved)."""
+    model2 = getattr(device, "oww_model2", "")
+    key = (wake_info or {}).get("model")
+    if (model2 and key == em_oww_models.prediction_key(model2)
+            and key != em_oww_models.prediction_key(device.oww_model)):
+        return resolve(model2).name
+    return first_name

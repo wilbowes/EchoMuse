@@ -494,8 +494,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         if device.sendspin_capable and row["label"]:
             config = {**config, "sendspinName": row["label"]}
         await device.send_control({"type": "config", **config})
-        device.oww_threshold = float(config.get("owwThreshold", em_device.OWW_THRESHOLD))
-        device.oww_model     = config.get("owwModel", f"{em_device.OWW_MODEL}_v0.1")
+        device.mirror_wake_words(config)
         device.wake_arb_ms   = int(config.get("wakeArbitrationMs", 300))
         device.mic_gain_db   = float(config.get("micGainDb", 24))
         device.adc_gains     = (int(config.get("adcMicpga", 40)),

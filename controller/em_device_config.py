@@ -40,6 +40,7 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
     """
     effective = em_config_types.well_typed(device_id, effective)
     effective, pending_model = em_oww_sync.hold_back_model(live, effective)
+    effective, pending_model2 = em_oww_sync.hold_back_model(live, effective, "owwModel2")
     # After the hold-back, so the bar is the one for the model actually sent.
     effective = em_wake_bar.apply(effective)
     await live.send_control({"type": "config", **effective})
@@ -49,10 +50,16 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
         live.oww_model = effective["owwModel"]
         # Refresh HA's wake-word dropdown.
         await em_esphome.update_oww_model(device_id, effective["owwModel"])
+    if "owwModel2" in effective:
+        live.oww_model2 = (effective["owwModel2"] or "").strip()
+    if "owwThreshold2" in effective:
+        live.oww_threshold2 = float(effective["owwThreshold2"])
     if pending_model:
         # The device is still on its previous wake word, still scoring
         # locally, still answering. Install, then switch.
         em_tasks.spawn(em_oww_sync.install_then_switch(device_id, pending_model))
+    if pending_model2:
+        em_tasks.spawn(em_oww_sync.install_then_switch(device_id, pending_model2, "owwModel2"))
     if "owwSpeexNs" in effective:
         live.oww_speex_ns = bool(effective["owwSpeexNs"])
     if "nsAsr" in effective:
