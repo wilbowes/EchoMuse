@@ -229,10 +229,12 @@ function wwModelLabel(v) {
 // The wake bar an Echo is sent: em_wake_bar.effective, mirrored. A stored
 // owwThreshold other than the seed 0.5 is someone's choice and wins; else the
 // model's recommended_threshold (forge metadata, from /api/oww_models); else 0.5.
+// word 1 is the second wake word (#112): owwThreshold2 against owwModel2.
 const WAKE_SEED = 0.5, WAKE_BAR_MAX = 0.975;
-function wakeBar(cfg, models) {
-  const stored = typeof cfg?.owwThreshold === 'number' ? cfg.owwThreshold : WAKE_SEED;
-  const m = (models || []).find(x => x.path === cfg?.owwModel);
+function wakeBar(cfg, models, word = 0) {
+  const [tk, mk] = word ? ['owwThreshold2', 'owwModel2'] : ['owwThreshold', 'owwModel'];
+  const stored = typeof cfg?.[tk] === 'number' ? cfg[tk] : WAKE_SEED;
+  const m = (models || []).find(x => x.path === cfg?.[mk]);
   const rec = typeof m?.recommended_threshold === 'number'
     ? Math.min(m.recommended_threshold, WAKE_BAR_MAX) : null;
   if (stored !== WAKE_SEED) return { value: stored, source: 'set', rec };
@@ -2614,6 +2616,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 localCapable={!device.connected || !!device.owwLocalCapable}
                 listen={device.connected ? device.listen : null}
                 wakeCueCapable={!device.connected || !!device.wakeCueCapable}
+                wakeWord2Capable={!device.connected || !!device.wakeWord2Capable}
                 volumeCueCapable={!device.connected || !!device.volumeCueCapable}
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
                 responseLevelCapable={!device.connected || !!device.responseLevelCapable}
@@ -10185,6 +10188,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             localCapable = true, listen = null,
                             hwEchoRef = false, hwRefCapable = true,
                             emosFleet = true, wakeCueCapable = true,
+                            wakeWord2Capable = true,
                             volumeCueCapable = true,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
@@ -10332,6 +10336,17 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   const bargeTrack = Math.min(BARGE_T_MAX, Math.max(BARGE_T_MIN, reflectBarge(bargeT)));
   const bar = wakeBar(config, customModels);
   const wakeT = bar.value;
+  // Second wake word (#112). HA is told about the first only (its selects
+  // cannot follow a second), so this is the one place it is chosen; it goes
+  // to the same assistant. Firmware without wake_word_2 cannot score it on
+  // the Echo; scored on the controller it works anywhere.
+  const word2Ok = wakeWord2Capable || onDeviceMode(config) === 'off';
+  const bar2 = wakeBar(config, customModels, 1);
+  const word2Options = [...WW_MODELS,
+    ...customModels.map(m => ({ value: m.path, label: wwModelLabel(m.path) }))]
+    .filter(o => o.value !== config.owwModel);
+  if (config.owwModel2 && !word2Options.some(o => o.value === config.owwModel2))
+    word2Options.push({ value: config.owwModel2, label: `${wwModelLabel(config.owwModel2)} (missing)` });
 
   const bands = config.eqBands ?? [0,0,0,0,0,0,0,0];
   const RING_SCENES = [
@@ -10564,6 +10579,35 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                   Use the model's setting ({bar.rec.toFixed(2)})
                 </div>
               )}
+            </div>
+            <div className="em-field" style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
+              <label htmlFor="em-oww-model2" className="em-field__label">Second wake word</label>
+              <select id="em-oww-model2" className="em-inset em-input" disabled={disabled || !word2Ok}
+                value={config.owwModel2 || ''} onChange={e => set('owwModel2', e.target.value)}
+                style={{ width: '100%', marginTop: 'var(--space-3)' }}>
+                <option value="">None</option>
+                {word2Options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-4)' }}>
+                {word2Ok ? 'also wakes this Echo; both go to your main assistant' : 'needs newer firmware on this Echo'}
+              </div>
+              {word2Ok && config.owwModel2 && (<div style={{ marginTop: 'var(--space-6)' }}>
+                <Slider label="Second word sensitivity" sub={bar2.source === 'model' ? "the model's own setting" : 'wake confidence needed for the second word'}
+                  value={wakeTrackFor(bar2.value)}
+                  min={WAKE_T_MIN} max={WAKE_T_MAX} step={WAKE_T_STEP}
+                  formatValue={() => bar2.value.toFixed(3)}
+                  onChange={v => set('owwThreshold2', reflectT(v))}/>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: -12 }}>
+                  <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Precise</span>
+                  <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
+                </div>
+                {bar2.source === 'set' && bar2.rec != null && !disabled && (
+                  <div {...asButton(() => set('owwThreshold2', WAKE_SEED))}
+                    style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--accent)', cursor: 'pointer', marginTop: 'var(--space-2)' }}>
+                    Use the model's setting ({bar2.rec.toFixed(2)})
+                  </div>
+                )}
+              </div>)}
             </div>
             <div style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
               <Toggle label="Speex denoise" sub="cleans audio before scoring — try in noisy rooms" value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>

@@ -162,15 +162,19 @@ def test_dashboard_mirror_agrees(recommends):
     models = [{"path": "/m/lk.onnx", "recommended_threshold": 0.7},
               {"path": "/m/hi.onnx", "recommended_threshold": 0.99},
               {"path": "/m/forge.onnx", "recommended_threshold": None}]
-    cases = [{"owwModel": mod, **({} if t is None else {"owwThreshold": t})}
+    cases = [({"owwModel": mod, **({} if t is None else {"owwThreshold": t})}, 0)
              for mod in ("/m/lk.onnx", "/m/hi.onnx", "/m/forge.onnx", "hey_jarvis_v0.1")
              for t in (None, SEED, 0.3, 0.7)]
+    # The second word (#112) resolves its own keys; word 1's are set against it.
+    cases += [({"owwModel": "/m/forge.onnx", "owwThreshold": 0.3, "owwModel2": mod,
+                **({} if t is None else {"owwThreshold2": t})}, 1)
+              for mod in ("/m/lk.onnx", "/m/forge.onnx", "") for t in (None, SEED, 0.6)]
     script = m.group(0) + f"""
 const models = {json.dumps(models)};
-console.log(JSON.stringify({json.dumps(cases)}.map(c => {{ const b = wakeBar(c, models); return [b.value, b.source]; }})));
+console.log(JSON.stringify({json.dumps(cases)}.map(([c, w]) => {{ const b = wakeBar(c, models, w); return [b.value, b.source]; }})));
 """
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
-    assert json.loads(out) == [list(bar.effective(c)) for c in cases]
+    assert json.loads(out) == [list(bar.effective(c, w)) for c, w in cases]
 
 
 def test_model_list_carries_each_models_bar(tmp_path, monkeypatch, recommends):
