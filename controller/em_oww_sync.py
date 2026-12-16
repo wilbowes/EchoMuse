@@ -82,6 +82,8 @@ def wanted_models(device_id: str) -> list[str]:
 
 # The Device attribute holding what each model key was last sent as.
 LIVE_ATTR = {"owwModel": "oww_model", "owwModel2": "oww_model2"}
+# What the dashboard log calls each word (#112).
+WORD_NAME = {"owwModel": "wake word", "owwModel2": "second wake word"}
 
 
 def hold_back_model(live, effective: dict, key: str = "owwModel"):
@@ -152,7 +154,7 @@ async def install_then_switch(device_id: str, model: str, key: str = "owwModel")
 
     await em_events.push_log(
         device_id, "info", "controller",
-        f"Installing wake word model {model} before switching to it"
+        f"Installing {WORD_NAME[key]} model {model} before switching to it"
     )
     try:
         result = await sync(live, device_id)
@@ -170,7 +172,7 @@ async def install_then_switch(device_id: str, model: str, key: str = "owwModel")
         # saying loudly, and better than a device that hears nothing.
         await em_events.push_log(
             device_id, "error", "controller",
-            f"Could not install wake word model {model} "
+            f"Could not install {WORD_NAME[key]} model {model} "
             f"({result.get('error')}) — this device is still using "
             f"{getattr(live, LIVE_ATTR[key]) or 'one wake word'}"
         )
@@ -195,9 +197,9 @@ async def install_then_switch(device_id: str, model: str, key: str = "owwModel")
         await em_esphome.update_oww_model(device_id, model)
     await em_events.push_log(
         device_id, "info", "controller",
-        f"Wake word model {model} installed — device switched"
+        f"{WORD_NAME[key].capitalize()} model {model} installed — device switched"
     )
-    log.info(f"[api] [{device_id}] wake word switched to {model} after install")
+    log.info(f"[api] [{device_id}] {WORD_NAME[key]} switched to {model} after install")
 
 
 async def push_config(device_id: str, live) -> None:

@@ -110,6 +110,36 @@ def test_phrase_is_the_word_that_fired(monkeypatch):
     assert metadata.fired_phrase({"model": key2}, _device("hey_jarvis_v0.1"), "Hey Jarvis") == "Hey Jarvis"
 
 
+
+def test_installing_the_second_word_says_so_and_leaves_ha_alone(monkeypatch):
+    # The dashboard log names the word; only word 1 bounces HA (HA is told
+    # about word 1 alone); the live mirror is the second word's.
+    import asyncio
+    logs, sent, bounced = [], [], []
+
+    async def send(msg):
+        sent.append(msg)
+
+    async def push_log(dev, level, src, text):
+        logs.append(text)
+
+    async def ok(live, dev):
+        return {"ok": True}
+
+    async def bounce(*a):
+        bounced.append(a)
+    live = SimpleNamespace(send_control=send, oww_model="m1", oww_model2="")
+    monkeypatch.setitem(em_oww_sync.em_state.devices, "dev", live)
+    monkeypatch.setattr(em_oww_sync, "sync", ok)
+    monkeypatch.setattr(em_oww_sync.em_events, "push_log", push_log)
+    monkeypatch.setattr(em_oww_sync.em_esphome, "update_oww_model", bounce)
+    monkeypatch.setattr(em_oww_sync.db, "get_effective_device_config",
+                        lambda d: {"owwModel": "m1", "owwModel2": "m2"})
+    asyncio.run(em_oww_sync.install_then_switch("dev", "m2", "owwModel2"))
+    assert all("second wake word" in m.lower() for m in logs) and len(logs) == 2
+    assert live.oww_model2 == "m2" and live.oww_model == "m1"
+    assert sent[-1]["owwModel2"] == "m2" and not bounced
+
 # ─── Controller-scored Echoes (owwOnDevice=off) ─────────────────────────────
 
 def test_pick_word():
