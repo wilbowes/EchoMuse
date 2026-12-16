@@ -133,6 +133,9 @@ type Models struct {
 	Embedding       string
 	Classifier      string
 	EmbeddingStream string
+	// Classifier2 is a second wake word's head over the same features (#112);
+	// empty for one word.
+	Classifier2 string
 }
 
 type model struct {
@@ -244,12 +247,14 @@ func (r *Runtime) load(path, name string, o Options) (*model, error) {
 type Inferer struct {
 	rt            *Runtime
 	mel, emb, cls *model
+	cls2          *model // second wake word, nil for one (#112)
 
 	// Output buffers, reused across calls: inference runs 12.5 times a second
 	// forever, so the steady state must not allocate per frame. One per model,
 	// which is what lets Melspec's result stay valid across an Embed call —
 	// the parent package interleaves them.
 	melOut, embOut, clsOut []float32
+	cls2Out                []float32
 
 	xnnpack bool
 
@@ -287,6 +292,12 @@ func (r *Runtime) NewInferer(m Models, o Options) (*Inferer, error) {
 	if inf.cls, err = r.acquire(m.Classifier, "classifier", o); err != nil {
 		inf.Close()
 		return nil, err
+	}
+	if m.Classifier2 != "" {
+		if inf.cls2, err = r.acquire(m.Classifier2, "second classifier", o); err != nil {
+			inf.Close()
+			return nil, err
+		}
 	}
 	inf.openStream(r, m.EmbeddingStream, o)
 	return inf, nil
@@ -424,12 +435,12 @@ func (i *Inferer) XNNPACKActive() bool { return i.xnnpack }
 // Close releases the sessions. Safe to call on a partially built Inferer and
 // safe to call twice.
 func (i *Inferer) Close() error {
-	for _, m := range []*model{i.mel, i.emb, i.cls} {
+	for _, m := range []*model{i.mel, i.emb, i.cls, i.cls2} {
 		if m != nil {
 			i.rt.release(m)
 		}
 	}
-	i.mel, i.emb, i.cls = nil, nil, nil
+	i.mel, i.emb, i.cls, i.cls2 = nil, nil, nil, nil
 	if i.stream != nil {
 		i.rt.releaseStream(i.stream.sh)
 		i.stream = nil
@@ -489,14 +500,26 @@ func (i *Inferer) Embed(window []float32) ([]float32, error) {
 // Classify runs the wake-word head over the 16x96 feature window and returns
 // the score.
 func (i *Inferer) Classify(feats []float32) (float32, error) {
-	if i.cls == nil {
+	return i.classify(i.cls, &i.clsOut, feats)
+}
+
+// HasSecond reports whether a second wake word's classifier is loaded.
+func (i *Inferer) HasSecond() bool { return i.cls2 != nil }
+
+// ClassifySecond runs the second wake word's head over the same window.
+func (i *Inferer) ClassifySecond(feats []float32) (float32, error) {
+	return i.classify(i.cls2, &i.cls2Out, feats)
+}
+
+func (i *Inferer) classify(cls *model, buf *[]float32, feats []float32) (float32, error) {
+	if cls == nil {
 		return 0, ErrClosed
 	}
 	if want := wakeword.FeatWindow * wakeword.FeatDim; len(feats) != want {
 		return 0, fmt.Errorf("ort: classify wants %d values, got %d", want, len(feats))
 	}
 	shape := [3]C.int64_t{1, wakeword.FeatWindow, wakeword.FeatDim}
-	out, err := i.run(i.cls, &i.clsOut, feats, shape[:])
+	out, err := i.run(cls, buf, feats, shape[:])
 	if err != nil {
 		return 0, err
 	}

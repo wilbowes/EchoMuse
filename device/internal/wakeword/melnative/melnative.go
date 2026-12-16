@@ -86,6 +86,20 @@ func NewHybrid(inner wakeword.Inferer) (*Hybrid, error) {
 
 func (h *Hybrid) Melspec(samples []float32) ([]float32, int, error) { return h.mel.Melspec(samples) }
 
+// HasSecond and ClassifySecond pass a second wake word through (#112).
+func (h *Hybrid) HasSecond() bool {
+	sw, ok := h.Inferer.(wakeword.SecondWord)
+	return ok && sw.HasSecond()
+}
+
+func (h *Hybrid) ClassifySecond(feats []float32) (float32, error) {
+	sw, ok := h.Inferer.(wakeword.SecondWord)
+	if !ok {
+		return 0, fmt.Errorf("melnative: no second classifier")
+	}
+	return sw.ClassifySecond(feats)
+}
+
 // The streaming embedder passes through when inner has one.
 func (h *Hybrid) Streaming() bool {
 	s, ok := h.Inferer.(wakeword.StreamEmbedder)

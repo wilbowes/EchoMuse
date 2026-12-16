@@ -1324,6 +1324,9 @@ var shadowState struct {
 	// from (classifierSig): the controller re-sends a classifier with
 	// templates stamped in under the same name, and that must take effect.
 	wakeEndSig string
+	// model2 and wakeEnd2Sig are the second wake word's (#112).
+	model2      string
+	wakeEnd2Sig string
 }
 
 // applyShadowConfig starts, stops or re-points on-device wake word scoring from
@@ -1339,14 +1342,23 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	snap := config.Get().Snapshot()
 	mode, model := snap.OwwOnDevice, snap.OwwModel
 	threshold := float32(snap.OwwThreshold)
+	model2, threshold2 := "", float32(0)
+	if snap.OwwModel2 != nil {
+		model2 = *snap.OwwModel2
+	}
+	if threshold2 = float32(snap.OwwThreshold2); threshold2 <= 0 {
+		threshold2 = threshold
+	}
 
 	if mode == config.OnDeviceOff {
 		if dc.ShadowScorer() != nil {
 			dc.SetShadowScorer(nil)
 			dc.SetWakeEnd(nil)
+			dc.SetWakeEnd2(nil)
 			log.Printf("[shadow] on-device wake word disabled")
 		}
 		shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
+		shadowState.model2 = model2
 		return
 	}
 
@@ -1355,9 +1367,16 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	// scorer was built (#893): the controller installs it after connect and
 	// then pushes the config, and this is where that takes effect.
 	streamSig := shadow.StreamFileSig()
+	// A second word that was not installed when the scorer was built, and is
+	// now, rebuilds it: the controller installs, then pushes the config.
+	secondArrived := func(sc *shadow.Scorer) bool {
+		return model2 != "" && shadow.ModelStem(model2) != shadow.ModelStem(model) &&
+			!sc.HasSecond() && classifierSig(model2) != ""
+	}
 	if sc := dc.ShadowScorer(); sc != nil && shadowState.model == model &&
-		shadowState.streamSig == streamSig {
+		shadowState.model2 == model2 && shadowState.streamSig == streamSig && !secondArrived(sc) {
 		sc.SetThreshold(threshold)
+		sc.SetThreshold2(threshold2)
 		sc.SetMinFrames(snap.OwwMinFrames)
 		if snap.BargeInEnabled != nil && *snap.BargeInEnabled && spk != nil {
 			sc.SetBargeThreshold(float32(snap.BargeInThreshold), speakerPlaying(spk))
@@ -1371,6 +1390,12 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			dc.SetWakeEnd(openWakeEnd(model))
 			shadowState.wakeEndSig = sig
 		}
+		if sc.HasSecond() {
+			if sig := classifierSig(model2); sig != shadowState.wakeEnd2Sig {
+				dc.SetWakeEnd2(openWakeEnd(model2))
+				shadowState.wakeEnd2Sig = sig
+			}
+		}
 		if shadowState.mode != mode {
 			shadowState.mode = mode
 			log.Printf("[shadow] mode now %q (%s)", mode, actsOnCrossings(mode))
@@ -1382,8 +1407,9 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	// between "shadow" and "on" costs nothing: the scorer is identical in
 	// both and rebuilding it would reload a 12MB runtime and open a fresh
 	// ~1.28s not-ready window every time someone changed their mind.
-	sc, err := shadow.Open(model, threshold, func(score, crossed float32, at time.Time) {
-		onWakeCrossing(cc, dc, spk, srv, score, crossed, at)
+	words := [2]string{model, model2}
+	sc, err := shadow.Open(model, model2, threshold, func(word int, score, crossed float32, at time.Time) {
+		onWakeCrossing(cc, dc, spk, srv, words[word], word, score, crossed, at)
 	})
 	if err != nil {
 		if msg := err.Error(); msg != shadowState.lastErr {
@@ -1392,9 +1418,11 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		}
 		dc.SetShadowScorer(nil)
 		dc.SetWakeEnd(nil)
-		shadowState.mode, shadowState.model = mode, model
+		dc.SetWakeEnd2(nil)
+		shadowState.mode, shadowState.model, shadowState.model2 = mode, model, model2
 		return
 	}
+	sc.SetThreshold2(threshold2)
 	sc.SetMinFrames(snap.OwwMinFrames)
 	// Mirror the controller's barge-in behaviour: while the speaker is
 	// streaming its wake bar drops to bargeInThreshold, and a device scoring
@@ -1409,6 +1437,14 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	dc.SetShadowScorer(sc)
 	dc.SetWakeEnd(openWakeEnd(model))
 	shadowState.wakeEndSig = classifierSig(model)
+	if sc.HasSecond() {
+		dc.SetWakeEnd2(openWakeEnd(model2))
+		shadowState.wakeEnd2Sig = classifierSig(model2)
+	} else {
+		dc.SetWakeEnd2(nil)
+		shadowState.wakeEnd2Sig = ""
+	}
+	shadowState.model2 = model2
 	syncReplyTaps(dc, cc, spk, srv, model, threshold, true)
 	shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
 	shadowState.streamSig = streamSig
@@ -1452,8 +1488,10 @@ func syncReplyTaps(dc *client.DataClient, cc *client.ControlClient, spk *speaker
 	}
 	var scs []*shadow.Scorer
 	for i := 0; i < n; i++ {
-		sc, err := shadow.Open(model, threshold, func(score, crossed float32, at time.Time) {
-			onWakeCrossing(cc, dc, spk, srv, score, crossed, at)
+		// First word only until a second classifier per tap is measured on
+		// the Dot 2's CPU (#112).
+		sc, err := shadow.Open(model, "", threshold, func(_ int, score, crossed float32, at time.Time) {
+			onWakeCrossing(cc, dc, spk, srv, model, 0, score, crossed, at)
 		})
 		if err != nil {
 			log.Printf("[taps] scorer %d not started: %v", i, err)
@@ -1578,7 +1616,7 @@ const speakerRate = 48000
 var localDuck *speaker.LocalDuck
 
 func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
-	spk *speaker.PcmSpeaker, srv *server.Server,
+	spk *speaker.PcmSpeaker, srv *server.Server, model string, word int,
 	score, crossed float32, at time.Time) {
 	ageMs := time.Since(at).Milliseconds()
 	if config.Get().Snapshot().OwwOnDevice != config.OnDeviceOn {
@@ -1601,7 +1639,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 	var session uint32
 	if dc.ListenState() == client.ListenLocal {
 		var ok bool
-		session, ok = dc.OpenListen(at)
+		session, ok = dc.OpenListen(at, word)
 		if !ok {
 			log.Printf("[listen] wake %.3f inside open session %d — ignored", score, session)
 			return
@@ -1644,7 +1682,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 	if ok {
 		lv = &client.WakeLevel{Level: level, Peak: peak}
 	}
-	cc.SendOwwWake(score, crossed, at, session, dc.ListenFloor(), barge, lv)
+	cc.SendOwwWake(model, score, crossed, at, session, dc.ListenFloor(), barge, lv)
 }
 
 // syncListenState resolves what the device does with its wake stream and

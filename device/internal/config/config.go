@@ -34,6 +34,10 @@ type Device struct {
 	// Wake word
 	OwwThreshold float64
 	OwwModel     string
+	// OwwModel2 / OwwThreshold2: a second wake word on the same Echo (#112),
+	// scored beside the first on shared features. Empty is one word.
+	OwwModel2     string
+	OwwThreshold2 float64
 	// OwwMinFrames is how many consecutive 80ms frames must clear the wake bar
 	// before on-device scoring reports a wake. 1 is the single-frame rule.
 	OwwMinFrames int
@@ -282,6 +286,13 @@ func (d *Device) Apply(msg ConfigMessage) {
 	if msg.OwwModel != "" {
 		d.OwwModel = msg.OwwModel
 	}
+	// A pointer: "" is meaningful, it takes the Echo back to one word.
+	if msg.OwwModel2 != nil {
+		d.OwwModel2 = *msg.OwwModel2
+	}
+	if msg.OwwThreshold2 > 0 {
+		d.OwwThreshold2 = msg.OwwThreshold2
+	}
 	if msg.OwwOnDevice != "" {
 		d.OwwOnDevice = normaliseOnDevice(msg.OwwOnDevice)
 	}
@@ -488,6 +499,7 @@ func (d *Device) Snapshot() ConfigMessage {
 	// mutex-guarded struct.
 	bargeInEnabled := d.BargeInEnabled
 	wakeWordEnabled := d.WakeWordEnabled
+	owwModel2 := d.OwwModel2
 	agcEnabled := true
 	if d.AgcEnabled != nil {
 		agcEnabled = *d.AgcEnabled
@@ -516,6 +528,8 @@ func (d *Device) Snapshot() ConfigMessage {
 		OwwThreshold:        d.OwwThreshold,
 		OwwMinFrames:        d.OwwMinFrames,
 		OwwModel:            d.OwwModel,
+		OwwModel2:           &owwModel2,
+		OwwThreshold2:       d.OwwThreshold2,
 		OwwOnDevice:         d.OwwOnDevice,
 		BargeInEnabled:      &bargeInEnabled,
 		BargeInThreshold:    d.BargeInThreshold,
@@ -564,6 +578,8 @@ type ConfigMessage struct {
 	OwwThreshold   float64 `json:"owwThreshold,omitempty"`
 	OwwMinFrames   int     `json:"owwMinFrames,omitempty"`
 	OwwModel       string  `json:"owwModel,omitempty"`
+	OwwModel2      *string `json:"owwModel2,omitempty"`
+	OwwThreshold2  float64 `json:"owwThreshold2,omitempty"`
 	OwwOnDevice    string  `json:"owwOnDevice,omitempty"`
 	// ConsolePassword is the hashed record emOS's init checks before handing
 	// over a shell on the USB serial console. A POINTER, and it has to be: an

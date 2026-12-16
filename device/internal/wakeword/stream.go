@@ -325,6 +325,36 @@ func (d *Detector) stepFrames(end int) []float32 {
 	return d.step
 }
 
+// SecondWord is an Inferer that also carries a second wake word's classifier
+// over the same features (#112): one melspectrogram and embedding, two heads.
+type SecondWord interface {
+	HasSecond() bool
+	ClassifySecond(feats []float32) (float32, error)
+}
+
+// HasSecond reports whether this Detector scores a second wake word.
+func (d *Detector) HasSecond() bool {
+	sw, ok := d.inf.(SecondWord)
+	return ok && sw.HasSecond()
+}
+
+// ScoreSecond runs the second wake word's classifier over the same window
+// Score uses. Call it only when HasSecond.
+func (d *Detector) ScoreSecond() (float32, error) {
+	if !d.Ready() {
+		return 0, ErrNotReady
+	}
+	sw, ok := d.inf.(SecondWord)
+	if !ok || !sw.HasSecond() {
+		return 0, fmt.Errorf("wakeword: no second classifier")
+	}
+	s, err := sw.ClassifySecond(d.feat[len(d.feat)-FeatWindow*FeatDim:])
+	if err != nil {
+		return 0, fmt.Errorf("wakeword: classify second: %w", err)
+	}
+	return s, nil
+}
+
 // Score runs the classifier over the most recent FeatWindow embeddings.
 // Returns ErrNotReady until enough have accumulated.
 func (d *Detector) Score() (float32, error) {

@@ -70,6 +70,10 @@ type Stats struct {
 	// the same question. Without this the comparison records every barge-in as
 	// an on-device miss.
 	Threshold float32
+	// MaxScore2 and Threshold2 are the second wake word's (#112); zero
+	// without one.
+	MaxScore2  float32
+	Threshold2 float32
 	// Errors counts inference failures, with the most recent message. An
 	// inference error is not fatal here: the scorer keeps going, because
 	// losing shadow data is always preferable to losing the audio path.
@@ -108,7 +112,7 @@ type Scorer struct {
 	// whatever the two thresholds are (barsLocked). Nil: music rules only.
 	replyAudible func() bool
 	refract      time.Duration
-	onCross      func(score, threshold float32, at time.Time)
+	onCross      func(word int, score, threshold float32, at time.Time)
 
 	ch   chan queued
 	done chan struct{}
@@ -146,17 +150,16 @@ type Scorer struct {
 	stats     Stats
 	ready     bool
 	lastCross time.Time
-	// prevAbove is whether the previous scored frame cleared the bar in force,
-	// for the two-frame rule at the barge-in bar, and prevAt its capture time.
-	prevAbove bool
-	prevAt    time.Time
 	// minFrames is how many consecutive frames must clear the NORMAL bar before
 	// it crosses. 1 (the default, and what 0 means) is the single-frame rule a
-	// wake has always used. runAts holds the capture times of the frames in the
-	// current run at the normal bar, newest last, so a crossing can be dated
-	// from the first frame of the run that earned it.
+	// wake has always used.
 	minFrames int
-	runAts    []time.Time
+	// runs is each wake word's crossing state (runState); [1] is the second
+	// word (#112), scored only when the classifier carries one. threshold2 is
+	// its normal bar; the barge bar, minFrames and the refractory are shared,
+	// so one wake of either word holds both off for refract.
+	runs       [2]runState
+	threshold2 float32
 	// The barge window: frames scored at the barge-in bar since the last
 	// TakeBargeWindow, and the highest score among them. The answer to "did
 	// barge-in nearly fire, or was it nowhere close" — the controller's
@@ -180,6 +183,22 @@ type Scorer struct {
 
 // traceFloor is below every bar in use, so near-misses are traced as well as
 // crossings; tracePre/tracePost are frames (80ms) either side of the trigger.
+// runState is one wake word's crossing state. prevAbove is whether its
+// previous scored frame cleared the bar in force, for the two-frame rule at the
+// barge-in bar, and prevAt that frame's capture time. runAts holds the capture
+// times of the frames in the current run at the normal bar, newest last, so a
+// crossing can be dated from the first frame of the run that earned it.
+type runState struct {
+	prevAbove bool
+	prevAt    time.Time
+	runAts    []time.Time
+}
+
+func (r *runState) reset() {
+	r.prevAbove = false
+	r.runAts = r.runAts[:0]
+}
+
 const (
 	traceFloor = 0.15
 	tracePre   = 12
@@ -250,7 +269,7 @@ func (s *Scorer) traceFrame(score, bar float32, crossed bool) {
 // because this is the only place that knows: the bar depends on whether the
 // speaker was streaming at the instant the frame was SCORED, and by the time a
 // callback asks, playback may have ended.
-func NewScorer(inf wakeword.Inferer, threshold float32, onCross func(score, threshold float32, at time.Time)) *Scorer {
+func NewScorer(inf wakeword.Inferer, threshold float32, onCross func(word int, score, threshold float32, at time.Time)) *Scorer {
 	s := &Scorer{
 		det:       wakeword.New(inf),
 		threshold: threshold,
@@ -271,6 +290,17 @@ func (s *Scorer) SetThreshold(t float32) {
 	s.threshold = t
 	s.mu.Unlock()
 }
+
+// SetThreshold2 sets the second wake word's normal bar (#112). Ignored while
+// the classifier carries no second word.
+func (s *Scorer) SetThreshold2(t float32) {
+	s.mu.Lock()
+	s.threshold2 = t
+	s.mu.Unlock()
+}
+
+// HasSecond reports whether this scorer scores a second wake word.
+func (s *Scorer) HasSecond() bool { return s.det.HasSecond() }
 
 // MaxMinFrames caps SetMinFrames. Deliberate wakes held 4-6 frames on #294's
 // Echo, and hey_computer held 0-2 (#1094), so a larger value turns the wake
@@ -331,16 +361,21 @@ func (s *Scorer) SetReplyAudible(audible func() bool) {
 //
 // Caller holds mu.
 func (s *Scorer) barsLocked() (bar, oneFrame float32, playback bool) {
+	return s.barsForLocked(s.threshold)
+}
+
+// barsForLocked is barsLocked for a word whose normal bar is threshold.
+func (s *Scorer) barsForLocked(threshold float32) (bar, oneFrame float32, playback bool) {
 	if s.bargeThreshold <= 0 || s.speakerActive == nil || !s.speakerActive() {
-		return s.threshold, s.threshold, false
+		return threshold, threshold, false
 	}
-	if s.bargeThreshold < s.threshold {
-		return s.bargeThreshold, s.threshold, true
+	if s.bargeThreshold < threshold {
+		return s.bargeThreshold, threshold, true
 	}
 	if s.minFrames <= 1 && s.replyAudible != nil && s.replyAudible() {
 		return s.bargeThreshold, 0, true
 	}
-	return s.threshold, s.threshold, false
+	return threshold, threshold, false
 }
 
 // Push queues one chunk of 16kHz mono PCM. It never blocks and never fails:
@@ -520,8 +555,8 @@ func (s *Scorer) run() {
 			s.det.Reset()
 			s.mu.Lock()
 			s.ready = false
-			s.prevAbove = false
-			s.runAts = s.runAts[:0]
+			s.runs[0].reset()
+			s.runs[1].reset()
 			s.hist, s.trace = nil, nil
 			s.mu.Unlock()
 		}
@@ -560,6 +595,14 @@ func (s *Scorer) run() {
 			s.recordErr(err)
 			continue
 		}
+		var score2 float32
+		second := s.det.HasSecond()
+		if second {
+			if score2, err = s.det.ScoreSecond(); err != nil {
+				s.recordErr(err)
+				continue
+			}
+		}
 
 		now := time.Now()
 		// Feature extraction plus classification: the whole cost of one frame,
@@ -571,6 +614,12 @@ func (s *Scorer) run() {
 		s.stats.Frames++
 		if score > s.stats.MaxScore {
 			s.stats.MaxScore = score
+		}
+		if second {
+			s.stats.Threshold2 = s.threshold2
+			if score2 > s.stats.MaxScore2 {
+				s.stats.MaxScore2 = score2
+			}
 		}
 		// At the barge-in bar a single frame is not enough: that bar sits ~10x
 		// below the wake threshold and scores the assistant's own voice, and
@@ -584,55 +633,77 @@ func (s *Scorer) run() {
 				s.bargePeak = score
 			}
 		}
-		above := score >= threshold
-		// At the normal bar a crossing needs minFrames consecutive frames (1 by
-		// default). run is the frames in the current run at that bar, trimmed to
-		// the last `need`; a frame below the bar, or any frame at the barge bar,
-		// ends it.
-		need := 1
-		if !lowBar && s.minFrames > 1 {
-			need = s.minFrames
-		}
-		if above && !lowBar {
-			s.runAts = append(s.runAts, q.at)
-			if len(s.runAts) > need {
-				copy(s.runAts, s.runAts[len(s.runAts)-need:])
-				s.runAts = s.runAts[:need]
+		crossed, at := s.stepLocked(&s.runs[0], score, threshold, oneFrame, lowBar, q.at, now)
+		word := 0
+		if second {
+			bar2, one2, low2 := s.barsForLocked(s.threshold2)
+			c2, at2 := s.stepLocked(&s.runs[1], score2, bar2, one2, low2, q.at, now)
+			// Both on one frame: the word further over its own bar.
+			if c2 && (!crossed || score2-bar2 > score-threshold) {
+				crossed, at, word, score, threshold = true, at2, 1, score2, bar2
 			}
-		} else {
-			s.runAts = s.runAts[:0]
 		}
-		// One frame at the normal wake bar also crosses at the barge bar: under
-		// the echo a real wake word often holds that bar for a single frame
-		// (C95 at 3m, 2026-11-18), which the reply alone never reached.
-		// Only while the wake bar sits above the pair bar (barsLocked).
-		// Not with minFrames > 1, where a wake needs that many frames anyway.
-		high := lowBar && s.minFrames <= 1 && oneFrame > 0 && score >= oneFrame
-		crossed := (high || above && (!lowBar || s.prevAbove) && (lowBar || len(s.runAts) >= need)) &&
-			now.Sub(s.lastCross) >= s.refract
-		// A crossing at the barge bar is dated from the first of its two
-		// frames (docs/listening.md). Dated from the second, the session
-		// started a frame late and lost "st" of "stop" (VVV, 2026-10-23). A
-		// multi-frame wake is dated from the first frame of the run for the
-		// same reason.
-		at := q.at
-		if crossed && lowBar && s.prevAbove {
-			at = s.prevAt
-		} else if crossed && need > 1 {
-			at = s.runAts[0]
+		if crossed && now.Sub(s.lastCross) < s.refract {
+			crossed = false
 		}
-		s.prevAbove, s.prevAt = above, q.at
 		if crossed {
 			s.stats.Crossings++
 			s.lastCross = now
 		}
-		s.traceFrame(score, threshold, crossed)
+		if word == 0 {
+			s.traceFrame(score, threshold, crossed)
+		}
 		s.mu.Unlock()
 
 		if crossed && s.onCross != nil {
-			s.onCross(score, threshold, at)
+			s.onCross(word, score, threshold, at)
 		}
 	}
+}
+
+// stepLocked advances one word's run state by a frame and says whether that
+// word crosses on it, before the shared refractory, and the capture time the
+// crossing is dated from. Caller holds mu.
+func (s *Scorer) stepLocked(r *runState, score, threshold, oneFrame float32, lowBar bool,
+	at, now time.Time) (bool, time.Time) {
+	above := score >= threshold
+	// At the normal bar a crossing needs minFrames consecutive frames (1 by
+	// default). runAts is the frames in the current run at that bar, trimmed to
+	// the last `need`; a frame below the bar, or any frame at the barge bar,
+	// ends it.
+	need := 1
+	if !lowBar && s.minFrames > 1 {
+		need = s.minFrames
+	}
+	if above && !lowBar {
+		r.runAts = append(r.runAts, at)
+		if len(r.runAts) > need {
+			copy(r.runAts, r.runAts[len(r.runAts)-need:])
+			r.runAts = r.runAts[:need]
+		}
+	} else {
+		r.runAts = r.runAts[:0]
+	}
+	// One frame at the normal wake bar also crosses at the barge bar: under
+	// the echo a real wake word often holds that bar for a single frame
+	// (C95 at 3m, 2026-11-18), which the reply alone never reached.
+	// Only while the wake bar sits above the pair bar (barsLocked).
+	// Not with minFrames > 1, where a wake needs that many frames anyway.
+	high := lowBar && s.minFrames <= 1 && oneFrame > 0 && score >= oneFrame
+	crossed := high || above && (!lowBar || r.prevAbove) && (lowBar || len(r.runAts) >= need)
+	// A crossing at the barge bar is dated from the first of its two
+	// frames (docs/listening.md). Dated from the second, the session
+	// started a frame late and lost "st" of "stop" (VVV, 2026-10-23). A
+	// multi-frame wake is dated from the first frame of the run for the
+	// same reason.
+	dated := at
+	if crossed && lowBar && r.prevAbove {
+		dated = r.prevAt
+	} else if crossed && need > 1 {
+		dated = r.runAts[0]
+	}
+	r.prevAbove, r.prevAt = above, at
+	return crossed, dated
 }
 
 func (s *Scorer) recordErr(err error) {
