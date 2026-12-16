@@ -141,3 +141,49 @@ def test_a_dashboard_save_sends_the_models_bar(recommends, monkeypatch):
         "dev", live, {"owwModel": "/m/lk.onnx", "owwThreshold": SEED}))
     assert sent[-1]["owwThreshold"] == 0.7
     assert live.oww_threshold == 0.7
+
+
+def test_dashboard_mirror_agrees(recommends):
+    # The form shows wakeBar(); the Echo gets em_wake_bar. They must agree, or
+    # the slider shows one bar while the Echo applies another.
+    import json
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    jsx = (Path(__file__).resolve().parents[1] / "static" / "dashboard.jsx").read_text()
+    m = re.search(r"^const WAKE_SEED.*?^function wakeBar\(.*?^}\n", jsx, re.S | re.M)
+    assert m, "wakeBar not found in dashboard.jsx"
+    recommends["/m/lk.onnx"] = 0.7
+    recommends["/m/hi.onnx"] = 0.99
+    models = [{"path": "/m/lk.onnx", "recommended_threshold": 0.7},
+              {"path": "/m/hi.onnx", "recommended_threshold": 0.99},
+              {"path": "/m/forge.onnx", "recommended_threshold": None}]
+    cases = [{"owwModel": mod, **({} if t is None else {"owwThreshold": t})}
+             for mod in ("/m/lk.onnx", "/m/hi.onnx", "/m/forge.onnx", "hey_jarvis_v0.1")
+             for t in (None, SEED, 0.3, 0.7)]
+    script = m.group(0) + f"""
+const models = {json.dumps(models)};
+console.log(JSON.stringify({json.dumps(cases)}.map(c => {{ const b = wakeBar(c, models); return [b.value, b.source]; }})));
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [list(bar.effective(c)) for c in cases]
+
+
+def test_model_list_carries_each_models_bar(tmp_path, monkeypatch, recommends):
+    import asyncio
+    import json
+    import em_oww_models
+    import em_routes_oww
+    from aiohttp.test_utils import make_mocked_request
+    (tmp_path / "lk.onnx").write_bytes(b"x")
+    (tmp_path / "forge.onnx").write_bytes(b"x")
+    monkeypatch.setattr(em_oww_models, "models_dir", lambda: tmp_path)
+    recommends[str((tmp_path / "lk.onnx").resolve())] = 0.7
+    handler = getattr(em_routes_oww._get_oww_models, "__wrapped__", em_routes_oww._get_oww_models)
+    resp = asyncio.run(handler(make_mocked_request("GET", "/api/oww_models")))
+    got = {m["file"]: m["recommended_threshold"] for m in json.loads(resp.text)["models"]}
+    assert got == {"lk.onnx": 0.7, "forge.onnx": None}

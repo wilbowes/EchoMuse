@@ -226,6 +226,32 @@ function wwModelLabel(v) {
     .replace(/\b[a-z]/g, c => c.toUpperCase());
 }
 
+// The wake bar an Echo is sent: em_wake_bar.effective, mirrored. A stored
+// owwThreshold other than the seed 0.5 is someone's choice and wins; else the
+// model's recommended_threshold (forge metadata, from /api/oww_models); else 0.5.
+const WAKE_SEED = 0.5, WAKE_BAR_MAX = 0.975;
+function wakeBar(cfg, models) {
+  const stored = typeof cfg?.owwThreshold === 'number' ? cfg.owwThreshold : WAKE_SEED;
+  const m = (models || []).find(x => x.path === cfg?.owwModel);
+  const rec = typeof m?.recommended_threshold === 'number'
+    ? Math.min(m.recommended_threshold, WAKE_BAR_MAX) : null;
+  if (stored !== WAKE_SEED) return { value: stored, source: 'set', rec };
+  if (rec != null) return { value: rec, source: 'model', rec };
+  return { value: stored, source: 'default', rec };
+}
+
+// Custom wake models in the controller's data volume, with each one's
+// recommended bar. Admin-only endpoint: the list stays empty otherwise.
+function useWakeModels() {
+  const [models, setModels] = useState([]);
+  const reload = useCallback(async () => {
+    try { setModels((await API.get('/api/oww_models')).models || []); }
+    catch (e) { /* endpoint requires auth; list just stays empty */ }
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return [models, reload];
+}
+
 function uptime(s) {
   if (!s) return '—';
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -1626,6 +1652,7 @@ function ConnectivityTab({ device, row, isAdmin }) {
 
 function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDeviceConfigChange }) {
   const [tab, setTab] = useState(() => device.approved ? 'status' : 'approve');
+  const [wakeModels] = useWakeModels();
   // Seed from the EFFECTIVE config, not the raw stored one — see
   // effectiveConfig(). A migrated row's stored dict is not the truth.
   const [config, setConfig] = useState(() => effectiveConfig(globalConfig, device));
@@ -2517,7 +2544,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
             const wwLabel = wwModelLabel(cfgEff.owwModel);
             return (
               <div style={{ minHeight:'100%', display:'flex', flexDirection:'column' }}>
-                <Panel label={`Voice activity — ${wwLabel} @ ${cfgEff.owwThreshold != null ? cfgEff.owwThreshold.toFixed(2) : '—'}`} style={{ flex:1 }}>
+                <Panel label={`Voice activity — ${wwLabel} @ ${wakeBar(cfgEff, wakeModels).value.toFixed(2)}`} style={{ flex:1 }}>
                   <TurnObservability
                     turns={turns}
                     deviceId={device.device_id}
@@ -10242,13 +10269,8 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   // Custom models discovered in the controller's data volume (oww_forge
   // output). Tile value = absolute file path — openwakeword accepts paths
   // in place of stock names, so no other plumbing is needed.
-  const [customModels, setCustomModels] = useState([]);
+  const [customModels, loadCustomModels] = useWakeModels();
   const wwFileRef = useRef(null);
-  const loadCustomModels = useCallback(async () => {
-    try { setCustomModels((await API.get('/api/oww_models')).models || []); }
-    catch (e) { /* endpoint requires auth; list just stays empty */ }
-  }, []);
-  useEffect(() => { loadCustomModels(); }, [loadCustomModels]);
 
   async function uploadWakeModel(file) {
     if (!file) return;
@@ -10308,7 +10330,8 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   const reflectBarge = t => Number((BARGE_T_MIN + BARGE_T_MAX - t).toFixed(3));
   const bargeT = config.bargeInThreshold ?? 0.25;
   const bargeTrack = Math.min(BARGE_T_MAX, Math.max(BARGE_T_MIN, reflectBarge(bargeT)));
-  const wakeT = config.owwThreshold ?? 0.5;
+  const bar = wakeBar(config, customModels);
+  const wakeT = bar.value;
 
   const bands = config.eqBands ?? [0,0,0,0,0,0,0,0];
   const RING_SCENES = [
@@ -10524,7 +10547,9 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           </div>
           <div>
             <div style={inputStyle}>
-              <Slider label="Sensitivity" sub="wake confidence needed — slide toward Precise if ordinary speech wakes the Echo"
+              <Slider label="Sensitivity" sub={bar.source === 'model'
+                  ? "the model's own setting — slide toward Precise if ordinary speech wakes the Echo"
+                  : "wake confidence needed — slide toward Precise if ordinary speech wakes the Echo"}
                 value={wakeTrackFor(wakeT)}
                 min={WAKE_T_MIN} max={WAKE_T_MAX} step={WAKE_T_STEP}
                 formatValue={() => wakeT.toFixed(3)}
@@ -10533,6 +10558,12 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Precise</span>
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
+              {bar.source === 'set' && bar.rec != null && !disabled && (
+                <div {...asButton(() => set('owwThreshold', WAKE_SEED))}
+                  style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--accent)', cursor: 'pointer', marginTop: 'var(--space-2)' }}>
+                  Use the model's setting ({bar.rec.toFixed(2)})
+                </div>
+              )}
             </div>
             <div style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
               <Toggle label="Speex denoise" sub="cleans audio before scoring — try in noisy rooms" value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>

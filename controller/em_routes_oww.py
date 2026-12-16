@@ -17,6 +17,7 @@ import em_db as db
 import em_http
 import em_oww_assets
 import em_oww_check
+import em_oww_metadata
 import em_oww_models
 import em_oww_sync
 import em_state
@@ -41,8 +42,14 @@ async def _get_oww_models(request: web.Request) -> web.Response:
     Custom models discovered in the data volume's oww_models/ dir.
     `path` is the value to store in owwModel config.
     """
+    models = em_oww_models.scan()
+    # Each model's own bar (em_wake_bar), so the form shows what the Echo is
+    # sent. Read off the loop: the first read of a model loads it (~10 ms).
+    for m in models:
+        info = await asyncio.to_thread(em_oww_metadata.resolve, m["path"])
+        m["recommended_threshold"] = info.recommended_threshold
     return em_http.ok({
-        "models": em_oww_models.scan(),
+        "models": models,
         "dir":    str(em_oww_models.models_dir()),
     })
 
