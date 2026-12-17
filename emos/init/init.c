@@ -1072,7 +1072,7 @@ static int mtd_find_by_name(const char *proc_mtd, const char *name,
 }
 
 /* The active boot partition path. On eMMC boards (or when a host test overrides
- * BOOTDEV), returns BOOTDEV directly. On SLC NAND boards (crumpet/doebrite),
+ * BOOTDEV), returns BOOTDEV directly. On SLC NAND boards (crumpet),
  * resolves "boot_a" or "boot_b" from /proc/cmdline + /proc/mtd dynamically so
  * neither slot nor MTD index is hardcoded. */
 static const char *boot_dev_path(void)
@@ -1891,9 +1891,8 @@ static const char *serialno(void)
 #define RADAR_TYPE_ID    "A7WXQPH584YP"
 #define DONUT_TYPE_ID    "A32DOYMUN6DTXA"
 #define CRUMPET_TYPE_ID  "A1RABVCI4QCIKC"
-#define DOEBRITE_TYPE_ID "A30YDR2MK8HMRV"
 
-enum board { BOARD_BISCUIT, BOARD_RADAR, BOARD_DONUT, BOARD_CRUMPET, BOARD_DOEBRITE };
+enum board { BOARD_BISCUIT, BOARD_RADAR, BOARD_DONUT, BOARD_CRUMPET };
 
 static int idme_type_is(const char *raw, const char *id)
 {
@@ -1909,8 +1908,6 @@ static enum board board_of(const char *raw)
         return BOARD_DONUT;
     if (idme_type_is(raw, CRUMPET_TYPE_ID))
         return BOARD_CRUMPET;
-    if (idme_type_is(raw, DOEBRITE_TYPE_ID))
-        return BOARD_DOEBRITE;
     return BOARD_BISCUIT;
 }
 
@@ -1920,14 +1917,14 @@ static enum board board(void);
 static int is_dot3_board(void)
 {
     enum board b = board();
-    return b == BOARD_DONUT || b == BOARD_CRUMPET || b == BOARD_DOEBRITE;
+    return b == BOARD_DONUT || b == BOARD_CRUMPET;
 }
 
 /* SLC NAND boards with UBI/SquashFS /system and UBIFS /data (no mmcblk0). */
 static int is_nand_board(void)
 {
     enum board b = board();
-    return b == BOARD_CRUMPET || b == BOARD_DOEBRITE;
+    return b == BOARD_CRUMPET;
 }
 
 static enum board board(void)
@@ -3498,7 +3495,7 @@ static int tool_boot_write(const char *src_path)
 /* ── Mode-3 / Provisioning MTD & Amazon rolling BCB helpers ───────────────────
  *
  * Used by the provisioning wizard when installing emOS onto an SLC NAND board
- * (crumpet/doebrite) directly from Mode-3 FireOS Root-ADB over USB, with no
+ * (crumpet) directly from Mode-3 FireOS Root-ADB over USB, with no
  * RAM recovery or TWRP needed. Strictly allowlisted to boot_a, boot_b and misc.
  */
 static int mtd_read_exact(int fd, off_t off, unsigned char *buf, size_t len)
@@ -3877,7 +3874,7 @@ int main(int argc, char **argv)
     char sysdev[64];
     int r = -1;
     if (is_nand_board()) {
-        /* Crumpet/Doebrite (SLC NAND): kernel cmdline carries
+        /* Crumpet (SLC NAND): kernel cmdline carries
          * ubi.mtd=userdata,... ubi.block=1,<slot> and androidboot.slot_suffix=_a|_b.
          * system_a is ubiblock1_0, system_b is ubiblock1_1 (both SquashFS). */
         int vol = cmdline_slot_is_b(cmdl) ? 1 : 0;
