@@ -306,6 +306,7 @@ costs nothing: fragments as type bytes 2/3 (the spec's is type 1 with a flags
 byte; the device never sends one), and a `server/hello` re-sent after a
 re-handshake (answered; nothing else is said from the start of that exchange
 until its `server/activate`).
+
 The audio chunk header is read as the spec's 13 bytes only. aiosendspin sends
 the 9-byte one only to a client whose hello is on the old wire, which the
 device's no longer is. The device used to guess the length from the payload,
