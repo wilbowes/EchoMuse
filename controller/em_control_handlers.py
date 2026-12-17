@@ -13,6 +13,7 @@ import logging
 import time
 
 import em_ble_proxy
+import em_call
 import em_db as db
 import em_dbwriter
 import em_device
@@ -507,6 +508,9 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
     before = device.listen_view
     device.listen_reported = str(msg.get("state") or "") or None
     device.listen_reason   = str(msg.get("reason") or "")
+    call = em_call.active(device)
+    if call is not None:        # a call follows what its Echo reports (em_call)
+        call.on_listen_report()
     after = device.listen_view
     if after.private and not before.private:
         # Wake the stream listener off its 10s frame wait
@@ -619,6 +623,9 @@ async def on_pong(device: em_device.Device, msg: dict) -> None:
     # ignored here; pairing one with whatever ping happened
     # to be outstanding would invent a measurement.
     _seq = msg.get("id")
+    call = em_call.active(device)
+    if call is not None:        # the end of a call waits for the answer to its own ping
+        call.on_pong(_seq)
     if _seq is not None:
         _sent = device.ping_sent.pop(_seq, None)
         _busy = device.ping_busy.pop(_seq, False)

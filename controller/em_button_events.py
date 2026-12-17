@@ -10,6 +10,7 @@ import asyncio
 import logging
 
 import em_button
+import em_call
 import em_db as db
 import em_dbwriter
 import em_device
@@ -29,6 +30,12 @@ async def handle_button_event(device: em_device.Device, event: dict):
         return
 
     if click_type == 138:   # DotClick
+        # A call takes the button first: a tap answers or hangs up, a hold
+        # declines (em_call.button_action).
+        call = em_call.active(device)
+        if call is not None and await call.on_button(int(event.get("heldMs") or 0)):
+            return
+
         # A ringing timer alarm eats the next tap: silencing it is what the
         # user means by pressing the button, not starting a voice turn. Works
         # while muted (the button event still flows over the control plane)

@@ -12,6 +12,7 @@ import logging
 import numpy as np
 
 import em_alarm
+import em_call
 import em_db as db
 import em_dbwriter
 import em_device
@@ -180,6 +181,11 @@ async def wake_word_listener(device: em_device.Device):
     while em_state.devices.get(device.device_id) is device:
         if not device.mic_capable:
             await em_private_listen.no_mic(device)
+        elif em_call.active(device) is not None:
+            # The call has the microphone and set the Echo streaming for it;
+            # waiting on a listen report here would warn about a mode change
+            # nobody asked for. The Echo's own mode returns with the call's end.
+            await em_call.wait_over(device)
         elif em_listen.awaiting_report(device.listen_view):
             await em_private_listen.await_listen_report(device)
         elif device.private_listening:
