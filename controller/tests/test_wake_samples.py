@@ -81,7 +81,30 @@ def test_candidate_keeps_the_long_post_roll():
     assert capture.active["until"] == .5 + samples.POST_ROLL_SECONDS
 
 
-def test_tail_trim_shortens_a_trigger_clip_but_not_a_candidate():
+def test_trigger_clip_keeps_the_scored_window():
+    frame = samples.SAMPLE_RATE * 80 // 1000 * samples.SAMPLE_WIDTH
+    trigger_frame = bytes([99, 0]) * (frame // 2)
+    capture = samples.WakeCapture()
+    for i in range(40):
+        capture.feed_audio(trigger_frame if i == 39 else _pcm(), now=i * .08)
+    capture.consider(enabled=True, minimum=.2, score=.7, threshold=.5,
+                     model="m", trigger_source="controller", now=3.12)
+
+    done = None
+    for i in range(40, 48):
+        done = capture.feed_audio(_pcm(), now=i * .08)
+        if done is not None:
+            break
+
+    assert done is not None
+    at = done["pcm"].find(trigger_frame)
+    assert at >= 0
+    bytes_per_second = samples.SAMPLE_RATE * samples.SAMPLE_WIDTH
+    assert at / bytes_per_second >= 2.0
+    assert (len(done["pcm"]) - (at + frame)) / bytes_per_second >= .5
+
+
+def test_zero_tail_trim_keeps_the_whole_trigger_clip():
     frame = samples.SAMPLE_RATE * 80 // 1000 * samples.SAMPLE_WIDTH
 
     trigger = samples.WakeCapture()
@@ -92,7 +115,7 @@ def test_tail_trim_shortens_a_trigger_clip_but_not_a_candidate():
     before = len(trigger.active["pcm"])
     done = trigger.feed_audio(_pcm(), now=2.4 + samples.TRIGGER_POST_ROLL_SECONDS + .01)
     assert done is not None
-    assert len(done["pcm"]) == before + frame - samples.TRIGGER_TAIL_TRIM_BYTES
+    assert len(done["pcm"]) == before + frame
 
     candidate = samples.WakeCapture()
     for i in range(30):
@@ -101,10 +124,10 @@ def test_tail_trim_shortens_a_trigger_clip_but_not_a_candidate():
     before = len(candidate.active["pcm"])
     done = candidate.feed_audio(_pcm(), now=2.4 + samples.POST_ROLL_SECONDS + .01)
     assert done is not None
-    assert len(done["pcm"]) == before + frame  # untrimmed
+    assert len(done["pcm"]) == before + frame
 
 
-def test_tail_trim_does_not_empty_a_short_trigger_clip():
+def test_short_trigger_clip_is_not_empty():
     capture = samples.WakeCapture()
     capture.feed_audio(_pcm(), now=0)
     capture.consider(enabled=True, minimum=.2, score=.9, threshold=.5,

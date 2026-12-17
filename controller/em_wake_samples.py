@@ -21,17 +21,19 @@ from pathlib import Path
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
-PRE_ROLL_BYTES = int(1.5 * SAMPLE_RATE * SAMPLE_WIDTH)
-# A candidate keeps the long tail: there is no sharp "this is where it ended" moment
-# for a score that never crossed the real threshold, so extra context helps a reviewer.
-# A trigger is a precise, known-timestamp event and gets none added (post-roll 0) plus
-# a fixed trim off the end instead - the pre-roll snapshot is taken at the moment the
-# trigger fires, and any lag between the wake word actually ending and the score
-# crossing threshold is already baked into that snapshot, not into anything a post-roll
-# duration could remove.
+PRE_ROLL_BYTES = int(3.0 * SAMPLE_RATE * SAMPLE_WIDTH)
+# A trigger clip has to replay the input the scorer crossed on. openWakeWord's
+# decision window reaches about 2 s behind the crossing (16 embeddings 80 ms
+# apart, each spanning 760 ms), so the ring holds 3 s. A candidate keeps the
+# long tail: there is no sharp "this is where it ended" moment for a score that
+# never crossed the real threshold, so extra context helps a reviewer. A trigger
+# keeps 0.5 s after the crossing: an on-device trigger's control message can
+# arrive before the audio that made it cross, and scoring can lag the stream.
+# Trimming the end for a cleaner listen cuts off audio the model scored, so the
+# trigger trim is zero; _finish guards it because pcm[:-0] is empty.
 POST_ROLL_SECONDS = 1.25
-TRIGGER_POST_ROLL_SECONDS = 0
-TRIGGER_TAIL_TRIM_SECONDS = 0.2
+TRIGGER_POST_ROLL_SECONDS = 0.5
+TRIGGER_TAIL_TRIM_SECONDS = 0.0
 TRIGGER_TAIL_TRIM_BYTES = int(TRIGGER_TAIL_TRIM_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH)
 MAX_CLIP_BYTES = 5 * SAMPLE_RATE * SAMPLE_WIDTH
 # Retention is bounded per device, and the bound itself is bounded: an
@@ -263,7 +265,7 @@ class WakeCapture:
             return None
         pcm = bytes(active["pcm"])
         # Only a trigger is trimmed, and only if long enough that it can't go negative.
-        if active["kind"] == "trigger" and len(pcm) > TRIGGER_TAIL_TRIM_BYTES:
+        if active["kind"] == "trigger" and 0 < TRIGGER_TAIL_TRIM_BYTES < len(pcm):
             pcm = pcm[:-TRIGGER_TAIL_TRIM_BYTES]
         return {
             "pcm": pcm, "kind": active["kind"],
