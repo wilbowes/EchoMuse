@@ -457,11 +457,16 @@ def _stamp_cmdline_key(cmdline: bytes, key: str, value: str) -> bytes:
 SKIP_INITRAMFS = b"skip_initramfs\0"
 KEEP_INITRAMFS = b"keep_initramfs\0"
 # Boards whose bootloader appends skip_initramfs.
-SKIPS_INITRAMFS = {"radar", "donut"}
+SKIPS_INITRAMFS = {"radar", "donut", "crumpet", "doebrite"}
 # Boards whose userspace is FireOS 6 whatever their kernel: the donut runs a
 # 32-bit FireOS 6 on an arm64 kernel, so the kernel's arch, which is all the
 # reference image shows, reads it as FireOS 5 (em_emos_ota.select_payload).
-FIREOS6_BOARDS = {"radar", "donut"}
+FIREOS6_BOARDS = {"radar", "donut", "crumpet", "doebrite"}
+# SLC NAND boards (UBI/SquashFS /system, UBIFS /data — no ext4 e2fsck, and
+# stock boot_a/boot_b raw MTD dumps carry a trailing X.509 signature block and
+# erased-flash padding after the Android boot image).
+NAND_BOARDS = {"crumpet", "doebrite"}
+TRAILING_SIG_BOARDS = NAND_BOARDS
 
 
 # ── Donut: what its LK keeps of the cmdline, and when it passes a ramdisk ───
@@ -490,6 +495,11 @@ class CmdlineRecipe:
 CMDLINE_RECIPES = {
     "donut": CmdlineRecipe(keep=("bootopt=",), limit=199,
                            ramdisk_end=0x44410000),
+    # Crumpet/Doebrite reserve ram_console@44400000 (64 KiB lower than donut).
+    "crumpet": CmdlineRecipe(keep=("bootopt=",), limit=199,
+                             ramdisk_end=0x44400000),
+    "doebrite": CmdlineRecipe(keep=("bootopt=",), limit=199,
+                              ramdisk_end=0x44400000),
 }
 INITRD_KEY = "initrd="
 
@@ -668,7 +678,8 @@ _HDR_FIELDS = (
 _ID_START, _ID_END = 576, 608
 
 
-def roundtrip_diff(ref: bytes, ignore_id: bool = False):
+def roundtrip_diff(ref: bytes, ignore_id: bool = False,
+                   allow_trailing: bool = False):
     """Where the repacked reference stops matching the original, or None.
 
     Split out of roundtrip_identical because a bare False is not actionable.
@@ -688,16 +699,17 @@ def roundtrip_diff(ref: bytes, ignore_id: bool = False):
         # one than an offset — reported rather than raised so this function
         # keeps its contract of returning a diff or None.
         return (0, str(e), b"", b"")
-    if rebuilt == ref:
+    compare_ref = ref[:len(rebuilt)] if (allow_trailing and len(ref) > len(rebuilt)) else ref
+    if rebuilt == compare_ref:
         return None
-    if len(rebuilt) != len(ref):
-        return (min(len(rebuilt), len(ref)),
+    if len(rebuilt) != len(compare_ref):
+        return (min(len(rebuilt), len(compare_ref)),
                 f"the lengths differ: the reference is {len(ref)} bytes and "
                 f"repacking it gives {len(rebuilt)}", b"", b"")
-    rng = range(len(ref))
+    rng = range(len(compare_ref))
     if ignore_id:
         rng = [i for i in rng if not (_ID_START <= i < _ID_END)]
-    diffs = [i for i in rng if ref[i] != rebuilt[i]]
+    diffs = [i for i in rng if compare_ref[i] != rebuilt[i]]
     if not diffs:
         return None
     off = diffs[0]
@@ -820,7 +832,8 @@ def build_emos_image(reference: bytes, init_binary: bytes, version: str,
     # corrupted in flight, so any rule that tolerates the first tolerates the
     # second. A heuristic that appears to separate them would fire in exactly
     # the cases the strict check was for, which is worse than not having one.
-    diff = roundtrip_diff(reference, ignore_id=True)
+    diff = roundtrip_diff(reference, ignore_id=True,
+                          allow_trailing=(board in TRAILING_SIG_BOARDS))
     if diff is not None:
         _, where, got, made = diff
         detail = f" It first differs in {where}"

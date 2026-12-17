@@ -621,3 +621,108 @@ def test_an_ordinary_connect_changes_nothing(tmp_path, old):
     st, verdict = asyncio.run(up.settle_on_connect(IO(dev).sh))
     assert verdict == "none" and st["version"] == "emos-v0.9"
     untouched(dev, old)
+
+
+# ── SLC NAND / MTD flow (Crumpet) ───────────────────────────────────────────
+
+INIT_MTD_SHIM = """#!/bin/sh
+BOOT="{boot}"
+case "$1" in
+  --boot-info)
+    echo "DEV=/dev/mtd15"
+    echo "KIND=mtd"
+    echo "SIZE={size}"
+    echo "ERASESIZE=262144"
+    echo "WRITESIZE=4096"
+    exit 0 ;;
+  --boot-read)
+    exec "{bb}" dd if="$BOOT" bs=2048 skip="$2" count="$3" 2>/dev/null ;;
+  --boot-write)
+    exec "{bb}" dd if="$2" of="$BOOT" bs=2048 conv=notrunc,fsync 2>/dev/null ;;
+esac
+exit 1
+"""
+
+
+class NandDevice(Device):
+    """A simulated Crumpet on raw SLC NAND (no mmcblk0p10; uses /init --boot-*)."""
+
+    def __init__(self, root, image, good="same", state="0"):
+        super().__init__(root, image, good=good, state=state)
+        self.init_shim = root / "bin" / "em_init"
+        self.init_shim.write_text(INIT_MTD_SHIM.format(
+            boot=self.boot, size=PART_BYTES, bb=root / "bin" / "busybox"))
+        self.init_shim.chmod(0o755)
+
+    def run(self, cmd):
+        r = self.root
+        if self.corrupt_writes and "/init --boot-write" in cmd:
+            self.corrupt_writes -= 1
+            cmd = cmd.replace(
+                "echo 3 > /proc/sys/vm/drop_caches",
+                f"printf X | busybox dd of={r}/boot bs=1 seek=5000 conv=notrunc 2>/dev/null")
+        # Leave BOOT_DEV pointing to a nonexistent path so preflight takes the
+        # elif /init --boot-info (MTD) branch, just like a real NAND board.
+        for a, b in (
+            (up.BOOT_DEV, f"{r}/no_mmcblk0p10"),
+            ("/init ", f"{self.init_shim} "),
+            ("/tmp/.em_bi", f"{r}/.em_bi"),
+            ("/proc/sys/vm/drop_caches", f"{r}/drop_caches"),
+            ("cat /proc/uptime", f"echo {self.uptime}"),
+            (up.OS_RELEASE, f"{r}/os-release"),
+            ("/data/emos/", f"{r}/data/emos/"),
+            ("df -m /data", f"df -m {r}/data"),
+            ("kill -TERM 1", f"touch {r}/reboot"),
+        ):
+            cmd = cmd.replace(a, b)
+        out = subprocess.run(
+            ["sh", "-c", cmd], capture_output=True, text=True, timeout=60,
+            env={"PATH": f"{r}/bin:/usr/bin:/bin"})
+        return out.stdout + out.stderr
+
+
+def _crumpet_old():
+    init32 = fx.fake_init(machine=40, elf_class=1, size=4097) + up.TRIAL_MARK.encode() + b"--boot-write\0"
+    return eb.build_emos_image(fx.crumpet_reference(), init32, "emos-v0.12",
+                               board="crumpet")["image"]
+
+
+def test_nand_update_confirms_end_to_end_on_crumpet(tmp_path):
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    nand_init = new_init("arm") + b"--boot-write\0"
+    io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
+    io.board = "crumpet"
+    assert run(io) == "emos-v0.13"
+    dev.tick()
+
+    new = dev.image()
+    assert up.ramdisk_os_release(new)["VERSION_ID"] == "emos-v0.13"
+    assert dev.good.read_bytes() == new
+    assert dev.statef.read_text().strip() == "0"
+    assert not dev.mark.exists()
+    assert any("/init --boot-write" in c for c in io.cmds)
+    assert not any("of=/dev/block/mmcblk0p10" in c for c in io.cmds)
+
+
+def test_nand_update_refuses_init_without_nand_support(tmp_path):
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    # Trial-capable, but missing --boot-write (pre-NAND init).
+    io = IO(dev, payload=(new_init("arm"), {}, "emos-v0.13"))
+    io.board = "crumpet"
+    why = refused(io)
+    assert "raw NAND" in why
+    untouched(dev, old)
+
+
+def test_nand_update_rolls_back_and_restores_on_corrupt_write(tmp_path):
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    dev.corrupt_writes = 1
+    nand_init = new_init("arm") + b"--boot-write\0"
+    io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
+    io.board = "crumpet"
+    why = refused(io)
+    assert "previous image was written back" in why
+    untouched(dev, old)
