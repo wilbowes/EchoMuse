@@ -366,6 +366,14 @@ def split_reference(ref: bytes) -> dict:
     if i < 0:
         raise BuildError("no DTB found in the reference kernel payload")
     roff = PAGE + len(pad(kernel))
+    # Android boot header `name[16]` (mkbootimg --board, offset 48..64). Stock
+    # FireOS images leave it all-zero; Mode-3 Root-ADB images set a printable
+    # ASCII board tag (e.g. "USB+WLAN-RootADB"). Carry valid printable-ASCII
+    # NUL-padded names verbatim so Mode-3 donor images round-trip cleanly,
+    # while non-ASCII corruption in that field still fails roundtrip_diff.
+    raw_name = ref[48:64]
+    trimmed = raw_name.rstrip(b"\0")
+    name = raw_name if all(0x20 <= b <= 0x7E for b in trimmed) else b"\0" * 16
     return dict(
         # The reference's own MTK kernel header, reused verbatim by pack().
         # See mtk_wrap: the padding byte after the name field is not constant
@@ -375,6 +383,7 @@ def split_reference(ref: bytes) -> dict:
         dtbs=payload[i:],
         ramdisk=ref[roff:roff + rsz],
         kaddr=kaddr, raddr=raddr, saddr=saddr, tags=tags, hdrv=hdrv, osv=osv,
+        name=name,
         cmdline=ref[64:64 + 512].rstrip(b"\0"),
     )
 
@@ -631,7 +640,7 @@ def pack(parts: dict, zimage: bytes, dtbs: bytes, ramdisk: bytes,
                        len(ramdisk), parts["raddr"],
                        0, parts["saddr"], parts["tags"], PAGE,
                        parts["hdrv"], parts["osv"])
-    hdr += b"\0" * 16                       # product name, empty in the vendor image
+    hdr += parts.get("name", b"").ljust(16, b"\0")[:16]
     hdr += cmdline.ljust(512, b"\0")
     # The Android image id: SHA1 over each region followed by its length, in
     # kernel/ramdisk/second order. Stock carries a real one, so we do too
