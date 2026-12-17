@@ -606,6 +606,9 @@ def test_an_ordinary_connect_changes_nothing(tmp_path, old):
 INIT_MTD_SHIM = """#!/bin/sh
 BOOT="{boot}"
 case "$1" in
+  --help)
+    echo "usage: /init --boot-info --boot-read --boot-write --bcb-unconfirm"
+    exit 0 ;;
   --boot-info)
     echo "DEV=/dev/mtd15"
     echo "KIND=mtd"
@@ -617,6 +620,9 @@ case "$1" in
     exec "{bb}" dd if="$BOOT" bs=2048 skip="$2" count="$3" 2>/dev/null ;;
   --boot-write)
     exec "{bb}" dd if="$2" of="$BOOT" bs=2048 conv=notrunc,fsync 2>/dev/null ;;
+  --bcb-unconfirm)
+    echo "OK record_block=1 slot_a=8e slot_b=7f active=b"
+    exit 0 ;;
 esac
 exit 1
 """
@@ -660,7 +666,8 @@ class NandDevice(Device):
 
 
 def _crumpet_old():
-    init32 = fx.fake_init(machine=40, elf_class=1, size=4097) + up.TRIAL_MARK.encode() + b"--boot-write\0"
+    init32 = (fx.fake_init(machine=40, elf_class=1, size=4097)
+              + up.TRIAL_MARK.encode() + b"--boot-write\0--bcb-success\0")
     return eb.build_emos_image(fx.crumpet_reference(), init32, "emos-v0.12",
                                board="crumpet")["image"]
 
@@ -668,7 +675,7 @@ def _crumpet_old():
 def test_nand_update_confirms_end_to_end_on_crumpet(tmp_path):
     old = _crumpet_old()
     dev = NandDevice(tmp_path, old)
-    nand_init = new_init("arm") + b"--boot-write\0"
+    nand_init = new_init("arm") + b"--boot-write\0--bcb-success\0"
     io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
     io.board = "crumpet"
     assert run(io) == "emos-v0.13"
@@ -679,6 +686,7 @@ def test_nand_update_confirms_end_to_end_on_crumpet(tmp_path):
     assert dev.good.read_bytes() == new
     assert dev.statef.read_text().strip() == "0"
     assert not dev.mark.exists()
+    assert any("/init --bcb-unconfirm" in c for c in io.cmds)
     assert any("/init --boot-write" in c for c in io.cmds)
     assert not any("of=/dev/block/mmcblk0p10" in c for c in io.cmds)
 
@@ -686,7 +694,7 @@ def test_nand_update_confirms_end_to_end_on_crumpet(tmp_path):
 def test_nand_update_refuses_init_without_nand_support(tmp_path):
     old = _crumpet_old()
     dev = NandDevice(tmp_path, old)
-    # Trial-capable, but missing --boot-write (pre-NAND init).
+    # Trial-capable, but missing --boot-write / --bcb-success (pre-NAND init).
     io = IO(dev, payload=(new_init("arm"), {}, "emos-v0.13"))
     io.board = "crumpet"
     why = refused(io)
@@ -698,9 +706,48 @@ def test_nand_update_rolls_back_and_restores_on_corrupt_write(tmp_path):
     old = _crumpet_old()
     dev = NandDevice(tmp_path, old)
     dev.corrupt_writes = 1
-    nand_init = new_init("arm") + b"--boot-write\0"
+    nand_init = new_init("arm") + b"--boot-write\0--bcb-success\0"
     io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
     io.board = "crumpet"
     why = refused(io)
     assert "previous image was written back" in why
     untouched(dev, old)
+
+
+def test_nand_update_restores_when_write_exits_nonzero_despite_matching_digest(tmp_path):
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    nand_init = new_init("arm") + b"--boot-write\0--bcb-success\0"
+    io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
+    io.board = "crumpet"
+    real_run = dev.run
+
+    def fail_new_write(cmd):
+        out = real_run(cmd)
+        if f"--boot-write {up.NEW_IMG}" in cmd:
+            return out.replace("DD:0", "DD:1")
+        return out
+
+    dev.run = fail_new_write
+    why = refused(io)
+    assert "previous image was written back" in why
+    untouched(dev, old)
+
+
+def test_preflight_checks_init_help_before_boot_info(tmp_path):
+    """An older init without --boot-info must not be invoked with --boot-info
+    (which would reboot via reboot_into on pre-NAND init builds)."""
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    # Old init that prints old help (no --boot-info) and would fail if called
+    # with --boot-info.
+    dev.init_shim.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = \"--help\" ]; then echo 'usage: /init [mode]'; exit 0; fi\n"
+        "echo UNEXPECTED_REBOOT >> \"" + str(tmp_path / "rebooted") + "\"\n"
+        "exit 1\n"
+    )
+    dev.init_shim.chmod(0o755)
+    pre = up.parse_preflight(dev.run(up.preflight_cmd()))
+    assert not (tmp_path / "rebooted").exists()
+    assert up.preflight_problems(pre) != []

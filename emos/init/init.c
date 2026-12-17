@@ -40,7 +40,21 @@
 #include <sys/sysmacros.h>
 #include <linux/reboot.h>
 #include <mtd/mtd-user.h>
+#include <mtd/ubi-user.h>
 #include <sys/wait.h>
+
+/* Overridable so mtdcheck.c can exercise real MTD code paths with a fake
+ * flash double (bad blocks, erase/write errors, ECC failures, BCB wrap). */
+#ifndef MTD_IOCTL
+#define MTD_IOCTL ioctl
+#endif
+#ifndef UBI_IOCVOLCRBLK
+struct ubi_blkcreate_req { int8_t padding[128]; } __attribute__((packed));
+#define UBI_IOCVOLCRBLK _IOW('O', 7, struct ubi_blkcreate_req)
+#endif
+#ifndef UBI_IOCVOLRMBLK
+#define UBI_IOCVOLRMBLK _IO('O', 8)
+#endif
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -1023,14 +1037,55 @@ static int  is_nand_board(void);
  * after the firmware registers, so this is three times the worst seen. */
 #define TRIAL_SECS 180
 
-static unsigned pad2048(unsigned n) { return (n + 2047u) / 2048u * 2048u; }
+#define BOOT_IMG_MAX (64ULL * 1024ULL * 1024ULL)
 
-/* Whether the running kernel's slot suffix is _b (matched at token boundary). */
-static int cmdline_slot_is_b(const char *cmdl)
+static uint64_t pad2048_64(uint32_t n)
+{
+    return (((uint64_t)n + 2047ULL) / 2048ULL) * 2048ULL;
+}
+
+/* Parse androidboot.slot_suffix= at a token boundary: 0 for _a, 1 for _b,
+ * -1 when missing or malformed. Fail closed on unknown values. */
+static int cmdline_slot(const char *cmdl)
 {
     char val[16];
-    return cmdline_value(cmdl, "androidboot.slot_suffix=", val, sizeof val)
-        && strcmp(val, "_b") == 0;
+    if (!cmdline_value(cmdl, "androidboot.slot_suffix=", val, sizeof val))
+        return -1;
+    if (strcmp(val, "_a") == 0)
+        return 0;
+    if (strcmp(val, "_b") == 0)
+        return 1;
+    return -1;
+}
+
+/* Read PROCCMDLINE completely (rejecting truncation) and return 0 (_a), 1 (_b),
+ * or -1 on error / missing / malformed slot_suffix. */
+static int read_booted_slot(void)
+{
+    char cmdl[4096];
+    int cfd = open(PROCCMDLINE, O_RDONLY);
+    if (cfd < 0)
+        return -1;
+    size_t off = 0;
+    while (off < sizeof cmdl - 1) {
+        ssize_t n = read(cfd, cmdl + off, sizeof cmdl - 1 - off);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            close(cfd);
+            return -1;
+        }
+        if (n == 0)
+            break;
+        off += (size_t)n;
+    }
+    char extra;
+    ssize_t more = (off == sizeof cmdl - 1) ? read(cfd, &extra, 1) : 0;
+    close(cfd);
+    if (off == 0 || more > 0)
+        return -1;
+    cmdl[off] = 0;
+    return cmdline_slot(cmdl);
 }
 
 /* Parse /proc/mtd for a partition named `name` (e.g. "boot_a" or "boot_b").
@@ -1073,8 +1128,8 @@ static int mtd_find_by_name(const char *proc_mtd, const char *name,
 
 /* The active boot partition path. On eMMC boards (or when a host test overrides
  * BOOTDEV), returns BOOTDEV directly. On SLC NAND boards (crumpet),
- * resolves "boot_a" or "boot_b" from /proc/cmdline + /proc/mtd dynamically so
- * neither slot nor MTD index is hardcoded. */
+ * resolves "boot_a" or "boot_b" from /proc/cmdline + /proc/mtd dynamically and
+ * fails closed ("") if either cannot be read — never falling back to eMMC. */
 static const char *boot_dev_path(void)
 {
 #ifdef BOOTDEV_DYNAMIC
@@ -1082,61 +1137,80 @@ static const char *boot_dev_path(void)
         static char resolved[32];
         if (resolved[0])
             return resolved;
-        char cmdl[2048] = "";
-        int cfd = open(PROCCMDLINE, O_RDONLY);
-        if (cfd >= 0) {
-            ssize_t cn = read(cfd, cmdl, sizeof cmdl - 1);
-            close(cfd);
-            if (cn > 0)
-                cmdl[cn] = 0;
-        }
-        const char *target = cmdline_slot_is_b(cmdl) ? "boot_b" : "boot_a";
+        int slot = read_booted_slot();
+        if (slot < 0)
+            return "";
+        const char *target = slot == 1 ? "boot_b" : "boot_a";
         if (mtd_find_by_name(PROCMTD, target, resolved, sizeof resolved,
                              NULL, NULL) == 0)
             return resolved;
+        return "";
     }
 #endif
     return BOOTDEV;
 }
 
-/* True if `fd` refers to a Linux MTD char device with sane geometry. */
+/* Classify `fd`:
+ *   1  valid Linux MTD device with sane geometry (`mi` populated)
+ *   0  regular file or block device (non-MTD)
+ *  -1  error (fstat failed, char device whose MEMGETINFO failed, or invalid
+ *      MTD geometry) — callers MUST fail closed, never downgrade to raw I/O. */
 static int fd_is_mtd(int fd, struct mtd_info_user *mi)
 {
+    struct stat st;
+    if (fstat(fd, &st) != 0)
+        return -1;
     memset(mi, 0, sizeof *mi);
-    if (ioctl(fd, MEMGETINFO, mi) != 0)
+    if (MTD_IOCTL(fd, MEMGETINFO, mi) == 0) {
+        if (mi->size > 0 && mi->erasesize > 0 && mi->writesize > 0
+            && (mi->erasesize % mi->writesize) == 0
+            && mi->erasesize <= 1048576u)
+            return 1;
+        return -1;
+    }
+    if (S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))
         return 0;
-    return mi->size > 0 && mi->erasesize > 0 && mi->writesize > 0
-        && (mi->erasesize % mi->writesize) == 0
-        && mi->erasesize <= 1048576u;
+    return -1;
 }
 
 /* Read `len` logical bytes from `fd` starting at `logical_off`, skipping any
- * bad eraseblocks when `fd` is a raw MTD device. Returns `len` or -1. */
+ * bad eraseblocks when `fd` is a raw MTD device and verifying no uncorrectable
+ * ECC errors occurred. Returns `len` or -1. */
 static ssize_t boot_pread_fd(int fd, off_t logical_off, void *buf, size_t len)
 {
+    if (logical_off < 0)
+        return -1;
     struct mtd_info_user mi;
-    if (!fd_is_mtd(fd, &mi)) {
+    int mtd = fd_is_mtd(fd, &mi);
+    if (mtd < 0)
+        return -1;
+    if (mtd == 0) {
         size_t done = 0;
         while (done < len) {
             ssize_t n = pread(fd, (char *)buf + done, len - done,
                               logical_off + (off_t)done);
-            if (n <= 0)
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR)
+                    continue;
                 return -1;
+            }
             done += (size_t)n;
         }
         return (ssize_t)done;
     }
-    if (logical_off < 0)
-        return -1;
     unsigned long long req_start = (unsigned long long)logical_off;
+    if (req_start > UINT64_MAX - len)
+        return -1;
     unsigned long long req_end = req_start + len;
+    struct mtd_ecc_stats ecc_before, ecc_after;
+    int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
     unsigned long long log_pos = 0;
     size_t copied = 0;
     for (unsigned long long phys = 0;
          phys < mi.size && copied < len;
          phys += mi.erasesize) {
         loff_t bb = (loff_t)phys;
-        int bad = ioctl(fd, MEMGETBADBLOCK, &bb);
+        int bad = MTD_IOCTL(fd, MEMGETBADBLOCK, &bb);
         if (bad < 0)
             return -1;
         if (bad > 0)
@@ -1152,15 +1226,23 @@ static ssize_t boot_pread_fd(int fd, off_t logical_off, void *buf, size_t len)
             while (got < chunk) {
                 ssize_t n = pread(fd, (char *)buf + dst_off + got,
                                   chunk - got, p_off + (off_t)got);
-                if (n <= 0)
+                if (n <= 0) {
+                    if (n < 0 && errno == EINTR)
+                        continue;
                     return -1;
+                }
                 got += (size_t)n;
             }
             copied += chunk;
         }
         log_pos = blk_end;
     }
-    return copied == len ? (ssize_t)copied : -1;
+    if (copied != len)
+        return -1;
+    if (have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
+                     || ecc_after.failed > ecc_before.failed))
+        return -1;
+    return (ssize_t)copied;
 }
 
 static int write_all(int fd, const void *buf, size_t len)
@@ -1197,7 +1279,8 @@ static int boot_copy_to_fd(int in, int out, off_t logical_off, long len)
 }
 
 /* Length of the Android boot image on the partition, from its own header, so
- * only the image is copied rather than the whole 16MB partition. */
+ * only the image is copied rather than the whole 16MB partition. Uses checked
+ * 64-bit arithmetic and rejects empty kernels or implausible sizes. */
 static long boot_image_len(int fd)
 {
     unsigned char h[64];
@@ -1205,14 +1288,18 @@ static long boot_image_len(int fd)
         return -1;
     if (memcmp(h, "ANDROID!", 8) != 0)
         return -1;
-    unsigned ksz, rsz, ssz, ps;
+    uint32_t ksz, rsz, ssz, ps;
     memcpy(&ksz, h + 8,  4);
     memcpy(&rsz, h + 16, 4);
     memcpy(&ssz, h + 24, 4);
     memcpy(&ps,  h + 36, 4);
-    if (ps != 2048)
+    if (ps != 2048u)
         return -1;
-    return (long)ps + pad2048(ksz) + pad2048(rsz) + pad2048(ssz);
+    uint64_t total = (uint64_t)ps + pad2048_64(ksz)
+                   + pad2048_64(rsz) + pad2048_64(ssz);
+    if (total < 2048ULL || total > BOOT_IMG_MAX)
+        return -1;
+    return (long)total;
 }
 
 static int copy_range(int in, int out, long len)
@@ -1241,19 +1328,23 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
     if (len <= 0)
         return -1;
     struct mtd_info_user mi;
-    if (!fd_is_mtd(out_fd, &mi)) {
+    int mtd = fd_is_mtd(out_fd, &mi);
+    if (mtd < 0)
+        return -1;
+    if (mtd == 0) {
         if (lseek(in_fd, 0, SEEK_SET) != 0 || lseek(out_fd, 0, SEEK_SET) != 0)
             return -1;
         if (copy_range(in_fd, out_fd, len) != 0)
             return -1;
-        fsync(out_fd);
+        if (fsync(out_fd) != 0)
+            return -1;
         return 0;
     }
 
     unsigned long long good_bytes = 0;
     for (unsigned long long phys = 0; phys < mi.size; phys += mi.erasesize) {
         loff_t bb = (loff_t)phys;
-        int bad = ioctl(out_fd, MEMGETBADBLOCK, &bb);
+        int bad = MTD_IOCTL(out_fd, MEMGETBADBLOCK, &bb);
         if (bad < 0)
             return -1;
         if (bad == 0)
@@ -1276,7 +1367,7 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
          done < len && phys < mi.size;
          phys += mi.erasesize) {
         loff_t bb = (loff_t)phys;
-        int bad = ioctl(out_fd, MEMGETBADBLOCK, &bb);
+        int bad = MTD_IOCTL(out_fd, MEMGETBADBLOCK, &bb);
         if (bad < 0) { rc = -1; break; }
         if (bad > 0)
             continue;
@@ -1288,7 +1379,12 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
         while (got < want) {
             ssize_t n = pread(in_fd, wbuf + got, want - got,
                               (off_t)(done + (long)got));
-            if (n <= 0) { rc = -1; break; }
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR)
+                    continue;
+                rc = -1;
+                break;
+            }
             got += (size_t)n;
         }
         if (rc != 0)
@@ -1298,7 +1394,7 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
         struct erase_info_user ei;
         ei.start = (uint32_t)phys;
         ei.length = mi.erasesize;
-        if (ioctl(out_fd, MEMERASE, &ei) != 0) { rc = -1; break; }
+        if (MTD_IOCTL(out_fd, MEMERASE, &ei) != 0) { rc = -1; break; }
 
         for (size_t off = 0; off < wlen; off += mi.writesize) {
             if (pwrite(out_fd, wbuf + off, mi.writesize,
@@ -1310,14 +1406,23 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
         if (rc != 0)
             break;
 
+        struct mtd_ecc_stats ecc_before, ecc_after;
+        int have_ecc = (MTD_IOCTL(out_fd, ECCGETSTATS, &ecc_before) == 0);
         size_t vgot = 0;
         while (vgot < wlen) {
             ssize_t n = pread(out_fd, rbuf + vgot, wlen - vgot,
                               (off_t)(phys + vgot));
-            if (n <= 0) { rc = -1; break; }
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR)
+                    continue;
+                rc = -1;
+                break;
+            }
             vgot += (size_t)n;
         }
-        if (rc != 0 || memcmp(rbuf, wbuf, wlen) != 0) {
+        if (rc != 0 || memcmp(rbuf, wbuf, wlen) != 0
+            || (have_ecc && (MTD_IOCTL(out_fd, ECCGETSTATS, &ecc_after) != 0
+                             || ecc_after.failed > ecc_before.failed))) {
             rc = -1;
             break;
         }
@@ -1419,11 +1524,13 @@ static int image_id_hex(const char *path, char hex[41])
  * The controller reads the record on connect and removes it
  * (controller/em_emos_update.py); trialcheck.c pins the format.
  */
-static void write_rollback_record(int tries)
+static int restore_failed;
+
+/* Record that a rollback succeeded, using the `from` and `to` image ids
+ * captured before the partition was overwritten. */
+static void write_rollback_record_ids(const char *from, const char *to, int tries)
 {
-    char from[41] = "unknown", to[41] = "unknown", b[160];
-    image_id_hex(boot_dev_path(), from);
-    image_id_hex(GOODIMG, to);
+    char b[160];
     int k = snprintf(b, sizeof b, "from=%s\nto=%s\ntries=%d\n", from, to, tries);
     int fd = open(ROLLBACKREC, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
@@ -1432,6 +1539,16 @@ static void write_rollback_record(int tries)
         note("rollback record short write\n");
     fsync(fd);
     close(fd);
+}
+
+/* Kept for trialcheck.c compatibility: captures ids and writes record. */
+__attribute__((unused))
+static void write_rollback_record(int tries)
+{
+    char from[41] = "unknown", to[41] = "unknown";
+    image_id_hex(boot_dev_path(), from);
+    image_id_hex(GOODIMG, to);
+    write_rollback_record_ids(from, to, tries);
 }
 
 /* Write the known-good image back over the boot partition and reboot into it. */
@@ -1447,19 +1564,32 @@ static void restore_good(int tries)
         return;
     }
     const char *bdev = boot_dev_path();
+    if (!bdev || !bdev[0]) {
+        close(in);
+        restore_failed = 1;
+        return;
+    }
+    char from[41] = "unknown", to[41] = "unknown";
+    image_id_hex(bdev, from);
+    image_id_hex(GOODIMG, to);
     int out = open(bdev, O_RDWR);
     if (out < 0)
         out = open(bdev, O_WRONLY);
-    if (out < 0) { close(in); return; }
-    write_rollback_record(tries);
+    if (out < 0) {
+        close(in);
+        restore_failed = 1;
+        return;
+    }
     int rc = boot_write_from_fd(out, in, st.st_size);
-    fsync(out);
     close(out);
     close(in);
     note("rollback restored dev=%s rc=%d bytes=%ld\n",
          bdev, rc, (long)st.st_size);
-    if (rc != 0)
+    if (rc != 0) {
+        restore_failed = 1;
         return;
+    }
+    write_rollback_record_ids(from, to, tries);
     unlink(TRIALMARK);                       /* the image it named is gone */
     led_stop();                              /* the animator owns the ring */
     led_solid(C_AMBER);                      /* amber: rolling back */
@@ -1473,7 +1603,13 @@ static void restore_good(int tries)
  * change, so an unchanged image costs no writes at all. */
 static void promote_good(void)
 {
+    if (restore_failed) {
+        netlog("rollback: refusing to promote GOODIMG after failed restore\n");
+        return;
+    }
     const char *bdev = boot_dev_path();
+    if (!bdev || !bdev[0])
+        return;
     int in = open(bdev, O_RDONLY);
     if (in < 0)
         return;
@@ -1502,12 +1638,14 @@ static void promote_good(void)
     int out = open(GOODIMG ".new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out < 0) { close(in); return; }
     int rc = boot_copy_to_fd(in, out, 0, len);
-    fsync(out);
-    close(out);
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    if (close(out) != 0)
+        rc = -1;
     close(in);
-    if (rc == 0)
-        rename(GOODIMG ".new", GOODIMG);
-    else
+    if (rc == 0 && rename(GOODIMG ".new", GOODIMG) != 0)
+        rc = -1;
+    if (rc != 0)
         unlink(GOODIMG ".new");
     netlog("rollback promoted dev=%s rc=%d bytes=%ld\n", bdev, rc, len);
 }
@@ -2143,6 +2281,31 @@ static int run_wait(char *const argv[])
     waitpid(p, &st, 0);
     return st;
 }
+
+/* Run one command with a bounded timeout (ms). Returns 0 on normal exit 0,
+ * positive waitpid status on non-zero/signal exit, -1 on spawn error, or
+ * -2 on timeout (after SIGKILL + reap). */
+static int run_wait_timeout(char *const argv[], int timeout_ms)
+{
+    pid_t p = spawn(argv);
+    if (p < 0)
+        return -1;
+    int st = 0;
+    for (int elapsed = 0; elapsed < timeout_ms; elapsed += 50) {
+        pid_t r = waitpid(p, &st, WNOHANG);
+        if (r == p)
+            return st;
+        if (r < 0)
+            return -1;
+        usleep(50000);
+    }
+    kill(p, SIGKILL);
+    waitpid(p, &st, 0);
+    return -2;
+}
+
+/* Defined below, with the Amazon rolling-BCB helpers. */
+static void bcb_mark_running_slot_successful(void);
 
 /* /etc/resolv.conf from the DHCP lease (#1066).
  *
@@ -3198,7 +3361,7 @@ static void net_main(void)
                      "ntpd", "-n", "-p", gwip, NULL };
     pid_t wpa = -1;
     pid_t dhc = -1, ntp = -1;
-    int nudges = 0, dry = 0, netup = 0, confirmed = 0;
+    int nudges = 0, dry = 0, netup = 0, confirmed = 0, nosusp_done = 0;
     /* Loop turns spent with a conf in place but no carrier. The ring goes red
      * after WIFI_FAIL_TURNS of them, because at that point the credentials
      * exist and are not working, which is a fault worth showing. Waiting with
@@ -3229,6 +3392,7 @@ static void net_main(void)
             netlog("trial: confirmed by the controller\n");
             write_state(0);
             promote_good();
+            bcb_mark_running_slot_successful();
         }
 
         /* No credentials yet: hold here rather than failing.
@@ -3282,6 +3446,7 @@ static void net_main(void)
         }
 
         if (readint("/sys/class/net/wlan0/carrier") != 1) {
+            nosusp_done = 0;
             /* Not a DHCP failure, so not counted: the next udhcpc keeps its
              * mode. dhcpcd (FireOS 5) is left to be reaped as before. */
             if (dhc > 0) {
@@ -3310,14 +3475,20 @@ static void net_main(void)
             nudges = 0;
             nocarrier = 0;
             if (dhc < 0) {
-                if (sdio && access("/system/bin/iwpriv", X_OK) == 0) {
-                    /* MT7668 SDIO starts with suspend packet filtering active,
-                     * which drops inbound IPv4 multicast (mDNS 224.0.0.251).
-                     * Android's WifiNative sends SETSUSPENDMODE 0 on connect;
-                     * do the same here so mDNS works on every association. */
+                if (is_nand_board() && sdio && !nosusp_done
+                    && access("/system/bin/iwpriv", X_OK) == 0) {
+                    /* MT7668 SDIO on crumpet starts with suspend packet
+                     * filtering active, which drops inbound IPv4 multicast
+                     * (mDNS 224.0.0.251). Android's WifiNative sends
+                     * SETSUSPENDMODE 0 on connect; run it once per association
+                     * with a bounded timeout so DHCP/net_main cannot stall. */
                     char *nosusp[] = { "/system/bin/iwpriv", "wlan0",
                                        "driver", "SETSUSPENDMODE 0", NULL };
-                    run_wait(nosusp);
+                    int nrc = run_wait_timeout(nosusp, 3000);
+                    if (nrc == 0)
+                        nosusp_done = 1;
+                    else
+                        netlog("wifi: SETSUSPENDMODE 0 failed rc=%d\n", nrc);
                 }
                 char **dhcp = dhcp_fos5;
                 if (vendor) {
@@ -3368,6 +3539,7 @@ static void net_main(void)
                         confirmed = 1;
                         write_state(0);
                         promote_good();
+                        bcb_mark_running_slot_successful();
                     }
                     update_resolv();
                     ntp = spawn(ntpd);
@@ -3418,13 +3590,23 @@ static void ssh_main(void);
 static int tool_boot_info(void)
 {
     const char *dev = boot_dev_path();
+    if (!dev || !dev[0]) {
+        dprintf(2, "boot-info: could not resolve boot partition\n");
+        return 1;
+    }
     int fd = open(dev, O_RDONLY);
     if (fd < 0) {
         dprintf(2, "boot-info: open %s: %s\n", dev, strerror(errno));
         return 1;
     }
     struct mtd_info_user mi;
-    if (fd_is_mtd(fd, &mi)) {
+    int mtd = fd_is_mtd(fd, &mi);
+    if (mtd < 0) {
+        dprintf(2, "boot-info: cannot query device geometry for %s\n", dev);
+        close(fd);
+        return 1;
+    }
+    if (mtd == 1) {
         dprintf(1, "DEV=%s\nKIND=mtd\nSIZE=%u\nERASESIZE=%u\nWRITESIZE=%u\n",
                 dev, mi.size, mi.erasesize, mi.writesize);
     } else {
@@ -3449,6 +3631,10 @@ static int tool_boot_read(const char *skip_s, const char *count_s)
         return 1;
     }
     const char *dev = boot_dev_path();
+    if (!dev || !dev[0]) {
+        dprintf(2, "boot-read: could not resolve boot partition\n");
+        return 1;
+    }
     int fd = open(dev, O_RDONLY);
     if (fd < 0) {
         dprintf(2, "boot-read: open %s: %s\n", dev, strerror(errno));
@@ -3467,7 +3653,7 @@ static int tool_boot_write(const char *src_path)
         return 1;
     }
     struct stat st;
-    if (fstat(in, &st) != 0 || st.st_size < 2048
+    if (fstat(in, &st) != 0 || st.st_size < 4096
         || boot_image_len(in) != st.st_size) {
         dprintf(2, "boot-write: %s is not one complete Android boot image\n",
                 src_path);
@@ -3475,6 +3661,11 @@ static int tool_boot_write(const char *src_path)
         return 1;
     }
     const char *dev = boot_dev_path();
+    if (!dev || !dev[0]) {
+        dprintf(2, "boot-write: could not resolve boot partition\n");
+        close(in);
+        return 1;
+    }
     int out = open(dev, O_RDWR);
     if (out < 0) {
         dprintf(2, "boot-write: open %s: %s\n", dev, strerror(errno));
@@ -3482,7 +3673,6 @@ static int tool_boot_write(const char *src_path)
         return 1;
     }
     int rc = boot_write_from_fd(out, in, st.st_size);
-    fsync(out);
     close(out);
     close(in);
     if (rc != 0) {
@@ -3503,8 +3693,11 @@ static int mtd_read_exact(int fd, off_t off, unsigned char *buf, size_t len)
     size_t done = 0;
     while (done < len) {
         ssize_t n = pread(fd, buf + done, len - done, off + (off_t)done);
-        if (n <= 0)
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR)
+                continue;
             return -1;
+        }
         done += (size_t)n;
     }
     return 0;
@@ -3546,6 +3739,264 @@ static void bcb_apply_activate(unsigned char *record, int slot_idx)
         *oth = (unsigned char)((*oth & 0xf0) | 14);
 }
 
+/* Mark `slot_idx` successful in the Amazon rolling BCB (`0x80 | prio`).
+ * Returns 0 if already marked successful (zero flash writes needed), 1 if
+ * updated and needs commit, or -1 if the slot has priority 0. */
+static int bcb_apply_success(unsigned char *record, int slot_idx)
+{
+    unsigned char *sel = record + 0x365 + slot_idx;
+    unsigned prio = *sel & 0x0f;
+    if (prio == 0)
+        return -1;
+    if ((*sel & 0x80) != 0)
+        return 0;
+    *sel = (unsigned char)(prio | 0x80);
+    return 1;
+}
+
+/* Reset `slot_idx` to unconfirmed trial state (`0x7f`: prio 15, 7 tries,
+ * successful=0) before an in-place NAND OTA write, while preserving the
+ * fallback slot below priority 15. Returns 0 if already in that state, else 1. */
+static int bcb_apply_unconfirm(unsigned char *record, int slot_idx)
+{
+    unsigned char orig_a = record[0x365], orig_b = record[0x366];
+    bcb_apply_activate(record, slot_idx);
+    return (record[0x365] != orig_a || record[0x366] != orig_b) ? 1 : 0;
+}
+
+static int bcb_page_is_ff(const unsigned char *p, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+        if (p[i] != 0xff)
+            return 0;
+    return 1;
+}
+
+/* Atomically commit an updated BCB eraseblock `rec` to `spare`, verify the
+ * full eraseblock + ECC, and only then retire `valid[]` block(s).
+ * Writes pages 1..N first and page 0 (carrying "\0ABB\1") LAST — and skips
+ * all-0xff pages — so on standard Amazon BCB records (page 0 only) the magic
+ * lands in a single atomic 4 KiB NAND page write. On any write/verify failure,
+ * erases `spare` so a partial wraparound write in block 0 can never shadow an
+ * older valid block at a higher index. */
+static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
+                         const unsigned char *rec, int spare,
+                         const int *valid, unsigned char *verify)
+{
+    uint32_t spare_off = (uint32_t)spare * mi->erasesize;
+    struct erase_info_user ei = { .start = spare_off, .length = mi->erasesize };
+    int rc = MTD_IOCTL(fd, MEMERASE, &ei);
+
+    /* Non-0xff pages > 0 first, then page 0 (magic) last. */
+    for (size_t off = mi->writesize; rc == 0 && off < mi->erasesize; off += mi->writesize) {
+        if (bcb_page_is_ff(rec + off, mi->writesize))
+            continue;
+        if (pwrite(fd, rec + off, mi->writesize,
+                   (off_t)(spare_off + off)) != (ssize_t)mi->writesize)
+            rc = -1;
+    }
+    if (rc == 0 && !bcb_page_is_ff(rec, mi->writesize)) {
+        if (pwrite(fd, rec, mi->writesize, (off_t)spare_off) != (ssize_t)mi->writesize)
+            rc = -1;
+    }
+
+    struct mtd_ecc_stats ecc_before, ecc_after;
+    int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
+    if (rc == 0 && (mtd_read_exact(fd, (off_t)spare_off, verify, mi->erasesize) != 0
+                    || memcmp(verify, rec, mi->erasesize) != 0
+                    || (have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
+                                     || ecc_after.failed > ecc_before.failed))))
+        rc = -1;
+
+    if (rc != 0) {
+        /* Clean up partial spare write (vital on wraparound when spare < chosen). */
+        (void)MTD_IOCTL(fd, MEMERASE, &ei);
+        return -1;
+    }
+
+    /* New block verified on flash: now retire old valid block(s). */
+    memset(verify, 0xff, mi->writesize);
+    unsigned char p0[4096];
+    for (int i = 0; i < 8; i++) {
+        if (!valid[i])
+            continue;
+        uint32_t old_off = (uint32_t)i * mi->erasesize;
+        struct erase_info_user oei = { .start = old_off, .length = mi->erasesize };
+        if (MTD_IOCTL(fd, MEMERASE, &oei) != 0
+            || mtd_read_exact(fd, (off_t)old_off, p0, sizeof p0) != 0
+            || memcmp(p0, verify, sizeof p0) != 0)
+            return -2;
+    }
+    return 0;
+}
+
+enum bcb_op { BCB_STATUS, BCB_ACTIVATE, BCB_SUCCESS, BCB_UNCONFIRM };
+
+static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
+{
+    char dev[32] = {0};
+    if (mtd_find_by_name(PROCMTD, "misc", dev, sizeof dev, NULL, NULL) != 0) {
+        if (!quiet) dprintf(2, "bcb: misc not found in %s\n", PROCMTD);
+        return 1;
+    }
+    int mutating = (op != BCB_STATUS);
+    int fd = open(dev, mutating ? O_RDWR : O_RDONLY);
+    if (fd < 0) {
+        if (!quiet) dprintf(2, "bcb: open %s: %s\n", dev, strerror(errno));
+        return 1;
+    }
+    struct mtd_info_user mi;
+    if (fd_is_mtd(fd, &mi) != 1 || mi.size != 2097152u
+        || mi.erasesize != 262144u || mi.writesize != 4096u) {
+        if (!quiet) dprintf(2, "bcb: unexpected misc MTD geometry\n");
+        close(fd);
+        return 1;
+    }
+    unsigned char *blocks = malloc(mi.size);
+    unsigned char *verify = malloc(mi.erasesize);
+    if (!blocks || !verify) {
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    int is_bad[8] = {0}, valid[8] = {0}, chosen = -1, spare = -1;
+    int io_err = 0;
+    struct mtd_ecc_stats ecc_before, ecc_after;
+    int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
+    for (int i = 0; i < 8; i++) {
+        loff_t bb = (loff_t)i * mi.erasesize;
+        int bad = MTD_IOCTL(fd, MEMGETBADBLOCK, &bb);
+        if (bad < 0) { io_err = 1; break; }
+        is_bad[i] = bad > 0;
+        if (!is_bad[i] && mtd_read_exact(fd, (off_t)bb,
+                blocks + (size_t)i * mi.erasesize, mi.erasesize) != 0) {
+            io_err = 1;
+            break;
+        }
+    }
+    if (!io_err && have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
+                                || ecc_after.failed > ecc_before.failed))
+        io_err = 1;
+    if (io_err || bcb_rr_scan_buf(blocks, mi.erasesize, is_bad, 8,
+                                  &chosen, valid, &spare) != 0) {
+        if (!quiet) dprintf(2, "bcb: no valid Amazon RR BCB found in %s\n", dev);
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    int valid_count = 0;
+    for (int i = 0; i < 8; i++)
+        valid_count += valid[i] ? 1 : 0;
+
+    unsigned char *rec = blocks + (size_t)chosen * mi.erasesize;
+    if (op == BCB_STATUS) {
+        unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
+        const char *act = pb > pa ? "b" : "a";
+        if (!quiet)
+            dprintf(1, "record_block=%d slot_a=%02x slot_b=%02x active=%s valid_count=%d\n",
+                    chosen, rec[0x365], rec[0x366], act, valid_count);
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 0;
+    }
+    if (valid_count != 1) {
+        if (!quiet)
+            dprintf(2, "bcb: refusing write with %d valid BCB blocks in misc\n",
+                    valid_count);
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    int changed = 1;
+    if (op == BCB_ACTIVATE) {
+        bcb_apply_activate(rec, slot_idx);
+    } else if (op == BCB_SUCCESS) {
+        changed = bcb_apply_success(rec, slot_idx);
+        if (changed < 0) {
+            if (!quiet) dprintf(2, "bcb: refusing to mark priority-0 slot %c successful\n",
+                                slot_idx ? 'b' : 'a');
+            free(blocks);
+            free(verify);
+            close(fd);
+            return 1;
+        }
+        if (changed == 0) {
+            unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
+            const char *act = pb > pa ? "b" : "a";
+            if (!quiet)
+                dprintf(1, "OK unchanged record_block=%d slot_a=%02x slot_b=%02x active=%s\n",
+                        chosen, rec[0x365], rec[0x366], act);
+            free(blocks);
+            free(verify);
+            close(fd);
+            return 0;
+        }
+    } else if (op == BCB_UNCONFIRM) {
+        changed = bcb_apply_unconfirm(rec, slot_idx);
+        if (changed == 0) {
+            unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
+            const char *act = pb > pa ? "b" : "a";
+            if (!quiet)
+                dprintf(1, "OK unchanged record_block=%d slot_a=%02x slot_b=%02x active=%s\n",
+                        chosen, rec[0x365], rec[0x366], act);
+            free(blocks);
+            free(verify);
+            close(fd);
+            return 0;
+        }
+    }
+    if (spare < 0) {
+        if (!quiet) dprintf(2, "bcb: no erased good spare block in misc\n");
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    int crc = bcb_commit_fd(fd, &mi, rec, spare, valid, verify);
+    if (crc == -1) {
+        if (!quiet) dprintf(2, "bcb: failed to write/verify new record on block %d; old retained\n",
+                            spare);
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    if (crc == -2) {
+        if (!quiet) dprintf(2, "bcb: warning: failed to retire old block after committing block %d\n",
+                            spare);
+        free(blocks);
+        free(verify);
+        close(fd);
+        return 1;
+    }
+    unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
+    const char *act = pb > pa ? "b" : "a";
+    if (!quiet)
+        dprintf(1, "OK record_block=%d slot_a=%02x slot_b=%02x active=%s\n",
+                spare, rec[0x365], rec[0x366], act);
+    free(blocks);
+    free(verify);
+    close(fd);
+    return 0;
+}
+
+static void bcb_mark_running_slot_successful(void)
+{
+    if (!is_nand_board())
+        return;
+    int slot = read_booted_slot();
+    if (slot < 0) {
+        netlog("bcb: unknown booted slot, cannot mark successful\n");
+        return;
+    }
+    int rc = bcb_exec(BCB_SUCCESS, slot, 1);
+    netlog("bcb: mark slot %c successful rc=%d\n", slot ? 'b' : 'a', rc);
+}
+
 static int tool_mtd_read(const char *part_name, const char *out_path)
 {
     if (strcmp(part_name, "boot_a") != 0 && strcmp(part_name, "boot_b") != 0) {
@@ -3562,8 +4013,14 @@ static int tool_mtd_read(const char *part_name, const char *out_path)
         dprintf(2, "mtd-read: open %s: %s\n", dev, strerror(errno));
         return 1;
     }
+    struct mtd_info_user mi;
+    if (fd_is_mtd(in, &mi) != 1) {
+        dprintf(2, "mtd-read: %s is not an MTD device\n", dev);
+        close(in);
+        return 1;
+    }
     long len = boot_image_len(in);
-    if (len <= 0) {
+    if (len < 4096) {
         dprintf(2, "mtd-read: %s (%s) does not hold an Android boot image\n",
                 part_name, dev);
         close(in);
@@ -3576,8 +4033,10 @@ static int tool_mtd_read(const char *part_name, const char *out_path)
         return 1;
     }
     int rc = boot_copy_to_fd(in, out, 0, len);
-    fsync(out);
-    close(out);
+    if (rc == 0 && fsync(out) != 0)
+        rc = -1;
+    if (close(out) != 0)
+        rc = -1;
     close(in);
     if (rc != 0) {
         unlink(out_path);
@@ -3596,18 +4055,13 @@ static int tool_mtd_write(const char *part_name, const char *src_path)
     }
     /* Safety lock: never overwrite the currently booted slot via --mtd-write.
      * In-place emOS OTA uses --boot-write instead. */
-    char cmdl[2048] = "";
-    int cfd = open(PROCCMDLINE, O_RDONLY);
-    ssize_t cn = (cfd >= 0) ? read(cfd, cmdl, sizeof cmdl - 1) : -1;
-    if (cfd >= 0)
-        close(cfd);
-    if (cn <= 0) {
-        dprintf(2, "mtd-write: cannot read %s to confirm active slot\n",
+    int slot = read_booted_slot();
+    if (slot < 0) {
+        dprintf(2, "mtd-write: cannot determine active slot from %s\n",
                 PROCCMDLINE);
         return 1;
     }
-    cmdl[cn] = 0;
-    const char *booted = cmdline_slot_is_b(cmdl) ? "boot_b" : "boot_a";
+    const char *booted = slot == 1 ? "boot_b" : "boot_a";
     if (strcmp(part_name, booted) == 0) {
         dprintf(2, "mtd-write: refusing to overwrite currently booted slot %s\n",
                 booted);
@@ -3619,8 +4073,11 @@ static int tool_mtd_write(const char *part_name, const char *src_path)
         return 1;
     }
     struct stat st;
-    if (fstat(in, &st) != 0 || st.st_size < 2048
-        || boot_image_len(in) != st.st_size) {
+    long img_len = (fstat(in, &st) == 0 && st.st_size >= 4096)
+                   ? boot_image_len(in) : -1;
+    /* Allow an exact Android boot image or one with an appended vendor
+     * signature block (<= 4096 bytes) when restoring a stock backup. */
+    if (img_len < 4096 || st.st_size < img_len || st.st_size > img_len + 4096) {
         dprintf(2, "mtd-write: %s is not one complete Android boot image\n",
                 src_path);
         close(in);
@@ -3638,7 +4095,14 @@ static int tool_mtd_write(const char *part_name, const char *src_path)
         close(in);
         return 1;
     }
-    int rc = boot_write_from_fd(out, in, st.st_size);
+    struct mtd_info_user mi;
+    if (fd_is_mtd(out, &mi) != 1) {
+        dprintf(2, "mtd-write: %s is not an MTD device\n", dev);
+        close(out);
+        close(in);
+        return 1;
+    }
+    int rc = boot_write_from_fd(out, in, (long)st.st_size);
     close(out);
     close(in);
     if (rc != 0) {
@@ -3649,132 +4113,330 @@ static int tool_mtd_write(const char *part_name, const char *src_path)
     return 0;
 }
 
-static int tool_bcb(const char *activate_slot)
+/* Bad-block-safe inspection of boot_a and boot_b for the provisioning wizard. */
+static int tool_mtd_slot_info(void)
 {
-    char dev[32] = {0};
-    if (mtd_find_by_name(PROCMTD, "misc", dev, sizeof dev, NULL, NULL) != 0) {
-        dprintf(2, "bcb: misc not found in %s\n", PROCMTD);
+    static const char *const names[2] = { "boot_a", "boot_b" };
+    static const char slots[2] = { 'a', 'b' };
+    for (int i = 0; i < 2; i++) {
+        char dev[32] = {0};
+        unsigned long sz = 0;
+        if (mtd_find_by_name(PROCMTD, names[i], dev, sizeof dev, &sz, NULL) != 0) {
+            dprintf(1, "SLOT %c absent\n", slots[i]);
+            continue;
+        }
+        dprintf(1, "MTD_SIZE %c %lu\n", slots[i], sz);
+        int fd = open(dev, O_RDONLY);
+        if (fd < 0) {
+            dprintf(1, "SLOT %c empty %s\n", slots[i], dev);
+            continue;
+        }
+        struct mtd_info_user mi;
+        unsigned char hdr[576];
+        if (fd_is_mtd(fd, &mi) != 1
+            || boot_pread_fd(fd, 0, hdr, sizeof hdr) != (ssize_t)sizeof hdr
+            || memcmp(hdr, "ANDROID!", 8) != 0) {
+            close(fd);
+            dprintf(1, "SLOT %c empty %s\n", slots[i], dev);
+            continue;
+        }
+        close(fd);
+        char cmd[513];
+        memcpy(cmd, hdr + 64, 512);
+        cmd[512] = 0;
+        int ours = strstr(cmd, "emos.system=") != NULL
+                || strstr(cmd, "ramoops.mem_address=0x44400000") != NULL
+                || strstr(cmd, "initrd=0x44000000,") != NULL;
+        dprintf(1, "SLOT %c %s %s\n", slots[i], ours ? "ours" : "stock", dev);
+    }
+    return 0;
+}
+
+/* Find UBI volume named `vol_name` (e.g. "system_b") in /sys/class/ubi. */
+static int ubi_find_volume(const char *vol_name, unsigned *ubi_num, unsigned *vol_id)
+{
+    DIR *d = opendir("/sys/class/ubi");
+    if (!d)
+        return -1;
+    struct dirent *de;
+    int found = -1;
+    while ((de = readdir(d))) {
+        unsigned u = 0, v = 0;
+        if (sscanf(de->d_name, "ubi%u_%u", &u, &v) != 2)
+            continue;
+        char path[320], buf[64] = {0};
+        snprintf(path, sizeof path, "/sys/class/ubi/%s/name", de->d_name);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0)
+            continue;
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        buf[n] = 0;
+        buf[strcspn(buf, "\r\n")] = 0;
+        if (strcmp(buf, vol_name) == 0) {
+            *ubi_num = u;
+            *vol_id = v;
+            found = 0;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+static void check_system_prop(const char *prop_path, const char *key,
+                              char *out, size_t outsz)
+{
+    out[0] = 0;
+    FILE *f = fopen(prop_path, "r");
+    if (!f)
+        return;
+    char line[256];
+    size_t klen = strlen(key);
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, key, klen) == 0 && line[klen] == '=') {
+            char *v = line + klen + 1;
+            v[strcspn(v, "\r\n")] = 0;
+            snprintf(out, outsz, "%s", v);
+            break;
+        }
+    }
+    fclose(f);
+}
+
+/* Read-only validation of crumpet's UBI SquashFS system_a or system_b volume.
+ * When the requested slot is the currently booted slot, inspects /system
+ * directly; when it is the inactive target slot, temporarily attaches a
+ * read-only ubiblock, mounts SquashFS read-only on a private dir, reads
+ * build.prop + required files, and cleanly unmounts and removes any resources
+ * it created. */
+static int tool_check_system(const char *slot_arg, int nfiles, char **files)
+{
+    if (!slot_arg || (strcmp(slot_arg, "a") != 0 && strcmp(slot_arg, "b") != 0)) {
+        dprintf(2, "check-system: expected slot a or b\n");
         return 1;
     }
+    static char *default_files[] = {
+        "bin/sh",
+        "bin/linker",
+        "lib/modules/wlan_mt76x8_sdio_prealloc.ko",
+        "lib/modules/wlan_mt76x8_sdio.ko",
+    };
+    if (nfiles <= 0) {
+        files = default_files;
+        nfiles = (int)(sizeof default_files / sizeof default_files[0]);
+    }
+
+    char x = slot_arg[0];
+    int want = (x == 'b') ? 1 : 0;
+    int booted = read_booted_slot();
+
+    char mnt[96] = {0};
+    char tmp_blk[96] = {0};
+    char ubi_dev[64] = {0};
+    int did_mount = 0, created_ubiblk = 0;
+    const char *root = NULL;
+
+    if (booted == want && access("/system/build.prop", R_OK) == 0) {
+        dprintf(1, "SYS_%c_node=/system\n", x);
+        dprintf(1, "SYS_%c_mount=ok\n", x);
+        dprintf(1, "SYS_%c_layout=nested\n", x);
+        root = "/system";
+    } else {
+        char vol_name[16];
+        snprintf(vol_name, sizeof vol_name, "system_%c", x);
+        unsigned u = 0, v = 0;
+        if (ubi_find_volume(vol_name, &u, &v) != 0) {
+            dprintf(1, "SYS_%c_node=\n", x);
+            return 0;
+        }
+        snprintf(ubi_dev, sizeof ubi_dev, "/dev/ubi%u_%u", u, v);
+        char blk[96] = {0};
+        char cand1[64], cand2[64];
+        snprintf(cand1, sizeof cand1, "/dev/block/ubiblock%u_%u", u, v);
+        snprintf(cand2, sizeof cand2, "/dev/ubiblock%u_%u", u, v);
+        if (access(cand1, F_OK) == 0) {
+            snprintf(blk, sizeof blk, "%s", cand1);
+        } else if (access(cand2, F_OK) == 0) {
+            snprintf(blk, sizeof blk, "%s", cand2);
+        } else {
+            int ufd = open(ubi_dev, O_RDONLY);
+            if (ufd < 0) {
+                dprintf(1, "SYS_%c_node=%s\nSYS_%c_mount=fail\n", x, ubi_dev, x);
+                return 0;
+            }
+            struct ubi_blkcreate_req bcreq;
+            memset(&bcreq, 0, sizeof bcreq);
+            if (ioctl(ufd, UBI_IOCVOLCRBLK, &bcreq) == 0) {
+                created_ubiblk = 1;
+            } else if (errno != EEXIST) {
+                close(ufd);
+                dprintf(1, "SYS_%c_node=%s\nSYS_%c_mount=fail\n", x, ubi_dev, x);
+                return 0;
+            }
+            close(ufd);
+            /* On Mode-3 Android /data/local/tmp exists; on emOS /tmp exists. */
+            const char *tmpdir = access("/data/local/tmp", W_OK) == 0
+                               ? "/data/local/tmp" : "/tmp";
+            for (int tries = 0; tries < 20; tries++) {
+                if (access(cand1, F_OK) == 0) {
+                    snprintf(blk, sizeof blk, "%s", cand1);
+                    break;
+                }
+                if (access(cand2, F_OK) == 0) {
+                    snprintf(blk, sizeof blk, "%s", cand2);
+                    break;
+                }
+                usleep(50000);
+            }
+            if (!blk[0]) {
+                /* Fallback when ueventd is absent (emOS) or skips ubiblock:
+                 * read major:minor from /sys/block/ubiblockU_V/dev and create
+                 * a private temporary block node. */
+                char devsys[96], mm[32] = {0};
+                snprintf(devsys, sizeof devsys, "/sys/block/ubiblock%u_%u/dev", u, v);
+                int dfd = open(devsys, O_RDONLY);
+                if (dfd >= 0) {
+                    ssize_t dn = read(dfd, mm, sizeof mm - 1);
+                    close(dfd);
+                    unsigned maj = 0, min = 0;
+                    if (dn > 0 && sscanf(mm, "%u:%u", &maj, &min) == 2) {
+                        snprintf(tmp_blk, sizeof tmp_blk,
+                                 "%s/em_ubiblk_%u_%u_%ld",
+                                 tmpdir, u, v, (long)getpid());
+                        unlink(tmp_blk);
+                        if (mknod(tmp_blk, S_IFBLK | 0600, makedev(maj, min)) == 0)
+                            snprintf(blk, sizeof blk, "%s", tmp_blk);
+                        else
+                            tmp_blk[0] = 0;
+                    }
+                }
+            }
+        }
+        dprintf(1, "SYS_%c_node=%s\n", x, blk[0] ? blk : cand1);
+        if (!blk[0]) {
+            dprintf(1, "SYS_%c_mount=fail\n", x);
+            goto cleanup;
+        }
+        const char *mntbase = access("/data/local/tmp", W_OK) == 0
+                            ? "/data/local/tmp" : "/tmp";
+        snprintf(mnt, sizeof mnt, "%s/em_syschk_%c_%ld",
+                 mntbase, x, (long)getpid());
+        mkdir(mnt, 0700);
+        if (mount(blk, mnt, "squashfs", MS_RDONLY, NULL) != 0) {
+            dprintf(1, "SYS_%c_mount=fail\n", x);
+            rmdir(mnt);
+            mnt[0] = 0;
+            goto cleanup;
+        }
+        did_mount = 1;
+        dprintf(1, "SYS_%c_mount=ok\n", x);
+        char nested_bp[160], root_bp[160];
+        snprintf(nested_bp, sizeof nested_bp, "%s/system/build.prop", mnt);
+        snprintf(root_bp, sizeof root_bp, "%s/build.prop", mnt);
+        static char nested_root[128];
+        if (access(nested_bp, R_OK) == 0) {
+            dprintf(1, "SYS_%c_layout=nested\n", x);
+            snprintf(nested_root, sizeof nested_root, "%s/system", mnt);
+            root = nested_root;
+        } else if (access(root_bp, R_OK) == 0) {
+            dprintf(1, "SYS_%c_layout=root\n", x);
+            root = mnt;
+        } else {
+            dprintf(1, "SYS_%c_layout=none\n", x);
+            root = mnt;
+        }
+    }
+
+    if (root) {
+        char bp[192], val[128];
+        snprintf(bp, sizeof bp, "%s/build.prop", root);
+        check_system_prop(bp, "ro.build.version.release", val, sizeof val);
+        dprintf(1, "SYS_%c_release=%s\n", x, val);
+        check_system_prop(bp, "ro.build.version.name", val, sizeof val);
+        dprintf(1, "SYS_%c_name=%s\n", x, val);
+        check_system_prop(bp, "ro.build.version.incremental", val, sizeof val);
+        dprintf(1, "SYS_%c_incremental=%s\n", x, val);
+        for (int i = 0; i < nfiles; i++) {
+            const char *f = files[i];
+            if (!f || !f[0] || f[0] == '/' || strstr(f, ".."))
+                continue;
+            char fp[256];
+            struct stat st;
+            snprintf(fp, sizeof fp, "%s/%s", root, f);
+            int ok = (stat(fp, &st) == 0 && st.st_size > 0);
+            dprintf(1, "FILE_%c %s %s\n", x, f, ok ? "yes" : "no");
+        }
+    }
+
+cleanup:
+    if (did_mount && mnt[0]) {
+        if (umount(mnt) != 0)
+            umount2(mnt, MNT_DETACH);
+        rmdir(mnt);
+    }
+    if (tmp_blk[0])
+        unlink(tmp_blk);
+    if (created_ubiblk && ubi_dev[0]) {
+        int ufd = open(ubi_dev, O_RDONLY);
+        if (ufd >= 0) {
+            (void)ioctl(ufd, UBI_IOCVOLRMBLK, NULL);
+            close(ufd);
+        }
+    }
+    return 0;
+}
+
+static int tool_bcb_arg(enum bcb_op op, const char *slot_arg)
+{
     int slot_idx = -1;
-    if (activate_slot) {
-        if (!strcmp(activate_slot, "a"))
+    if (op == BCB_ACTIVATE) {
+        if (!slot_arg) {
+            dprintf(2, "bcb: expected slot a or b\n");
+            return 1;
+        }
+        if (!strcmp(slot_arg, "a"))
             slot_idx = 0;
-        else if (!strcmp(activate_slot, "b"))
+        else if (!strcmp(slot_arg, "b"))
             slot_idx = 1;
         else {
             dprintf(2, "bcb: expected slot a or b\n");
             return 1;
         }
-    }
-    int fd = open(dev, activate_slot ? O_RDWR : O_RDONLY);
-    if (fd < 0) {
-        dprintf(2, "bcb: open %s: %s\n", dev, strerror(errno));
-        return 1;
-    }
-    struct mtd_info_user mi;
-    if (!fd_is_mtd(fd, &mi) || mi.size != 2097152u
-        || mi.erasesize != 262144u || mi.writesize != 4096u) {
-        dprintf(2, "bcb: unexpected misc MTD geometry\n");
-        close(fd);
-        return 1;
-    }
-    unsigned char *blocks = malloc(mi.size);
-    unsigned char *verify = malloc(mi.erasesize);
-    if (!blocks || !verify) {
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 1;
-    }
-    int is_bad[8] = {0}, valid[8] = {0}, chosen = -1, spare = -1;
-    int io_err = 0;
-    for (int i = 0; i < 8; i++) {
-        loff_t bb = (loff_t)i * mi.erasesize;
-        int bad = ioctl(fd, MEMGETBADBLOCK, &bb);
-        if (bad < 0) { io_err = 1; break; }
-        is_bad[i] = bad > 0;
-        if (!is_bad[i] && mtd_read_exact(fd, (off_t)bb,
-                blocks + (size_t)i * mi.erasesize, mi.erasesize) != 0) {
-            io_err = 1;
-            break;
-        }
-    }
-    if (io_err || bcb_rr_scan_buf(blocks, mi.erasesize, is_bad, 8,
-                                  &chosen, valid, &spare) != 0) {
-        dprintf(2, "bcb: no valid Amazon RR BCB found in %s\n", dev);
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 1;
-    }
-    unsigned char *rec = blocks + (size_t)chosen * mi.erasesize;
-    if (!activate_slot) {
-        unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
-        const char *act = pb > pa ? "b" : "a";
-        dprintf(1, "record_block=%d slot_a=%02x slot_b=%02x active=%s\n",
-                chosen, rec[0x365], rec[0x366], act);
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 0;
-    }
-    if (spare < 0) {
-        dprintf(2, "bcb: no erased good spare block in misc\n");
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 1;
-    }
-    bcb_apply_activate(rec, slot_idx);
-    uint32_t spare_off = (uint32_t)spare * mi.erasesize;
-    struct erase_info_user ei = { .start = spare_off, .length = mi.erasesize };
-    int rc = ioctl(fd, MEMERASE, &ei);
-    for (size_t off = 0; rc == 0 && off < mi.erasesize; off += mi.writesize) {
-        if (pwrite(fd, rec + off, mi.writesize,
-                   (off_t)(spare_off + off)) != (ssize_t)mi.writesize)
-            rc = -1;
-    }
-    if (rc == 0 && (mtd_read_exact(fd, (off_t)spare_off, verify, mi.erasesize) != 0
-                    || memcmp(verify, rec, mi.erasesize) != 0))
-        rc = -1;
-    if (rc != 0) {
-        dprintf(2, "bcb: failed to write/verify new record on block %d; old retained\n",
-                spare);
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 1;
-    }
-    /* New block verified on flash: now retire old valid block(s). */
-    memset(verify, 0xff, mi.writesize);
-    unsigned char p0[4096];
-    for (int i = 0; i < 8; i++) {
-        if (!valid[i])
-            continue;
-        uint32_t old_off = (uint32_t)i * mi.erasesize;
-        struct erase_info_user oei = { .start = old_off, .length = mi.erasesize };
-        if (ioctl(fd, MEMERASE, &oei) != 0
-            || mtd_read_exact(fd, (off_t)old_off, p0, sizeof p0) != 0
-            || memcmp(p0, verify, sizeof p0) != 0) {
-            dprintf(2, "bcb: warning: failed to retire old block %d\n", i);
-            free(blocks);
-            free(verify);
-            close(fd);
+    } else if (op == BCB_SUCCESS || op == BCB_UNCONFIRM) {
+        slot_idx = read_booted_slot();
+        if (slot_idx < 0) {
+            dprintf(2, "bcb: cannot determine active slot from %s\n", PROCCMDLINE);
             return 1;
         }
     }
-    dprintf(1, "OK record_block=%d slot_a=%02x slot_b=%02x active=%s\n",
-            spare, rec[0x365], rec[0x366], activate_slot);
-    free(blocks);
-    free(verify);
-    close(fd);
-    return 0;
+    return bcb_exec(op, slot_idx, 0);
 }
 
 static int tool_main(int argc, char **argv)
 {
-    if (argc >= 2 && !strcmp(argv[1], "--boot-info"))
+    if (argc > 1 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
+        dprintf(1, "usage: %s [mode]    (default: recovery)\n"
+                   "       %s --boot-info\n"
+                   "       %s --boot-read <skip_2k> <count_2k>\n"
+                   "       %s --boot-write <boot.img>\n"
+                   "       %s --mtd-read <boot_a|boot_b> <out.img>\n"
+                   "       %s --mtd-write <boot_a|boot_b> <in.img>\n"
+                   "       %s --mtd-slot-info\n"
+                   "       %s --check-system <a|b> [relpath...]\n"
+                   "       %s --bcb-status\n"
+                   "       %s --bcb-activate <a|b>\n"
+                   "       %s --bcb-success\n"
+                   "       %s --bcb-unconfirm\n"
+                   "reboots into the named boot mode; \"recovery\" is TWRP\n",
+                argv[0], argv[0], argv[0], argv[0],
+                argv[0], argv[0], argv[0], argv[0],
+                argv[0], argv[0], argv[0], argv[0]);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--boot-info"))
         return tool_boot_info();
     if (argc == 4 && !strcmp(argv[1], "--boot-read"))
         return tool_boot_read(argv[2], argv[3]);
@@ -3784,27 +4446,27 @@ static int tool_main(int argc, char **argv)
         return tool_mtd_read(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "--mtd-write"))
         return tool_mtd_write(argv[2], argv[3]);
+    if (argc == 2 && !strcmp(argv[1], "--mtd-slot-info"))
+        return tool_mtd_slot_info();
+    if (argc >= 3 && !strcmp(argv[1], "--check-system"))
+        return tool_check_system(argv[2], argc - 3, argv + 3);
     if (argc == 2 && !strcmp(argv[1], "--bcb-status"))
-        return tool_bcb(NULL);
+        return tool_bcb_arg(BCB_STATUS, NULL);
     if (argc == 3 && !strcmp(argv[1], "--bcb-activate"))
-        return tool_bcb(argv[2]);
+        return tool_bcb_arg(BCB_ACTIVATE, argv[2]);
+    if (argc == 2 && !strcmp(argv[1], "--bcb-success"))
+        return tool_bcb_arg(BCB_SUCCESS, NULL);
+    if (argc == 2 && !strcmp(argv[1], "--bcb-unconfirm"))
+        return tool_bcb_arg(BCB_UNCONFIRM, NULL);
+
+    /* Never pass an unrecognized or malformed flag to reboot_into(). */
+    if (argc > 1 && argv[1][0] == '-') {
+        dprintf(2, "%s: unknown option or wrong argument count: %s (try --help)\n",
+                argv[0], argv[1]);
+        return 2;
+    }
 
     const char *mode = (argc > 1) ? argv[1] : "recovery";
-
-    if (argc > 1 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
-        dprintf(1, "usage: %s [mode]    (default: recovery)\n"
-                   "       %s --boot-info\n"
-                   "       %s --boot-read <skip_2k> <count_2k>\n"
-                   "       %s --boot-write <boot.img>\n"
-                   "       %s --mtd-read <boot_a|boot_b> <out.img>\n"
-                   "       %s --mtd-write <boot_a|boot_b> <in.img>\n"
-                   "       %s --bcb-status\n"
-                   "       %s --bcb-activate <a|b>\n"
-                   "reboots into the named boot mode; \"recovery\" is TWRP\n",
-                argv[0], argv[0], argv[0], argv[0],
-                argv[0], argv[0], argv[0], argv[0]);
-        return 0;
-    }
 
     dprintf(1, "rebooting into \"%s\"...\n", mode);
     reboot_into(mode);
@@ -3862,7 +4524,7 @@ int main(int argc, char **argv)
     /* Which partition, from the stamp the packer put on our own cmdline --
      * see cmdline_system_part(). Read here rather than at the top of main so
      * the number appears in the stage line beside the mount it explains. */
-    char cmdl[2048] = "";
+    char cmdl[4096] = "";
     int cfd = open("/proc/cmdline", O_RDONLY);
     if (cfd >= 0) {
         ssize_t cn = read(cfd, cmdl, sizeof cmdl - 1);
@@ -3877,20 +4539,25 @@ int main(int argc, char **argv)
         /* Crumpet (SLC NAND): kernel cmdline carries
          * ubi.mtd=userdata,... ubi.block=1,<slot> and androidboot.slot_suffix=_a|_b.
          * system_a is ubiblock1_0, system_b is ubiblock1_1 (both SquashFS). */
-        int vol = cmdline_slot_is_b(cmdl) ? 1 : 0;
-        snprintf(sysdev, sizeof sysdev, "/dev/block/ubiblock1_%d", vol);
-        for (int tries = 0; tries < 100 && access(sysdev, F_OK) != 0; tries++) {
-            char alt[64];
-            snprintf(alt, sizeof alt, "/dev/ubiblock1_%d", vol);
-            if (access(alt, F_OK) == 0) {
-                snprintf(sysdev, sizeof sysdev, "%s", alt);
-                break;
+        int vol = cmdline_slot(cmdl);
+        if (vol < 0) {
+            note("stage=mount_system unknown slot_suffix on NAND\n");
+            sysp = -1;
+        } else {
+            snprintf(sysdev, sizeof sysdev, "/dev/block/ubiblock1_%d", vol);
+            for (int tries = 0; tries < 100 && access(sysdev, F_OK) != 0; tries++) {
+                char alt[64];
+                snprintf(alt, sizeof alt, "/dev/ubiblock1_%d", vol);
+                if (access(alt, F_OK) == 0) {
+                    snprintf(sysdev, sizeof sysdev, "%s", alt);
+                    break;
+                }
+                mknodes();
+                usleep(50000);
             }
-            mknodes();
-            usleep(50000);
+            r = mount(sysdev, "/system", "squashfs", MS_RDONLY, NULL);
+            sysp = vol;
         }
-        r = mount(sysdev, "/system", "squashfs", MS_RDONLY, NULL);
-        sysp = vol;
     } else {
         snprintf(sysdev, sizeof sysdev, "/dev/block/mmcblk0p%d", sysp);
         r = mount(sysdev, "/system", "ext4", MS_RDONLY, NULL);

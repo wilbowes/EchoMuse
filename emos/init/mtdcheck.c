@@ -1,16 +1,114 @@
 /* Prove init.c's SLC NAND / MTD helpers parse /proc/mtd and slot_suffix
- * cleanly and read/write boot images intact.
+ * cleanly, handle bad blocks, ECC errors, capacity limits, BCB wraparound,
+ * and read/write boot images intact using a fake MTD ioctl double.
  *
  * init.c is included whole, as trialcheck.c and serialcheck.c do, so this
  * drives the real functions rather than copies.
  *
  *   cc -O2 -Wall -Wextra -o mtdcheck mtdcheck.c && ./mtdcheck
  */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
+#include <mtd/mtd-user.h>
 
+/* ── Fake MTD ioctl double ───────────────────────────────────────────────────
+ *
+ * Simulates an SLC NAND MTD partition backed by a regular temp file:
+ *   - MEMGETINFO: returns configured size, erasesize, writesize (or bad geom)
+ *   - MEMGETBADBLOCK: returns per-block bad-block bitmap
+ *   - MEMERASE: fills the eraseblock in the backing file with 0xFF (or fails)
+ *   - ECCGETSTATS: reports configurable uncorrectable ECC failure counter
+ */
+struct fake_mtd {
+    int fd;
+    uint32_t size;
+    uint32_t erasesize;
+    uint32_t writesize;
+    unsigned bad_mask;
+    unsigned erase_fail_mask;
+    int erase_count;
+    int ecc_failed;
+    int ecc_bump_on_call;
+    int info_err;
+};
+
+static struct fake_mtd g_mtd = { .fd = -1 };
+
+static int fake_mtd_ioctl(int fd, unsigned long req, ...)
+{
+    va_list ap;
+    va_start(ap, req);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+
+    if (fd < 0 || fd != g_mtd.fd) {
+        errno = ENOTTY;
+        return -1;
+    }
+    if (req == MEMGETINFO) {
+        if (g_mtd.info_err) {
+            errno = EIO;
+            return -1;
+        }
+        struct mtd_info_user *mi = arg;
+        memset(mi, 0, sizeof *mi);
+        mi->type = MTD_NANDFLASH;
+        mi->size = g_mtd.size;
+        mi->erasesize = g_mtd.erasesize;
+        mi->writesize = g_mtd.writesize;
+        return 0;
+    }
+    if (req == MEMGETBADBLOCK) {
+        loff_t off = *(loff_t *)arg;
+        if (off < 0 || (uint64_t)off >= g_mtd.size) {
+            errno = EINVAL;
+            return -1;
+        }
+        unsigned blk = (unsigned)(off / g_mtd.erasesize);
+        return (blk < 32 && ((g_mtd.bad_mask >> blk) & 1u)) ? 1 : 0;
+    }
+    if (req == MEMERASE) {
+        struct erase_info_user *ei = arg;
+        unsigned blk = ei->start / g_mtd.erasesize;
+        if (blk < 32 && ((g_mtd.erase_fail_mask >> blk) & 1u)) {
+            errno = EIO;
+            return -1;
+        }
+        unsigned char *ff = malloc(ei->length);
+        if (!ff) {
+            errno = ENOMEM;
+            return -1;
+        }
+        memset(ff, 0xff, ei->length);
+        ssize_t w = pwrite(fd, ff, ei->length, (off_t)ei->start);
+        free(ff);
+        if (w != (ssize_t)ei->length) {
+            errno = EIO;
+            return -1;
+        }
+        g_mtd.erase_count++;
+        return 0;
+    }
+    if (req == ECCGETSTATS) {
+        struct mtd_ecc_stats *st = arg;
+        memset(st, 0, sizeof *st);
+        if (g_mtd.ecc_bump_on_call > 0 && --g_mtd.ecc_bump_on_call == 0)
+            g_mtd.ecc_failed++;
+        st->failed = (uint32_t)g_mtd.ecc_failed;
+        return 0;
+    }
+    errno = ENOTTY;
+    return -1;
+}
+
+#define MTD_IOCTL   fake_mtd_ioctl
 #define LEDDIR      "/tmp/emos-mtdcheck"
 #define BOOTDEV     "/tmp/emos-mtdcheck.boot"
 #define GOODIMG     "/tmp/emos-mtdcheck.good"
@@ -18,6 +116,7 @@
 #define TRIALMARK   "/tmp/emos-mtdcheck.pending"
 #define ROLLBACKREC "/tmp/emos-mtdcheck.rollback"
 #define PROCMTD     "/tmp/emos-mtdcheck.procmtd"
+#define PROCCMDLINE "/tmp/emos-mtdcheck.cmdline"
 #define main        init_main_unused
 
 #include "init.c"
@@ -44,7 +143,7 @@ static void write_synthetic_boot(const char *path, unsigned char fill,
     memset(img, fill, sizeof img);
     memset(img, 0, 2048);
     memcpy(img, "ANDROID!", 8);
-    unsigned ksz = 2000, rsz = 1500, ssz = 0, ps = 2048;
+    uint32_t ksz = 2000, rsz = 1500, ssz = 0, ps = 2048;
     memcpy(img + 8,  &ksz, 4);
     memcpy(img + 16, &rsz, 4);
     memcpy(img + 24, &ssz, 4);
@@ -56,23 +155,63 @@ static void write_synthetic_boot(const char *path, unsigned char fill,
     fclose(f);
 }
 
+static int make_fake_mtd_file(const char *path, uint32_t size,
+                              uint32_t erasesize, uint32_t writesize)
+{
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    unsigned char *ff = malloc(size);
+    memset(ff, 0xff, size);
+    (void)pwrite(fd, ff, size, 0);
+    free(ff);
+    memset(&g_mtd, 0, sizeof g_mtd);
+    g_mtd.fd = fd;
+    g_mtd.size = size;
+    g_mtd.erasesize = erasesize;
+    g_mtd.writesize = writesize;
+    return fd;
+}
+
 int main(void)
 {
-    /* 1. cmdline_slot_is_b: exact token-boundary matching. */
-    check("slot_suffix=_b is slot B",
-          cmdline_slot_is_b("ro androidboot.slot_suffix=_b rootwait") == 1);
-    check("slot_suffix=_b at start",
-          cmdline_slot_is_b("androidboot.slot_suffix=_b") == 1);
-    check("slot_suffix=_b with trailing newline",
-          cmdline_slot_is_b("ro androidboot.slot_suffix=_b\n") == 1);
-    check("slot_suffix=_a is slot A",
-          cmdline_slot_is_b("ro androidboot.slot_suffix=_a rootwait") == 0);
-    check("absent slot_suffix defaults to slot A",
-          cmdline_slot_is_b("ro rootwait") == 0);
-    check("prefixed key is ignored",
-          cmdline_slot_is_b("ro xandroidboot.slot_suffix=_b") == 0);
-    check("suffix _b2 is not _b",
-          cmdline_slot_is_b("ro androidboot.slot_suffix=_b2") == 0);
+    /* 1. cmdline_slot: strict fail-closed token-boundary matching. */
+    check("cmdline_slot _a -> 0",
+          cmdline_slot("ro androidboot.slot_suffix=_a rootwait") == 0);
+    check("cmdline_slot _b -> 1",
+          cmdline_slot("ro androidboot.slot_suffix=_b rootwait") == 1);
+    check("cmdline_slot absent -> -1 (fail closed)",
+          cmdline_slot("ro rootwait") == -1);
+    check("cmdline_slot malformed _c -> -1",
+          cmdline_slot("ro androidboot.slot_suffix=_c") == -1);
+    check("cmdline_slot _b at start",
+          cmdline_slot("androidboot.slot_suffix=_b") == 1);
+    check("cmdline_slot _b with trailing newline",
+          cmdline_slot("ro androidboot.slot_suffix=_b\n") == 1);
+    check("prefixed key is ignored (-1)",
+          cmdline_slot("ro xandroidboot.slot_suffix=_b") == -1);
+    check("suffix _b2 is rejected (-1)",
+          cmdline_slot("ro androidboot.slot_suffix=_b2") == -1);
+
+    /* read_booted_slot: valid, missing, and >4095 truncation refusal. */
+    {
+        FILE *f = fopen(PROCCMDLINE, "w");
+        fputs("console=tty0 androidboot.slot_suffix=_b\n", f);
+        fclose(f);
+        check("read_booted_slot reads _b", read_booted_slot() == 1);
+
+        f = fopen(PROCCMDLINE, "w");
+        fputs("console=tty0 rootwait\n", f);
+        fclose(f);
+        check("read_booted_slot fails closed without slot_suffix",
+              read_booted_slot() == -1);
+
+        f = fopen(PROCCMDLINE, "w");
+        for (int i = 0; i < 4200; i++) fputc('x', f);
+        fputs(" androidboot.slot_suffix=_a\n", f);
+        fclose(f);
+        check("read_booted_slot fails closed on truncated cmdline",
+              read_booted_slot() == -1);
+        unlink(PROCCMDLINE);
+    }
 
     /* 2. mtd_find_by_name against a real Crumpet /proc/mtd table. */
     {
@@ -110,7 +249,36 @@ int main(void)
         unlink(PROCMTD);
     }
 
-    /* 3. boot_image_len, promote_good, boot_write_from_fd round-trip on files. */
+    /* 3. boot_image_len: 64-bit overflow and zero-kernel rejection. */
+    {
+        const char *bad_path = "/tmp/emos-mtdcheck.badhdr";
+        unsigned char h[64];
+        memset(h, 0, sizeof h);
+        memcpy(h, "ANDROID!", 8);
+        uint32_t ps = 2048;
+        memcpy(h + 36, &ps, 4);
+        /* ksz == 0 yields header-only 2048 (rejected by >=4096 write/read gates). */
+        FILE *f = fopen(bad_path, "wb");
+        fwrite(h, 1, sizeof h, f);
+        fclose(f);
+        int fd = open(bad_path, O_RDONLY);
+        check("boot_image_len returns 2048 for header-only image",
+              boot_image_len(fd) == 2048);
+        close(fd);
+
+        /* 32-bit wraparound ksz=0xfffffc00 must be rejected (64-bit check). */
+        uint32_t big = 0xfffffc00u;
+        memcpy(h + 8, &big, 4);
+        f = fopen(bad_path, "wb");
+        fwrite(h, 1, sizeof h, f);
+        fclose(f);
+        fd = open(bad_path, O_RDONLY);
+        check("boot_image_len rejects overflowing ksz", boot_image_len(fd) == -1);
+        close(fd);
+        unlink(bad_path);
+    }
+
+    /* 4. boot_image_len, promote_good, boot_write_from_fd round-trip on files. */
     {
         write_synthetic_boot(BOOTDEV, 0xaa, 0x10);
         unlink(GOODIMG);
@@ -121,8 +289,6 @@ int main(void)
               && image_id_hex(GOODIMG, id_good) == 0
               && strcmp(id_dev, id_good) == 0);
 
-        /* Overwrite BOOTDEV with a second image, then verify boot_write_from_fd
-         * restores GOODIMG byte-for-byte. */
         write_synthetic_boot(BOOTDEV, 0x55, 0x40);
         check("overwritten BOOTDEV has a different id",
               image_id_hex(BOOTDEV, id_dev) == 0 && strcmp(id_dev, id_good) != 0);
@@ -142,19 +308,90 @@ int main(void)
         unlink(GOODIMG);
     }
 
-    /* 4. Amazon rolling BCB scanner and slot activation logic. */
+    /* 5. Real MTD read/write paths via fake-MTD ioctl double:
+     *    bad-block skipping, capacity exhaustion, ECC failure, erase error. */
+    {
+        const char *mtd_path = "/tmp/emos-mtdcheck.fakemtd";
+        const char *src_path = "/tmp/emos-mtdcheck.srcimg";
+        const uint32_t esz = 16384, wsz = 4096; /* 4 blocks = 64 KiB */
+        /* 36 KiB image spanning > 2 eraseblocks so bad block 1 is skipped. */
+        const size_t img_len = 36864;
+        unsigned char *src = malloc(img_len);
+        for (size_t i = 0; i < img_len; i++)
+            src[i] = (unsigned char)((i * 37u + 13u) & 0xff);
+        FILE *f = fopen(src_path, "wb");
+        fwrite(src, 1, img_len, f);
+        fclose(f);
+
+        int mfd = make_fake_mtd_file(mtd_path, 4 * esz, esz, wsz);
+        g_mtd.bad_mask = (1u << 1); /* block 1 is bad! */
+
+        int ifd = open(src_path, O_RDONLY);
+        int wrc = boot_write_from_fd(mfd, ifd, (long)img_len);
+        check("fake-MTD write succeeds across bad block 1",
+              wrc == 0 && g_mtd.erase_count == 3);
+
+        /* Verify block 1 was never touched (still all 0xFF). */
+        unsigned char blk1[16384];
+        (void)pread(mfd, blk1, sizeof blk1, esz);
+        int blk1_untouched = 1;
+        for (size_t i = 0; i < sizeof blk1; i++)
+            if (blk1[i] != 0xff) { blk1_untouched = 0; break; }
+        check("fake-MTD bad block 1 remained untouched", blk1_untouched);
+
+        /* Logical readback must skip block 1 and match src byte-for-byte. */
+        unsigned char *got = malloc(img_len);
+        ssize_t rrc = boot_pread_fd(mfd, 0, got, img_len);
+        check("fake-MTD bad-block-skipping readback matches byte-for-byte",
+              rrc == (ssize_t)img_len && memcmp(got, src, img_len) == 0);
+
+        /* Uncorrectable ECC error during read must fail closed. */
+        g_mtd.ecc_bump_on_call = 2; /* 1st = ecc_before, 2nd = ecc_after */
+        check("fake-MTD boot_pread_fd fails on ECCGETSTATS failed increment",
+              boot_pread_fd(mfd, 0, got, img_len) == -1);
+
+        /* Capacity exhaustion (2 bad blocks -> only 32 KiB good < 36 KiB image):
+         * must refuse BEFORE erasing anything! */
+        g_mtd.bad_mask = (1u << 1) | (1u << 2);
+        int erases_before = g_mtd.erase_count;
+        check("fake-MTD refuses write when good-block capacity is insufficient",
+              boot_write_from_fd(mfd, ifd, (long)img_len) == -1
+              && g_mtd.erase_count == erases_before);
+
+        /* Erase failure on block 2 must return error. */
+        g_mtd.bad_mask = (1u << 1);
+        g_mtd.erase_fail_mask = (1u << 2);
+        check("fake-MTD fails on MEMERASE error",
+              boot_write_from_fd(mfd, ifd, (long)img_len) == -1);
+
+        /* Invalid MTD geometry must fail closed (fd_is_mtd == -1). */
+        g_mtd.erasesize = 0;
+        struct mtd_info_user mi;
+        check("fd_is_mtd rejects invalid MTD geometry (-1)",
+              fd_is_mtd(mfd, &mi) == -1);
+
+        close(ifd);
+        close(mfd);
+        g_mtd.fd = -1;
+        free(src);
+        free(got);
+        unlink(mtd_path);
+        unlink(src_path);
+    }
+
+    /* 6. Amazon rolling BCB scanner, slot transitions, idempotent success,
+     *    and fake-MTD wraparound commit + cleanup on failure. */
     {
         const unsigned esz = 4096;
         unsigned char *blocks = malloc(8 * esz);
         memset(blocks, 0xff, 8 * esz);
-        /* Place a valid BCB in block 5: slot_a=0x7f, slot_b=0xfe (b active? no, a=15, b=14). */
         unsigned char *b5 = blocks + 5 * esz;
         memset(b5, 0x00, 0x380);
         memcpy(b5 + 0x360, "\0ABB\1", 5);
         b5[0x365] = 0x7f;
         b5[0x366] = 0xfe;
 
-        int is_bad[8] = {0, 0, 0, 0, 0, 0, 1, 0}; /* block 6 bad! */
+        int is_bad[8] = {0, 0, 0, 0, 0, 0, 1, 0}; /* block 6 bad */
         int valid[8] = {0}, chosen = -1, spare = -1;
         int rc = bcb_rr_scan_buf(blocks, esz, is_bad, 8, &chosen, valid, &spare);
         check("bcb_rr_scan_buf finds block 5 and skips bad block 6 to spare 7",
@@ -164,15 +401,82 @@ int main(void)
         check("bcb_apply_activate(b) sets slot_b=0x7f and demotes slot_a to 0x7e",
               b5[0x366] == 0x7f && b5[0x365] == 0x7e);
 
-        bcb_apply_activate(b5, 0); /* activate slot a */
-        check("bcb_apply_activate(a) sets slot_a=0x7f and demotes slot_b to 0x7e",
-              b5[0x365] == 0x7f && b5[0x366] == 0x7e);
+        /* bcb_apply_success sets bit 0x80 once, then is a zero-write no-op. */
+        check("bcb_apply_success(b) marks 0x7f -> 0x8f and requests commit",
+              bcb_apply_success(b5, 1) == 1 && b5[0x366] == 0x8f);
+        check("bcb_apply_success(b) on already-successful 0x8f returns 0 (no flash write)",
+              bcb_apply_success(b5, 1) == 0 && b5[0x366] == 0x8f);
+
+        /* bcb_apply_unconfirm resets 0x8f -> 0x7f before in-place NAND OTA. */
+        check("bcb_apply_unconfirm(b) resets 0x8f -> 0x7f",
+              bcb_apply_unconfirm(b5, 1) == 1 && b5[0x366] == 0x7f);
+        check("bcb_apply_unconfirm(b) is idempotent when already 0x7f",
+              bcb_apply_unconfirm(b5, 1) == 0);
+
+        /* Priority-0 slot must never be marked successful. */
+        b5[0x366] = 0x00;
+        check("bcb_apply_success refuses priority-0 slot",
+              bcb_apply_success(b5, 1) == -1);
+
+        /* Wraparound commit from block 7 -> block 0 on fake misc MTD. */
+        const char *misc_path = "/tmp/emos-mtdcheck.misc";
+        const uint32_t mesz = 8192, mwsz = 4096;
+        int mfd = make_fake_mtd_file(misc_path, 8 * mesz, mesz, mwsz);
+        unsigned char *rec = malloc(mesz);
+        unsigned char *ver = malloc(mesz);
+        memset(rec, 0xff, mesz);
+        memset(rec, 0x00, 0x380);
+        memcpy(rec + 0x360, "\0ABB\1", 5);
+        rec[0x365] = 0x8e;
+        rec[0x366] = 0x7f;
+        (void)pwrite(mfd, rec, mesz, 7 * mesz);
+
+        int vmask[8] = {0, 0, 0, 0, 0, 0, 0, 1};
+        bcb_apply_success(rec, 1); /* 0x7f -> 0x8f */
+        struct mtd_info_user mi;
+        (void)fd_is_mtd(mfd, &mi);
+        int crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
+        unsigned char b0[4096], b7[4096];
+        (void)pread(mfd, b0, sizeof b0, 0);
+        (void)pread(mfd, b7, sizeof b7, 7 * mesz);
+        check("bcb_commit_fd wraps block 7 -> block 0 cleanly and retires block 7",
+              crc == 0 && memcmp(b0 + 0x360, "\0ABB\1", 5) == 0
+              && b0[0x366] == 0x8f && bcb_page_is_ff(b7, sizeof b7));
+
+        /* Wraparound failure (ECC error on verify) must erase spare block 0
+         * so it never shadows block 7. */
+        (void)pwrite(mfd, rec, mesz, 7 * mesz);
+        struct erase_info_user ei0 = { .start = 0, .length = mesz };
+        (void)fake_mtd_ioctl(mfd, MEMERASE, &ei0);
+        g_mtd.ecc_bump_on_call = 2; /* 1st = ecc_before, 2nd = ecc_after */
+        crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
+        (void)pread(mfd, b0, sizeof b0, 0);
+        (void)pread(mfd, b7, sizeof b7, 7 * mesz);
+        check("bcb_commit_fd cleans up block 0 and keeps block 7 on verify failure",
+              crc == -1 && bcb_page_is_ff(b0, sizeof b0)
+              && memcmp(b7 + 0x360, "\0ABB\1", 5) == 0);
+
+        close(mfd);
+        g_mtd.fd = -1;
+        free(rec);
+        free(ver);
+        unlink(misc_path);
 
         /* No valid block -> fails closed. */
         memset(blocks, 0xff, 8 * esz);
         rc = bcb_rr_scan_buf(blocks, esz, is_bad, 8, &chosen, valid, &spare);
         check("bcb_rr_scan_buf refuses when no valid BCB exists", rc == -1);
         free(blocks);
+    }
+
+    /* 7. tool_main rejects unknown --* flags with exit 2 (never reboot_into). */
+    {
+        char *argv_unk[] = { "init", "--not-a-real-flag", NULL };
+        char *argv_badargc[] = { "init", "--bcb-activate", NULL };
+        check("tool_main rejects unknown --flag with exit 2",
+              tool_main(2, argv_unk) == 2);
+        check("tool_main rejects wrong arg count on --bcb-activate with exit 2",
+              tool_main(2, argv_badargc) == 2);
     }
 
     if (failures) {

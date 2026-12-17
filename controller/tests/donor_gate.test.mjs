@@ -356,20 +356,30 @@ const armB = [{ name: "boot_b", arch: "arm" }];
   const armOne = [{ name: "boot_b", arch: "arm" }];
   const mk = (o = {}) => parseDonorProbe([
     "ACTIVE_SLOT=a",
+    `TARGET_SLOT=${o.target || "b"}`,
     ...sysLines("a", o.a || CRUMPET6),
+    ...sysLines("b", o.b || CRUMPET6),
     "_DONORPROBE_OK",
   ].join("\n"));
   const ok = c(mk(), "mtd", armOne);
-  check("crumpet Mode-3 with FireOS 6 /system and 32-bit kernel builds, as generation 6",
+  check("crumpet Mode-3 with FireOS 6 target /system and 32-bit kernel builds, as generation 6",
         ok.ok && ok.gen === 6);
   check("crumpet does not require TWRP or lk_a", ok.ok);
   check("crumpet refuses a 64-bit kernel",
         !c(mk(), "mtd", [{ name: "boot_b", arch: "arm64" }]).ok);
   check("crumpet refuses a non-MTD layout", !c(mk(), "v2", armOne).ok);
-  const nomod = c(mk({ a: { ...CRUMPET6, missing: ["lib/modules/wlan_mt76x8_sdio.ko"] } }), "mtd", armOne);
-  check("crumpet refuses a /system without the SDIO WiFi module",
-        !nomod.ok && /wlan_mt76x8_sdio\.ko/.test(nomod.reason));
-  check("crumpet refuses FireOS 5 /system", !c(mk({ a: FOS5 }), "mtd", armOne).ok);
+  // Validates the TARGET slot (system_b when installing to boot_b), NOT just booted system_a!
+  const nomodTarget = c(mk({ b: { ...CRUMPET6, missing: ["lib/modules/wlan_mt76x8_sdio.ko"] } }), "mtd", armOne);
+  check("crumpet refuses a target system_b without the SDIO WiFi module",
+        !nomodTarget.ok && /system_b.*wlan_mt76x8_sdio\.ko/.test(nomodTarget.reason));
+  check("crumpet refuses FireOS 5 in target system_b even when booted system_a is FireOS 6",
+        !c(mk({ b: FOS5 }), "mtd", armOne).ok);
+  check("crumpet refuses unmountable target system_b",
+        !c(mk({ b: { ...CRUMPET6, mount: "fail" } }), "mtd", armOne).ok);
+  // Broken non-target booted slot is noted, while healthy target slot passes.
+  const okTargetOnly = c(mk({ a: { ...CRUMPET6, mount: "fail" }, b: CRUMPET6 }), "mtd", armOne);
+  check("crumpet checks target system_b when TARGET_SLOT=b",
+        okTargetOnly.ok && okTargetOnly.confirmed.some(l => l.startsWith("system_b:")));
 }
 
 if (fails) { console.log(`\n${fails} failure(s)`); process.exit(1); }

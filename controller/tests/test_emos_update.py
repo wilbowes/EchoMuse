@@ -561,6 +561,8 @@ def test_write_verdicts():
     assert up.write_verdict(done, want) == "ok"
     assert up.write_verdict(done, "b" * 32) == "mismatch"
     assert up.write_verdict(f"DD:1\nREADBACK:\n{up.OK}", want) == "mismatch"
+    # Non-zero helper exit must never read as ok even if READBACK matches.
+    assert up.write_verdict(f"DD:1\nREADBACK:{want}  -\n{up.OK}\n", want) == "mismatch"
     # Cut off before the end: nothing is known, which is not the same as bad.
     assert up.write_verdict(f"DD:0\nREADBACK:{want}  -\n", want) == "unknown"
     assert up.write_verdict("", want) == "unknown"
@@ -669,13 +671,13 @@ def test_bytes_after_the_cmdline_terminator_are_refused():
 # ── Crumpet (SLC NAND / MTD) ────────────────────────────────────────────────
 
 def crumpet_installed():
-    init32 = fx.fake_init(machine=40, elf_class=1, size=4097)
+    init32 = fx.fake_init(machine=40, elf_class=1, size=4097) + b"--boot-write\0--bcb-success\0"
     return eb.build_emos_image(fx.crumpet_reference(), init32, "emos-v0.12",
                                board="crumpet")["image"]
 
 
 def crumpet_updated(reference):
-    init32 = new_init("arm") + b"--boot-write\0"
+    init32 = new_init("arm") + b"--boot-write\0--bcb-success\0"
     return eb.build_emos_image(reference, init32, "emos-v0.13",
                                board="crumpet")["image"]
 

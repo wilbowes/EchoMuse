@@ -5744,7 +5744,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // `lk` is filled in by the caller from bytes it pulls off lkDev.
     return { complete: text.includes('_DONORPROBE_OK'), lkDev: pick('LKDEV'),
              lk: pick('LK').toLowerCase(), twrp: pick('TWRP'),
-             activeSlot: pick('ACTIVE_SLOT'), sys };
+             activeSlot: pick('ACTIVE_SLOT'), targetSlot: pick('TARGET_SLOT'), sys };
   }
 
   // The kernel's architecture from the head of a boot image — the builder's
@@ -5854,7 +5854,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       const need = files[crumpet ? 'crumpet' : donut ? 'donut' : gen];
       const other = gen === 6 ? 'FireOS 5' : 'FireOS 6';
       const needed = crumpet
-        ? [probe.activeSlot === 'b' ? 'b' : 'a']
+        ? [probe.targetSlot || (probe.activeSlot === 'b' ? 'b' : 'a')]
         : (gen === 6 ? ['a', 'b'] : ['a']);
       for (const x of ['a', 'b']) {
         const s = probe.sys[x];
@@ -5894,7 +5894,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
     }
     if (!why.length) return { ok: true, gen, confirmed: seen, notes };
-    const fix = gen === 6
+    const fix = crumpet && gen === 6
+      ? ` An ${ownName} needs a valid FireOS 6 /system in the target slot `
+        + `(system_${probe.targetSlot || 'b'}) and a 32-bit ARM kernel to build from.`
+      : gen === 6
       ? ` ${own ? `An ${ownName}` : 'amonet 2'} needs FireOS 6 in BOTH slots. If the FireOS 6 flash from the unlock `
         + 'instructions did not complete for both, finish it, then run this step again.'
       : gen === 5
@@ -6391,8 +6394,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       // Say so when the device came back in the wrong mode. Without this the
       // reconnect looks like a success and the next Retry runs a TWRP step
       // against Android, or the reverse.
-      const want = STEP_MODE[step];
+      const want = (crumpetDirectRef.current && STEP_MODE[step] === 'twrp')
+        ? 'android' : STEP_MODE[step];
       const got  = _bannerMode(c.banner);
+      if (crumpetDirectRef.current && emosRef?.serial) {
+        const curSerial = await _readSerial(c);
+        if (!curSerial || curSerial !== emosRef.serial) {
+          crumpetDirectRef.current = false;
+          addLog(`Reconnected device serial (${curSerial || 'unknown'}) does not match `
+               + `escrowed crumpet (${emosRef.serial}). Re-run from step 1.`, 'error');
+        }
+      }
       if (want && got !== 'unknown' && got !== want) {
         addLog(`Reconnected in ${_MODE_NAME[got]}, but this step needs ${_MODE_NAME[want]} `
              + `(banner "${c.banner}").`, 'error');
@@ -7761,39 +7773,150 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   }
 
   // Mode-3 FireOS 6 on crumpet ships no flash_erase, nandwrite or bcbtool.
-  // Push our static ARM32 emOS init (from the controller's /api/provision/emos_init)
-  // to /data/local/tmp/em_mtd so escrow, bad-block-safe flash/verify, and atomic
-  // Amazon rolling-BCB slot switching all run from one verified binary.
+  // Push our static ARM32 emOS init (verified for NAND/BCB helpers BEFORE
+  // upload so an older init without --bcb-status can never reboot the device)
+  // to /data/local/tmp/em_mtd and confirm its MD5 on-device before running.
   const EM_MTD = '/data/local/tmp/em_mtd';
-  async function ensureEmMtd(c) {
-    const chk = await c.shell(`[ -x ${EM_MTD} ] && ${EM_MTD} --bcb-status 2>&1 || true`);
-    if (/active=[ab]\b/.test(chk)) return chk.trim();
-    addLog('Uploading static ARM32 MTD/BCB helper (emOS init32)…');
-    let bytes = null;
-    const resp = await fetch(ingressPath('/api/provision/emos_init?arch=arm'), {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (resp.ok) {
-      bytes = new Uint8Array(await resp.arrayBuffer());
-    } else if (initFile) {
-      bytes = new Uint8Array(await initFile.arrayBuffer());
-      addLog(`  controller init32 fetch returned HTTP ${resp.status}; using selected local init file`, 'warn');
-    } else {
-      let detail = `HTTP ${resp.status}`;
-      try { const j = await resp.json(); detail = j.message || j.error || detail; } catch {}
-      throw new Error(`Could not fetch 32-bit emOS init for crumpet MTD helper (${detail}).`);
+  function _bytesContainAscii(buf, needle) {
+    if (!buf || !needle) return false;
+    const n = needle.length;
+    if (buf.length < n) return false;
+    const codes = new Uint8Array(n);
+    for (let i = 0; i < n; i++) codes[i] = needle.charCodeAt(i);
+    outer: for (let i = 0; i <= buf.length - n; i++) {
+      if (buf[i] !== codes[0]) continue;
+      for (let j = 1; j < n; j++) if (buf[i + j] !== codes[j]) continue outer;
+      return true;
     }
-    await c.push(EM_MTD, bytes, pct => setProgress({ label: 'Uploading MTD helper', pct }));
-    setProgress(null);
-    await c.shell(`chmod 755 ${EM_MTD}`);
+    return false;
+  }
+  function _initHasCrumpetTools(bytes) {
+    return _bytesContainAscii(bytes, '--bcb-activate')
+        && _bytesContainAscii(bytes, '--bcb-success')
+        && _bytesContainAscii(bytes, '--mtd-slot-info')
+        && _bytesContainAscii(bytes, '--check-system');
+  }
+  function _parseBcbStatus(out) {
+    const line = (out || '').trim();
+    const active = ((line.match(/\bactive=([ab])\b/) || [])[1]) || '';
+    const slotA  = ((line.match(/\bslot_a=([0-9a-f]{2})\b/i) || [])[1]) || '';
+    const slotB  = ((line.match(/\bslot_b=([0-9a-f]{2})\b/i) || [])[1]) || '';
+    const vcM    = line.match(/\bvalid_count=(\d+)\b/);
+    const validCount = vcM ? Number(vcM[1]) : 1;
+    return { line, active, slotA, slotB, validCount };
+  }
+  function _bcbSlotBootable(hexByte) {
+    if (!/^[0-9a-f]{2}$/i.test(hexByte || '')) return false;
+    const v = parseInt(hexByte, 16);
+    const prio = v & 0x0f;
+    const ok = (v & 0x80) !== 0;
+    const tries = (v >> 4) & 0x07;
+    return prio > 0 && (ok || tries > 0);
+  }
+  async function ensureEmMtd(c) {
+    let bytes = null;
+    let sourceLabel = '';
+    if (initFile) {
+      const localBytes = new Uint8Array(await initFile.arrayBuffer());
+      if (_initHasCrumpetTools(localBytes)) {
+        bytes = localBytes;
+        sourceLabel = `local ${initFile.name}`;
+      }
+    }
+    if (!bytes) {
+      const resp = await fetch(ingressPath('/api/provision/emos_init?arch=arm'), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) {
+        const fetched = new Uint8Array(await resp.arrayBuffer());
+        if (_initHasCrumpetTools(fetched)) {
+          bytes = fetched;
+          sourceLabel = 'controller release init32';
+        } else {
+          throw new Error(
+            'The controller\'s 32-bit emOS init does not include the crumpet MTD/BCB '
+            + 'helpers (--bcb-activate / --mtd-slot-info / --check-system). Update to a '
+            + 'newer emOS release or select a local crumpet-capable init32 file. '
+            + 'Nothing has been written.');
+        }
+      } else {
+        let detail = `HTTP ${resp.status}`;
+        try { const j = await resp.json(); detail = j.message || j.error || detail; } catch {}
+        throw new Error(`Could not fetch 32-bit emOS init for crumpet MTD helper (${detail}).`);
+      }
+    }
+    const wantMd5 = await _md5Hex(bytes);
+    const T = await deviceTools(c);
+    const curMd5 = ((await c.shell(`[ -x ${EM_MTD} ] && ${T.md5sum} ${EM_MTD} 2>/dev/null || true`)) || '')
+      .trim().split(/\s+/)[0];
+    if (curMd5 !== wantMd5) {
+      addLog(`Uploading verified static ARM32 MTD/BCB helper (${sourceLabel})…`);
+      await c.push(EM_MTD, bytes, pct => setProgress({ label: 'Uploading MTD helper', pct }));
+      setProgress(null);
+      await c.shell(`chmod 755 ${EM_MTD}`);
+      const gotMd5 = ((await c.shell(`${T.md5sum} ${EM_MTD} 2>/dev/null`)) || '').trim().split(/\s+/)[0];
+      if (gotMd5 !== wantMd5) {
+        await c.shell(`rm -f ${EM_MTD}`);
+        throw new Error(
+          `MTD/BCB helper arrived corrupted on device (md5 ${gotMd5 || 'unreadable'}, `
+          + `expected ${wantMd5}). Nothing has been written.`);
+      }
+    }
+    const help = await c.shell(`${EM_MTD} --help 2>&1 || true`);
+    if (!help.includes('--bcb-activate') || !help.includes('--mtd-slot-info')
+        || !help.includes('--check-system')) {
+      throw new Error(
+        `Uploaded helper (${EM_MTD}) does not advertise crumpet MTD/BCB commands in --help. `
+        + 'Refusing to run it. Nothing has been written.');
+    }
     const out = (await c.shell(`${EM_MTD} --bcb-status 2>&1`)).trim();
-    if (!/active=[ab]\b/.test(out)) {
+    const bcb = _parseBcbStatus(out);
+    if (!bcb.active) {
       throw new Error(
         `MTD/BCB helper (${EM_MTD}) could not read the Amazon rolling BCB in misc: `
         + `${out || '(no output)'}. Nothing has been written.`);
     }
+    if (bcb.validCount !== 1) {
+      throw new Error(
+        `Amazon rolling BCB in misc has ${bcb.validCount} valid blocks (${out}); `
+        + 'refusing to modify an ambiguous BCB state. Nothing has been written.');
+    }
     addLog(`  MTD helper ready (${out})`, 'ok');
-    return out;
+    return bcb;
+  }
+
+  async function _assertCrumpetSession(c, plan, expectedSerial, requireActiveNotTarget) {
+    const curSerial = await _readSerial(c);
+    if (expectedSerial && (!curSerial || curSerial !== expectedSerial)) {
+      throw new Error(
+        `Connected device serial is "${curSerial || 'unknown'}", expected "${expectedSerial}". `
+        + 'Refusing to write to a different or unidentified Echo.');
+    }
+    const suf = ((await c.shell(
+      's=$(getprop ro.boot.slot_suffix 2>/dev/null); '
+      + '[ -z "$s" ] && s=$(sed -n "s/.*androidboot\\.slot_suffix=\\(_[ab]\\).*/\\1/p" /proc/cmdline); '
+      + 'echo "$s"')) || '').trim();
+    const curBooted = suf === '_b' ? 'b' : suf === '_a' ? 'a' : '';
+    if (!curBooted || curBooted !== plan.booted) {
+      throw new Error(
+        `Crumpet booted slot is "${curBooted || 'unknown'}" (suffix "${suf}"), expected `
+        + `slot ${plan.booted.toUpperCase()}. Re-run from the escrow step. Nothing has been written.`);
+    }
+    const bcb = await ensureEmMtd(c);
+    const fallbackByte = plan.booted === 'a' ? bcb.slotA : bcb.slotB;
+    if (!_bcbSlotBootable(fallbackByte)) {
+      throw new Error(
+        `Preserved Mode-3 fallback slot ${plan.booted.toUpperCase()} is not boot-eligible `
+        + `in misc BCB (${bcb.line}). Refusing to proceed without a bootable fallback.`);
+    }
+    if (requireActiveNotTarget && bcb.active === plan.target) {
+      throw new Error(
+        `misc BCB already selects target slot ${plan.target.toUpperCase()} for the next boot `
+        + `(${bcb.line}) while running from slot ${plan.booted.toUpperCase()}. Refusing to `
+        + `erase ${plan.targetPart} while it is the active boot target — switch BCB back to `
+        + `slot ${plan.booted.toUpperCase()} first.`);
+    }
+    return bcb;
   }
 
   // Step 2 — escrow. THE MOST IMPORTANT STEP IN THE FLOW, because it is the
@@ -7802,45 +7925,44 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     await prepareTwrpForInstall(c);
 
     if (provBoard === 'crumpet' || crumpetDirectRef.current) {
-      const bcbLine = await ensureEmMtd(c);
-      addLog('Checking SLC NAND boot slots and FireOS 6 /system on crumpet…');
+      const bcb = await ensureEmMtd(c);
+      addLog('Checking SLC NAND boot slots (bad-block-safe) on crumpet…');
       const files = _emosSystemFiles();
       const needCrumpet = files.crumpet.join(' ');
-      const probe = await c.shell(
+      const slotOut = await c.shell(
         's=$(getprop ro.boot.slot_suffix 2>/dev/null); '
         + '[ -z "$s" ] && s=$(sed -n "s/.*androidboot\\.slot_suffix=\\(_[ab]\\).*/\\1/p" /proc/cmdline); '
         + 'echo "SUFFIX=$s"; '
-        + 'for x in a b; do '
-        + '  line=$(grep "\\\"boot_$x\\\"" /proc/mtd 2>/dev/null); '
-        + '  idx=$(echo "$line" | sed -n "s/^mtd\\([0-9]*\\):.*/\\1/p"); '
-        + '  set -- $line; hexsz="$2"; '
-        + '  if [ -z "$idx" ]; then echo "SLOT $x absent"; continue; fi; '
-        + '  d="/dev/mtd/mtd$idx"; [ -e "$d" ] || d="/dev/mtd$idx"; '
-        + '  [ -n "$hexsz" ] && echo "MTD_SIZE $x $((0x$hexsz))"; '
-        + '  m=$(dd if="$d" bs=8 count=1 2>/dev/null); '
-        + '  if [ "$m" != "ANDROID!" ]; then echo "SLOT $x empty $d"; continue; fi; '
-        + '  h=$(dd if="$d" bs=1 skip=64 count=512 2>/dev/null | tr -d "\\000"); '
-        + '  case "$h" in '
-        + '  *emos.system=*|*ramoops.mem_address=0x44400000*|*initrd=0x44000000,*) echo "SLOT $x ours $d";; '
-        + '  *) echo "SLOT $x stock $d";; esac; done; '
-        + 'ax=${s#_}; [ "$ax" = "b" ] || ax=a; '
-        + 'echo "ACTIVE_SLOT=$ax"; '
-        + 'echo "SYS_${ax}_node=/system"; '
-        + 'if [ -f /system/build.prop ]; then echo "SYS_${ax}_mount=ok"; echo "SYS_${ax}_layout=nested"; '
-        + '  for k in release name incremental; do '
-        + '    echo "SYS_${ax}_$k=$(grep -m1 "^ro.build.version.$k=" /system/build.prop 2>/dev/null | cut -d= -f2-)"; done; '
-        + `  for f in ${needCrumpet}; do if [ -s "/system/$f" ]; then echo "FILE_$ax $f yes"; else echo "FILE_$ax $f no"; fi; done; `
-        + 'else echo "SYS_${ax}_mount=fail"; fi; '
-        + 'echo _DONORPROBE_OK');
-      const suffix = ((probe.match(/^SUFFIX=(\S*)/m) || [])[1] || '').trim();
-      const slots = classifyBootSlots(probe);
+        + `${EM_MTD} --mtd-slot-info 2>&1`);
+      const suffix = ((slotOut.match(/^SUFFIX=(\S*)/m) || [])[1] || '').trim();
+      const slots = classifyBootSlots(slotOut);
       const sizes = {};
-      for (const m of probe.matchAll(/^MTD_SIZE ([ab]) (\d+)$/gm)) sizes[m[1]] = Number(m[2]);
-      addLog(`  BCB: ${bcbLine}`);
+      for (const m of slotOut.matchAll(/^MTD_SIZE ([ab]) (\d+)$/gm)) sizes[m[1]] = Number(m[2]);
+      addLog(`  BCB: ${bcb.line}`);
       addLog(`  slot A: ${slots.a.state} (${slots.a.dev || 'none'}), slot B: ${slots.b.state} (${slots.b.dev || 'none'})`);
       const plan = chooseCrumpetBootSlots(slots, suffix, sizes);
       if (!plan.ok) throw new Error(plan.reason);
+      const fallbackByte = plan.booted === 'a' ? bcb.slotA : bcb.slotB;
+      if (!_bcbSlotBootable(fallbackByte)) {
+        throw new Error(
+          `Preserved Mode-3 slot ${plan.booted.toUpperCase()} is not boot-eligible in misc BCB `
+          + `(${bcb.line}). Nothing has been written.`);
+      }
+      if (bcb.active === plan.target) {
+        throw new Error(
+          `misc BCB already selects target slot ${plan.target.toUpperCase()} for the next boot `
+          + `(${bcb.line}) while booted on slot ${plan.booted.toUpperCase()}. Refusing to `
+          + `install over the active boot target — restore BCB to slot ${plan.booted.toUpperCase()} first.`);
+      }
       addLog(`  → ${plan.reason}`, 'ok');
+
+      addLog(`Validating target FireOS 6 /system (system_${plan.target}) read-only…`);
+      const sysProbe = await c.shell(
+        `echo "ACTIVE_SLOT=${plan.booted}"; `
+        + `echo "TARGET_SLOT=${plan.target}"; `
+        + `${EM_MTD} --check-system ${plan.target} ${needCrumpet} 2>&1; `
+        + `${EM_MTD} --check-system ${plan.booted} ${needCrumpet} 2>&1; `
+        + 'echo _DONORPROBE_OK');
 
       addLog(`Reading ${plan.donorPart} (${plan.donorDev}) via ${EM_MTD} (bad-block-safe)…`);
       const rd = (await c.shell(`${EM_MTD} --mtd-read ${plan.donorPart} /data/local/tmp/emos_ref.img 2>&1; echo _MTDRC=$?`)).trim();
@@ -7858,7 +7980,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
           `Read ${ref.length} bytes from ${plan.donorPart} and it does not start with "ANDROID!" `
           + `(got "${magic.replace(/[^\x20-\x7e]/g, '.')}"). Nothing has been written.`);
       }
-      const donorProbe = parseDonorProbe(probe);
+      const donorProbe = parseDonorProbe(sysProbe);
       const heads = [{ name: plan.donorPart, arch: await _kernelArchOf(ref) }];
       const gate = donorVerdict({ probe: donorProbe, layout: 'mtd', heads, files, board: 'crumpet' });
       for (const line of gate.confirmed) addLog(`  ✓ ${line}`, 'ok');
@@ -7868,7 +7990,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       const md5 = await _md5Hex(ref);
       addLog(`Escrowed ${(ref.length / 1024 / 1024).toFixed(1)} MB from ${plan.donorPart}, md5 ${md5}`, 'ok');
       const serial = await _readSerial(c);
-      setEmosPlan(plan);
+      setEmosPlan({ ...plan, origBcbActive: bcb.active, origBcbSlotA: bcb.slotA, origBcbSlotB: bcb.slotB, serial });
       setEmosTarget(plan.targetDev);
       setEmosRef({ bytes: ref, md5, target: plan.donorDev, partSize: plan.targetSize, serial });
       await _recordEscrow(serial, md5, ref.length, 'stock');
@@ -8385,12 +8507,13 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     const T = await deviceTools(c);
 
     if (plan.mtd) {
-      await ensureEmMtd(c);
+      await _assertCrumpetSession(c, plan, emosRef?.serial || plan.serial, false);
       const set = await c.shell(`${EM_MTD} --bcb-activate ${want} 2>&1; echo "_BCBRC=$?"`);
       const st = await c.shell(`${EM_MTD} --bcb-status 2>&1`);
-      if (/_BCBRC=0/.test(set) && new RegExp(`active=${want}\\b`).test(st)) {
+      const parsed = _parseBcbStatus(st);
+      if (/_BCBRC=0/.test(set) && parsed.active === want && parsed.validCount === 1) {
         await c.shell(`rm -f ${EM_MTD}`);
-        addLog(`Amazon rolling BCB switched to slot ${want.toUpperCase()} (${st.trim()}).`, 'ok');
+        addLog(`Amazon rolling BCB switched to slot ${want.toUpperCase()} (${parsed.line}).`, 'ok');
         return null;
       }
       return `emOS was written to ${plan.targetPart} and verified, but switching the Amazon rolling `
@@ -8442,7 +8565,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     const T = await deviceTools(c);
 
     if (emosPlan?.mtd || target.startsWith('/dev/mtd')) {
-      const partName = emosPlan?.targetPart || (target.endsWith('15') ? 'boot_b' : 'boot_a');
+      const partName = emosPlan?.targetPart;
+      if (!partName || !/^boot_[ab]$/.test(partName)) {
+        return `Missing validated MTD target partition name for ${target}; re-run the escrow step.`;
+      }
       await ensureEmMtd(c);
       const stage = '/data/local/tmp/emos_boot.img';
       const vfile = '/data/local/tmp/emos_verify.img';
@@ -8458,19 +8584,20 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       addLog('  staged and verified on the device');
       addLog(`Erasing, writing and verifying ${partName} (${target}) on SLC NAND…`);
       const t0 = Date.now();
-      const wrote = (await c.shell(`${EM_MTD} --mtd-write ${partName} ${stage} 2>&1; ${T.sync}; echo _MTDRC=$?`)).trim();
+      const wrote = (await c.shell(
+        `${EM_MTD} --mtd-write ${partName} ${stage} 2>&1; rc=$?; ${T.sync}; echo _MTDRC=$rc`)).trim();
       const secs = (Date.now() - t0) / 1000;
       addLog(`  ${wrote.split('\n')[0] || '(done)'} (${secs.toFixed(1)}s)`);
-      if (!/_MTDRC=0/.test(wrote)) {
+      if (!/_MTDRC=0\b/.test(wrote) || !/^OK dev=/m.test(wrote)) {
         await c.shell(`rm -f ${stage}`);
         return `NAND write to ${partName} failed: ${wrote}`;
       }
       addLog('Reading back from SLC NAND to confirm full-image MD5…');
       const rb = await c.shell(
-        `${EM_MTD} --mtd-read ${partName} ${vfile} >/dev/null 2>&1 `
-        + `&& ${T.md5sum} ${vfile} 2>/dev/null; rm -f ${stage} ${vfile}`);
-      const back = rb.trim().split(/\s+/)[0];
-      if (back !== md5) {
+        `${EM_MTD} --mtd-read ${partName} ${vfile} >/dev/null 2>&1; rc=$?; `
+        + `[ "$rc" = 0 ] && ${T.md5sum} ${vfile} 2>/dev/null; rm -f ${stage} ${vfile}; echo _RBRC=$rc`);
+      const back = (rb.match(/^[0-9a-f]{32}\b/m) || [])[0] || '';
+      if (!/_RBRC=0\b/.test(rb) || back !== md5) {
         return `The NAND read-back did not match (got ${back || 'unreadable'}, expected ${md5}).`;
       }
       addLog(`Write verified against ${partName} (${target}) on SLC NAND.`, 'ok');
@@ -8634,6 +8761,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       addLog('Stock FireOS is now kept in slot B.', 'ok');
     }
 
+    if (emosPlan?.mtd) {
+      await _assertCrumpetSession(c, emosPlan, emosRef?.serial || emosPlan.serial, true);
+    }
+
     let err = await _writeBootPartition(
       c, target, emosImage.bytes, emosImage.md5, 'emOS image');
     if (err) {
@@ -8647,6 +8778,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         c, target, emosImage.bytes, emosImage.md5, 'emOS image (retry)');
     }
     if (err) {
+      if (emosPlan?.mtd) {
+        throw new Error(
+          `${err}\n\nMode-3 FireOS in slot ${emosPlan.booted.toUpperCase()} was NOT touched `
+          + 'and the bootloader BCB still points at it. Use "Restore escrowed boot image" '
+          + 'below or retry the flash from this Mode-3 Root-ADB session.');
+      }
       throw new Error(
         `${err}\n\nDO NOT REBOOT — the device is still in TWRP and recoverable from `
         + 'here. Use "Restore escrowed boot image" below to put it back; '
@@ -8657,6 +8794,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // presents as the flash having done nothing at all.
     const slotErr = await _activateBootSlot(c, emosPlan);
     if (slotErr) {
+      if (emosPlan?.mtd) {
+        throw new Error(
+          `${slotErr}\n\nMode-3 FireOS in slot ${emosPlan.booted.toUpperCase()} is still `
+          + 'untouched. Use "Restore escrowed boot image" below to put the device back, '
+          + `or inspect misc with: ${EM_MTD} --bcb-status`);
+      }
       throw new Error(
         `${slotErr}\n\nDO NOT REBOOT — the device is still in TWRP. Use "Restore `
         + 'escrowed boot image" below if you want to put it back, or set the slot '
@@ -8766,9 +8909,19 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         }
         if (!check || check.verdict === 'no_record') {
           fileShape = bootHeaderShape(bytes);
-          await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1 2>/dev/null`);
-          try { partShape = bootHeaderShape(await c.pull('/tmp/emos_hdr.img')); } catch (_) { /* compared as unreadable */ }
-          await c.shell('rm -f /tmp/emos_hdr.img');
+          if (emosPlan?.mtd) {
+            try {
+              await ensureEmMtd(c);
+              const hpath = '/data/local/tmp/emos_hdr.img';
+              await c.shell(`${EM_MTD} --mtd-read ${emosPlan.targetPart} ${hpath} >/dev/null 2>&1 || true`);
+              partShape = bootHeaderShape(await c.pull(hpath));
+              await c.shell(`rm -f ${hpath}`);
+            } catch (_) { /* compared as unreadable */ }
+          } else {
+            await c.shell(`dd if=${target} of=/tmp/emos_hdr.img bs=4096 count=1 2>/dev/null`);
+            try { partShape = bootHeaderShape(await c.pull('/tmp/emos_hdr.img')); } catch (_) { /* compared as unreadable */ }
+            await c.shell('rm -f /tmp/emos_hdr.img');
+          }
         }
       }
       const d = decideRestore({ source: file ? 'file' : 'session', deviceSerial,
@@ -8782,20 +8935,55 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         }
       }
       addLog('── RESTORE ESCROWED BOOT IMAGE ──', 'head');
-      let err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image');
-      if (err) {
-        addLog(`${err}`, 'error');
-        addLog('Retrying the restore once…', 'warn');
-        err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image (retry)');
+      const mtdRestoreSlot = emosPlan?.mtd ? (emosPlan.origBcbActive || emosPlan.booted) : null;
+      if (emosPlan?.mtd) {
+        const bcb = await _assertCrumpetSession(c, emosPlan, emosRef?.serial || emosPlan.serial, false);
+        if (bcb.active !== mtdRestoreSlot) {
+          addLog(`Restoring Amazon rolling BCB to slot ${mtdRestoreSlot.toUpperCase()}…`);
+          const set = await c.shell(`${EM_MTD} --bcb-activate ${mtdRestoreSlot} 2>&1; echo "_BCBRC=$?"`);
+          const st = await c.shell(`${EM_MTD} --bcb-status 2>&1`);
+          const parsed = _parseBcbStatus(st);
+          if (!/_BCBRC=0/.test(set) || parsed.active !== mtdRestoreSlot || parsed.validCount !== 1) {
+            throw new Error(
+              `Could not switch Amazon rolling BCB back to slot ${mtdRestoreSlot.toUpperCase()}: `
+              + `${set.trim() || '(no output)'}.`);
+          }
+          addLog(`Amazon rolling BCB restored to slot ${mtdRestoreSlot.toUpperCase()} (${parsed.line}).`, 'ok');
+        }
       }
-      if (err) {
-        throw new Error(`${err}\n\nThe restore did not verify. Do not reboot. The `
-          + `device is still in TWRP, and the image can also be written by hand from `
-          + `a TWRP shell with:\n  dd if=<your escrowed .img> of=${target}`);
+      const skipMtdWrite = !!(emosPlan?.mtd && !file && emosPlan.donor !== emosPlan.target);
+      if (!skipMtdWrite) {
+        let err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image');
+        if (err) {
+          addLog(`${err}`, 'error');
+          addLog('Retrying the restore once…', 'warn');
+          err = await _writeBootPartition(c, target, bytes, md5, 'escrowed image (retry)');
+        }
+        if (err) {
+          if (emosPlan?.mtd) {
+            throw new Error(
+              `${err}\n\nThe NAND restore to ${emosPlan.targetPart} did not verify, but misc BCB `
+              + `points to untouched Mode-3 slot ${mtdRestoreSlot.toUpperCase()}. From Mode-3 Root-ADB, `
+              + `restore with:\n  ${EM_MTD} --mtd-write ${emosPlan.targetPart} <escrowed.img>`);
+          }
+          throw new Error(`${err}\n\nThe restore did not verify. Do not reboot. The `
+            + `device is still in TWRP, and the image can also be written by hand from `
+            + `a TWRP shell with:\n  dd if=<your escrowed .img> of=${target}`);
+        }
       }
-      addLog('Escrowed image restored and verified against the partition. The '
-           + 'device will boot exactly as it did before this run. Everything '
-           + 'installed on /data is untouched.', 'ok');
+      if (skipMtdWrite) {
+        addLog(
+          `Mode-3 FireOS in slot ${emosPlan.booted.toUpperCase()} was never overwritten and `
+          + `misc BCB points back to slot ${mtdRestoreSlot.toUpperCase()}. To replace `
+          + `${emosPlan.targetPart} itself, supply a backup file for ${emosPlan.targetPart}.`, 'ok');
+      } else if (emosPlan?.mtd) {
+        addLog(`Escrowed image restored and verified on ${emosPlan.targetPart}; misc BCB points `
+             + `to slot ${mtdRestoreSlot.toUpperCase()}. Everything on /data is untouched.`, 'ok');
+      } else {
+        addLog('Escrowed image restored and verified against the partition. The '
+             + 'device will boot exactly as it did before this run. Everything '
+             + 'installed on /data is untouched.', 'ok');
+      }
       setRestored(true);
     } catch (e) {
       addLog(`Restore failed: ${e.message}`, 'error');
