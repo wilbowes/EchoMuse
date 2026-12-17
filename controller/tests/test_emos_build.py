@@ -1097,7 +1097,7 @@ def test_crumpet_refuses_trailing_bytes_when_board_not_named():
 
 
 def test_nand_boards_omit_ext4_e2fsck_from_payload():
-    """Crumpet/Doebrite run UBIFS on /data (init skips e2fsck) and have a 4 MiB
+    """Crumpet runs UBIFS on /data (init skips e2fsck) and has a 4 MiB
     ramdisk ceiling; select_payload must omit e2fsck for NAND boards."""
     pytest.importorskip("aiohttp")
     import em_emos_ota as ota

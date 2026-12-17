@@ -466,15 +466,15 @@ def _stamp_cmdline_key(cmdline: bytes, key: str, value: str) -> bytes:
 SKIP_INITRAMFS = b"skip_initramfs\0"
 KEEP_INITRAMFS = b"keep_initramfs\0"
 # Boards whose bootloader appends skip_initramfs.
-SKIPS_INITRAMFS = {"radar", "donut", "crumpet", "doebrite"}
+SKIPS_INITRAMFS = {"radar", "donut", "crumpet"}
 # Boards whose userspace is FireOS 6 whatever their kernel: the donut runs a
 # 32-bit FireOS 6 on an arm64 kernel, so the kernel's arch, which is all the
 # reference image shows, reads it as FireOS 5 (em_emos_ota.select_payload).
-FIREOS6_BOARDS = {"radar", "donut", "crumpet", "doebrite"}
+FIREOS6_BOARDS = {"radar", "donut", "crumpet"}
 # SLC NAND boards (UBI/SquashFS /system, UBIFS /data — no ext4 e2fsck, and
 # stock boot_a/boot_b raw MTD dumps carry a trailing X.509 signature block and
 # erased-flash padding after the Android boot image).
-NAND_BOARDS = {"crumpet", "doebrite"}
+NAND_BOARDS = {"crumpet"}
 TRAILING_SIG_BOARDS = NAND_BOARDS
 
 
@@ -504,11 +504,9 @@ class CmdlineRecipe:
 CMDLINE_RECIPES = {
     "donut": CmdlineRecipe(keep=("bootopt=",), limit=199,
                            ramdisk_end=0x44410000),
-    # Crumpet/Doebrite reserve ram_console@44400000 (64 KiB lower than donut).
+    # Crumpet reserves ram_console@44400000 (64 KiB lower than donut).
     "crumpet": CmdlineRecipe(keep=("bootopt=",), limit=199,
                              ramdisk_end=0x44400000),
-    "doebrite": CmdlineRecipe(keep=("bootopt=",), limit=199,
-                              ramdisk_end=0x44400000),
 }
 INITRD_KEY = "initrd="
 

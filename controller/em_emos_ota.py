@@ -406,7 +406,7 @@ def select_payload(files: dict, arch: str, version: str,
     # does SBIN_OPTIONAL (tinysshd: init execs it only with SSH on). Not fatal
     # when missing — a release predating them still builds a FireOS 5 image,
     # exactly as before — except e2fsck on a board with none of its own.
-    # SLC NAND boards (crumpet/doebrite) run UBIFS on /data (init skips e2fsck)
+    # SLC NAND boards (crumpet) run UBIFS on /data (init skips e2fsck)
     # and have a 4 MiB ramdisk ceiling (0x44400000); omit ext4-only e2fsck so
     # the ramdisk stays comfortably below it.
     both = tuple(n for n in SBIN_BOTH_ARCHES

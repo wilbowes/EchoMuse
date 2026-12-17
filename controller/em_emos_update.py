@@ -258,7 +258,7 @@ def ramdisk_os_release(image: bytes) -> dict:
 def is_ours(image: bytes) -> bool:
     """The wizard's two markers: the stamp, and the ramoops block every image
     this packer has built carries (pre-0.5 images have no stamp). SLC NAND
-    boards (crumpet/doebrite) pick /system from androidboot.slot_suffix rather
+    boards (crumpet) pick /system from androidboot.slot_suffix rather
     than emos.system= and carry a recipe cmdline (`initrd=0x44000000,<size>`)
     plus an emOS os-release."""
     cmdline = image[64:576]

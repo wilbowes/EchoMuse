@@ -136,11 +136,11 @@ fi
 
 # e2fsck, when one has been built (tools/build-e2fsck.sh). init prefers it to
 # /system/bin/e2fsck for the /data check; the Dot 3's FireOS 6 has no ext4
-# checker at all, so there it is the only one. SLC NAND boards (crumpet,
-# doebrite) mount UBIFS on /data and have a 4 MiB ramdisk ceiling, so skip it.
+# checker at all, so there it is the only one. SLC NAND boards (crumpet) mount
+# UBIFS on /data and have a 4 MiB ramdisk ceiling, so skip it.
 E2FSCK=${E2FSCK:-$HERE/prebuilt/e2fsck}
 case "${EMOS_BOARD:-}" in
-    crumpet|doebrite) E2FSCK="" ;;
+    crumpet) E2FSCK="" ;;
 esac
 if [ -n "$E2FSCK" ] && [ -f "$E2FSCK" ]; then
     install -m 0755 "$E2FSCK" "$WORK/root/sbin/e2fsck"
@@ -171,7 +171,7 @@ install -m 0755 "$WORK/init" "$WORK/root/init"
 
 if [ -n "${EMOS_BOARD:-}" ]; then
     # Boards that need kernel patching (skip_initramfs -> keep_initramfs),
-    # cmdline recipes (donut/crumpet/doebrite) or trailing-signature handling
+    # cmdline recipes (donut/crumpet) or trailing-signature handling
     # pack through controller/em_emos_build.py directly so there is one rule.
     python3 - "$PACKER" "$REF" "$WORK/init" "$WORK/root/sbin" "$OUT" \
         "$EMOS_VERSION" "$BUILD_ID" "$EMOS_BOARD" "${EMOS_SYSTEM_PART:-}" <<'EOF'
