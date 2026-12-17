@@ -842,6 +842,8 @@ jobs:
         run: |
           cc -O2 -o /tmp/trialcheck emos/init/trialcheck.c
           /tmp/trialcheck
+          cc -O2 -Wall -Wextra -o /tmp/mtdcheck emos/init/mtdcheck.c
+          /tmp/mtdcheck
       # SSH is init's own service, independent of EchoMuse. Listening with no
       # key, copying anything but whole ssh-ed25519 lines, or turning it off
       # and leaving port 22 open or a session running are all silent on the

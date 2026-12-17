@@ -664,3 +664,52 @@ def test_bytes_after_the_cmdline_terminator_are_refused():
     new = bytearray(updated(ref))
     new[575] = 0x41
     assert cmdline_refused(ref, bytes(new))
+
+
+# ── Crumpet (SLC NAND / MTD) ────────────────────────────────────────────────
+
+def crumpet_installed():
+    init32 = fx.fake_init(machine=40, elf_class=1, size=4097)
+    return eb.build_emos_image(fx.crumpet_reference(), init32, "emos-v0.12",
+                               board="crumpet")["image"]
+
+
+def crumpet_updated(reference):
+    init32 = new_init("arm") + b"--boot-write\0"
+    return eb.build_emos_image(reference, init32, "emos-v0.13",
+                               board="crumpet")["image"]
+
+
+def test_crumpet_image_is_recognized_as_ours_and_rebuilds_cleanly():
+    ref = crumpet_installed()
+    assert up.is_ours(ref)
+    assert up.reference_problems(ref, osr_of(ref)) == []
+    new = crumpet_updated(ref)
+    assert up.built_problems(ref, new, "emos-v0.13", 0x00f40000) == []
+
+
+def test_mtd_preflight_parses_size_and_commands_end_with_sentinel():
+    img = crumpet_installed()
+    osr = "\n".join(f'{k}="{v}"' for k, v in osr_of(img).items())
+    hdr_b64 = base64.b64encode(img[:up.BLOCK]).decode()
+    reply = (
+        f"OSR_BEGIN\n{osr}\nOSR_END\nSTATE:0\nBOOTKIND:mtd\n"
+        f"MTDSIZE:15990784\nMTDDEV:/dev/mtd15\n"
+        f"HDR_BEGIN\n{hdr_b64}\nHDR_END\n"
+        f"GOOD_BEGIN\n{hdr_b64}\nGOOD_END\n"
+        f"MD5TOOL:{up._MD5_PROBE}  -\nB64TOOL:eAo=\nDDTOOL:ok\n"
+        f"FREE ubi1:userdata 200 50 150 25% /data\n"
+        f"MARK_BEGIN\nMARK_END\n{up.OK}\n"
+    )
+    pre = up.parse_preflight(reply)
+    assert pre["boot_kind"] == "mtd"
+    assert pre["mtd_dev"] == "/dev/mtd15"
+    assert pre["partition_bytes"] == 15990784
+    assert up.preflight_problems(pre) == []
+    for c in (up.read_chunk_cmd(0, 4, mtd=True),
+              up.refresh_good_cmd(4096, mtd=True),
+              up.digests_cmd(4096, mtd=True),
+              up.verify_cmd(4096, mtd=True),
+              up.write_cmd(up.NEW_IMG, 4096, mtd=True)):
+        assert c.rstrip().endswith(f"echo {up.OK}"), c
+        assert "/init --boot-" in c

@@ -1,8 +1,8 @@
 # emOS
 
-A Linux distribution for the Amazon Echo Dot Gen 2 ("biscuit") and the Echo
-Gen 2 ("radar") that runs
-EchoMuse with **no Amazon userspace at all** — no Android init, no
+A Linux distribution for the Amazon Echo Dot Gen 2 ("biscuit"), Echo Gen 2
+("radar"), Echo Dot Gen 3 ("donut"), and Echo Dot Gen 3 Refresh ("crumpet")
+that runs EchoMuse with **no Amazon userspace at all** — no Android init, no
 `system_server`, no `mediaserver`, no audio HAL.
 
 It is a distribution in the ordinary sense: it does not include a kernel of its
@@ -72,8 +72,11 @@ adb shell su -c 'dd if=/dev/block/mmcblk0p10' > boot_a_x.img
 
 # 2. Build. Reuses the kernel and DTBs out of your own image, and builds the
 #    init for that kernel's architecture: 64-bit for FireOS 5, 32-bit ARM for
-#    FireOS 6.
+#    FireOS 6. For boards needing a cmdline recipe or skip_initramfs patch
+#    (radar, donut, crumpet), set EMOS_BOARD:
 ./build.sh boot_a_x.img emos-boot.img
+# Example for Echo Dot 3rd gen Refresh (crumpet, SLC NAND):
+EMOS_BOARD=crumpet ./build.sh boot_b.img emos-crumpet-boot.img
 
 # 3. Flash (TWRP, or over the network from a running emOS — see below).
 dd if=emos-boot.img of=/dev/block/mmcblk0p10

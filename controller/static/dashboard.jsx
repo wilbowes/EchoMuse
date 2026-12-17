@@ -3629,6 +3629,9 @@ const _echoBoard = (model = '', name = '') => {
   // Read off 41C8 (stock FireOS 6), 2026-11-01. TWRP's own strings are not
   // trusted here: in recovery the identity is read off /system.
   if (m.toUpperCase() === 'AEODN' || n === 'donut_puffin') return 'donut';
+  // Echo Dot 3rd gen Refresh (crumpet, SLC NAND MT8167): ro.product.model=AEOCP,
+  // ro.product.name=crumpet (verified off stock FireOS 6.5.7.4.1 /system/build.prop).
+  if (m.toUpperCase() === 'AEOCP' || n === 'crumpet') return 'crumpet';
   if (n.includes('biscuit')) return 'biscuit';
   if (!n && m.toLowerCase().includes('amazon')) return 'biscuit';
   return '';
@@ -5065,7 +5068,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // amonet-biscuit's generations, so _unlockVerdict is biscuit's alone.
     // The donut likewise: its FireOS 6 is the same headless build, and its
     // unlock (kaeru) leaves no amonet LK to read.
-    const emosOnly = { radar: 'an Echo 2nd gen (radar)', donut: 'an Echo Dot 3rd gen (donut)' };
+    const emosOnly = {
+      radar: 'an Echo 2nd gen (radar)',
+      donut: 'an Echo Dot 3rd gen (donut)',
+      crumpet: 'an Echo Dot 3rd gen Refresh (crumpet)',
+    };
     if (emosOnly[board] && !isEmos) {
       expectDisconnect.current = true;
       try { await c.close(); } catch {}
@@ -5581,6 +5588,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       // donut payload without it (em_emos_ota.NEEDS_OWN_E2FSCK, #1182).
       donut: ['bin/sh', 'bin/linker',
               'lib/modules/wlan_mt76x8_sdio_prealloc.ko', 'lib/modules/wlan_mt76x8_sdio.ko'],
+      crumpet: ['bin/sh', 'bin/linker',
+                'lib/modules/wlan_mt76x8_sdio_prealloc.ko', 'lib/modules/wlan_mt76x8_sdio.ko'],
     };
   }
 
