@@ -633,7 +633,7 @@ async def _stream_listen(device: em_device.Device):
                             eff_threshold = dev_wake["threshold"]
                     log.info(
                         f"[{device.device_id}] Wake word detected "
-                        f"(source={source}, score={score:.3f}, "
+                        f"(source={source}, word={_wake_key(device, dev_wake, source, fired_key)}, score={score:.3f}, "
                         f"threshold={eff_threshold:.3f}, "
                         f"rms={rms:.4f}, floor={device.noise_floor:.4f}"
                         + (f", scored {(loop.time() - arrived) * 1000:.0f}ms "
@@ -643,7 +643,7 @@ async def _stream_listen(device: em_device.Device):
                     )
                     em_dbwriter.submit(db.log_device,
                         device.device_id, "info", "device",
-                        f"Wake word detected (score={score:.3f}, {source})"
+                        f"Wake word detected ({_wake_key(device, dev_wake, source, fired_key)}, score={score:.3f}, {source})"
                     )
                     if em_alarm.ringing_devices():
                         # Silence the ring now rather than at turn start: the

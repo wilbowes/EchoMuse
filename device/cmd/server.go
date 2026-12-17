@@ -1615,6 +1615,12 @@ const speakerRate = 48000
 // localDuck is set in main before any wake can cross.
 var localDuck *speaker.LocalDuck
 
+// wakeName is the word in a log line (#112): a stock name as it is, a custom
+// model's file name without its directory or extension.
+func wakeName(model string) string {
+	return strings.TrimSuffix(filepath.Base(model), ".onnx")
+}
+
 func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 	spk *speaker.PcmSpeaker, srv *server.Server, model string, word int,
 	score, crossed float32, at time.Time) {
@@ -1641,10 +1647,10 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 		var ok bool
 		session, ok = dc.OpenListen(at, word)
 		if !ok {
-			log.Printf("[listen] wake %.3f inside open session %d — ignored", score, session)
+			log.Printf("[listen] wake %.3f (%s) inside open session %d — ignored", score, wakeName(model), session)
 			return
 		}
-		log.Printf("[listen] wake %.3f opened session %d", score, session)
+		log.Printf("[listen] wake %.3f (%s) opened session %d", score, wakeName(model), session)
 	}
 	// #263: light the listening ring NOW, from the one place that already
 	// knows the wake happened. The crossing used to travel to the controller

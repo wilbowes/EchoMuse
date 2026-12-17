@@ -1369,6 +1369,9 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
   // scrollable box so a long history never scrolls the stat tiles (or the
   // rest of the tab) out of view.
   const recent = turns.slice().reverse();
+  // Which word woke each turn (#112): a column only once the list holds
+  // turns from more than one, so a one-word Echo's rows are unchanged.
+  const showWord = new Set(recent.map(t => t.wake_model).filter(Boolean)).size > 1;
   const scale = Math.max(3000, ...recent.map(t => turnSegments(t).shown));
 
   return (
@@ -1427,6 +1430,11 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
                   ))}
                 </div>
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', width: 34, flexShrink: 0 }}>{fmtS(seg.shown)}</span>
+                {showWord && (
+                  <span title={t.wake_model || 'not a wake word'} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', ..._ROW_TEXT, flex: '0 0 12ch' }}>
+                    {t.wake_model ? wwModelLabel(t.wake_model) : ''}
+                  </span>
+                )}
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', width: '18ch', whiteSpace: 'nowrap', flexShrink: 0, color: failed ? 'var(--warn)' : 'var(--ok)' }}>
                   {t.outcome === 'ok' ? 'ok' : (t.outcome || '?').replace(/_/g, ' ')}
                 </span>
@@ -1456,7 +1464,7 @@ function TurnObservability({ turns, deviceId, deviceLabel, recordingsOn, nearMis
               <div style={{ marginTop: 'var(--space-5)', background: 'var(--hairline)', border: '1px solid var(--track)', borderRadius: 'var(--radius-md)', padding: 'var(--space-4) var(--space-6)', fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--text2)', lineHeight: 1.7 }}>
                 <span style={{ color: 'var(--muted)' }}>{t.trigger}</span>
                 {' · '}listening {fmtS(seg.listen)} · transcribe {fmtS(seg.transcribe)} · respond {fmtS(seg.respond)} · total {fmtS(Math.max(t.total_ms, 0))}
-                {t.wake_model ? <><br/>wake {t.wake_model.replace(/\.[a-z]+$/, '').split('/').pop()} score {t.wake_score?.toFixed(3)} (thr {t.wake_threshold?.toFixed(2)}) · noise floor {t.noise_floor?.toFixed(4)}</> : null}
+                {t.wake_model ? <><br/>wake {wwModelLabel(t.wake_model)} score {t.wake_score?.toFixed(3)} (thr {t.wake_threshold?.toFixed(2)}) · noise floor {t.noise_floor?.toFixed(4)}</> : null}
                 {t.underruns != null ? <>{t.wake_model ? ' · ' : <br/>}underruns <span style={{ color: t.underruns > 0 ? 'var(--warn)' : 'inherit' }}>{t.underruns}</span></> : null}
                 {t.stt_text ? <><br/>“{t.stt_text.length > 90 ? t.stt_text.slice(0, 90) + '…' : t.stt_text}”</> : null}
               </div>
@@ -2546,7 +2554,8 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
             const wwLabel = wwModelLabel(cfgEff.owwModel);
             return (
               <div style={{ minHeight:'100%', display:'flex', flexDirection:'column' }}>
-                <Panel label={`Voice activity — ${wwLabel} @ ${wakeBar(cfgEff, wakeModels).value.toFixed(2)}`} style={{ flex:1 }}>
+                <Panel label={`Voice activity — ${wwLabel} @ ${wakeBar(cfgEff, wakeModels).value.toFixed(2)}`
+                  + (cfgEff.owwModel2 ? ` · ${wwModelLabel(cfgEff.owwModel2)} @ ${wakeBar(cfgEff, wakeModels, 1).value.toFixed(2)}` : '')} style={{ flex:1 }}>
                   <TurnObservability
                     turns={turns}
                     deviceId={device.device_id}
