@@ -911,8 +911,8 @@ MIGRATIONS: list[str] = [
     # collapsed to the same address and Home Assistant treated two Echoes as
     # one, overwriting the first (#212, found by @lennart24 in #217):
     #
-    #     G090LF9920110C9K -> 090F9920110C9 -> 90:F9:92:01:10:C9
-    #     G090LF9920110C9R -> 090F9920110C9 -> 90:F9:92:01:10:C9
+    #     G090LF5E6F7A8B9X -> 090F5E6F7A8B9 -> 90:F5:E6:F7:A8:B9
+    #     G090LF5E6F7A8B9Y -> 090F5E6F7A8B9 -> 90:F5:E6:F7:A8:B9
     #
     # And because it was a function, changing it to fix that would have
     # changed EVERY device's identity, orphaning every HA device row and the
