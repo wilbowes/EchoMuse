@@ -322,3 +322,11 @@ kernel booted in RAM on 2026-10-29; fixture
   100 Hz–16 kHz; stock's -50 dB threshold pumps).
 - **LED ring.** `is31fl3236` at `0-003f` with `RingLED0` 210 degrees clockwise
   from Vol+.
+- **Light sensor and Bluetooth.** `tsl2572` on IIO (`in_illuminance0_input`)
+  and MT7668 SDIO Bluetooth (`/dev/stpbt` via `btmtksdio.ko`, `HCIPollRead`),
+  matching `donut`.
+- **emOS (SLC NAND).** `boot_a`/`boot_b` live on raw MTD (`/proc/mtd`),
+  `/system` mounts SquashFS from `ubiblock1_0`/`ubiblock1_1` according to
+  `androidboot.slot_suffix`, and `/data` mounts UBIFS (`ubi1:userdata`) with no
+  `e2fsck`. The 32-bit ARM kernel requires the `skip_initramfs` rename and the
+  199-byte `initrd=0x44000000,<size>` recipe (`ramdisk_end = 0x44400000`).
