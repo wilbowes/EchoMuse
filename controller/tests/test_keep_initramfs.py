@@ -143,4 +143,4 @@ def test_gnu_gzip_reproduces_its_own_stream():
 
 
 def test_only_boards_whose_bootloader_skips_are_patched():
-    assert b.SKIPS_INITRAMFS == {"radar", "donut"}
+    assert b.SKIPS_INITRAMFS == {"radar", "donut", "crumpet", "doebrite"}
