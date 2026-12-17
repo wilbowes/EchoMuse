@@ -104,6 +104,15 @@ options:
   # goes idle while the controller is still waiting, which is the same silent
   # failure from the other side.
   tts_wait_timeout: 30
+  # The login a PBX presents to carry a telephone call on an Echo
+  # (docs/calls.md). Both empty, the default, refuses every call: nothing
+  # can ring an Echo or open its microphone this way until both are set.
+  call_username: ""
+  call_password: ""
+  # A second echo canceller (WebRTC AEC3) on the Echo's microphone during a
+  # call, after the Echo's own, so the far end does not hear itself back
+  # (docs/calls.md). Off only to compare, or if it misbehaves.
+  call_echo_filter: true
 schema:
   server_host: "str"
   server_port: "int(1,65535)"
@@ -120,3 +129,6 @@ schema:
   log_levels: "str"
   extra_ca_cert: "str?"
   tts_wait_timeout: "int(5,120)"
+  call_username: "str?"
+  call_password: "password?"
+  call_echo_filter: "bool?"

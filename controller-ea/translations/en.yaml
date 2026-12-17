@@ -104,3 +104,24 @@ configuration:
       silent — no audio and no error, which looks like a deaf Echo. Above
       120 is not accepted, because the ring stops showing that the Echo is
       working at 135 seconds.
+  call_username:
+    name: Call username
+    description: >-
+      Lets a telephone system (Asterisk) ring an Echo and carry a two-way
+      call on it. This is the username it must present. Leave this and the
+      call password empty unless you use that: with either one empty, every
+      call is refused. See docs/calls.md.
+  call_password:
+    name: Call password
+    description: >-
+      The password for the call username. Whoever holds both can ring an
+      Echo and, on a call it places itself, hear the room without anyone
+      pressing a button, so use a long random value and give it only to
+      your own telephone system.
+  call_echo_filter:
+    name: Call echo filter
+    description: >-
+      Runs a second echo canceller on the Echo's microphone during a call, on
+      top of the Echo's own, so the person on the phone does not hear their
+      own voice come back. Leave it on. Turn it off only to compare, or if
+      calls sound worse with it.

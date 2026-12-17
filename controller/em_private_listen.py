@@ -13,6 +13,7 @@ import logging
 import em_alarm
 import em_announce
 import em_barge
+import em_call
 import em_db as db
 import em_dbwriter
 import em_device
@@ -75,6 +76,13 @@ async def private_listen(device: em_device.Device) -> None:
                      f"ignored — already closed on the Echo "
                      f"({(asyncio.get_event_loop().time() - ev['arrived']) * 1000:.0f}ms "
                      f"after it arrived, {ev['age_ms']}ms old when sent)")
+            continue
+        if em_call.active(device) is not None:
+            # A ringing call holds voice_lock and the speaker, which below
+            # would read as a reply to barge in on: the ring flushed and the
+            # session's audio queued for a turn.
+            await device.listen_close(ev["session"], "call")
+            log.info(f"[{device.device_id}] wake during a call declined")
             continue
         busy = (device.voice_lock.locked()
                 or (device.private_turn_task is not None

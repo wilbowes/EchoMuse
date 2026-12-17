@@ -56,6 +56,9 @@ Assistant **follow-up question** ("continue conversation", or an
 nothing; the controller ends it at end of speech exactly as it closes a
 session, and the Echo goes back to listening locally.
 
+A telephone call opens it too, where calls have been turned on. That case has
+its own rules, under *Calls* below.
+
 ### What is honest to claim, and what is not
 
 - Say: *audio leaves the Echo only after it hears the wake word, and only
@@ -66,6 +69,58 @@ session, and the Echo goes back to listening locally.
 - Do not say *audio never leaves the device* or *fully local*: the command goes
   to the controller and on to Home Assistant's speech-to-text, wherever the
   user configured that to run.
+
+## Calls
+
+A telephone call (`docs/calls.md`) is off until a login is set for it
+(`EM_CALL_USERNAME`, `EM_CALL_PASSWORD`). Without one the controller refuses
+every call and nothing in this section can happen.
+
+- **Ringing sends nothing.** A call to the Echo opens the microphone only when
+  it is answered: a tap on the action button, or the telephone system
+  answering on the user's behalf.
+- **A call the Echo places opens it at once**, because the telephone system
+  starts that call. Whoever holds the call login can therefore hear the room
+  without anyone at the Echo pressing a button. The ring is lit green for as
+  long as a call is up.
+- **During a call the Echo streams continuously.** The controller sets
+  `owwOnDevice` to `off` on the Echo for the length of the call, without
+  storing it, and passes the audio to the telephone system and nowhere else:
+  it reaches no wake word scorer, no turn, no Home Assistant, no recording and
+  no wake clip.
+- **The Echo reports `stream` and is shown streaming.** A private Echo reads
+  as `unknown`, "switching to private listening", for the length of the call:
+  there is no state for a call.
+- **The call's end puts the stored mode back**, on every exit path, and the
+  Echo reports again. The push is not taken as proof, and neither is a
+  report that may be older than the push. The controller pings the Echo after
+  the push; the Echo answers behind the push and behind its own reports.
+  Until that answer is in, the Echo's state is not `stream`, and the frames
+  it sent before that have arrived, the controller still drops its audio as
+  the call's, so the last frames of a call reach no scorer and no wake clip
+  either. An Echo that has not answered, or goes on reporting `stream`, has
+  its mode pushed again and is not released. If the stored mode cannot be read, the controller
+  sends `mic_stop`: nothing falls back to streaming. An Echo whose own mode
+  is a streaming one ("On the controller") is back in it with the push.
+- **A configuration push in mid-call does not end the stream for good.** It
+  puts a private Echo back to its own mode; the Echo reports that, and the
+  call opens the stream again.
+- **The wake word during a call opens nothing.** While a call rings the Echo
+  still listens privately; a session it opens is closed at once, and is
+  neither a voice turn nor a barge.
+- **Home Assistant does not reach into a call.** An announcement is not
+  played and is reported as not played. A question Home Assistant asks
+  (`start_conversation`) opens the microphone after the call, never during it.
+- **Mute wins.** A muted Echo rejects the stream; the call connects and the
+  far end hears nothing.
+
+One rule above does not hold for a call: **the Echo does not enforce a limit
+of its own on this stream.** A session ends on the Echo after `maxOpen`
+whatever the controller does; a call's stream ends when the controller ends
+it. If the controller's link drops, the audio has nowhere to go and the stored
+mode is pushed again when the Echo reconnects. A controller that hangs with
+the link up leaves the Echo streaming to it, exactly as an Echo set to "On the
+controller" would.
 
 ## Wake word off from Home Assistant
 

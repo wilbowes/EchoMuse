@@ -57,6 +57,9 @@ zeroconf==0.154.0
 # numpy forward (#224) therefore means deciding to drop kvm64, or building
 # numpy from source with a lower baseline — not a version edit.
 numpy==2.3.5
+# WebRTC AEC3 for a call's second echo stage (em_call.EchoStage). Optional at
+# run time: without it a call still connects, on the Echo's own canceller.
+pywebrtc-audio==0.2.0
 scipy
 tqdm
 scikit-learn
