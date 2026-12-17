@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.29.0-ea.2 (Early Access)
+
+**Sendspin music no longer turns to noise 15–30 seconds into a track.** With firmware v2.21.0-ea.1 the Echo misread Music Assistant's Opus audio once it was sent more than about 17 seconds ahead, which Music Assistant does on most tracks (#1376). Pair with firmware v2.21.0-ea.2, which this controller offers, and emOS emos-v0.12. Nothing else has changed since 2.29.0-ea.1.
+
+**No database changes since 2.28.0.**
+
+### Fixed
+
+- **Sendspin music streamed as Opus turned to noise 15–30 seconds into a track** on firmware v2.21.0-ea.1. FLAC streams were not affected (#1376, #1377).
+
+### Known issues
+
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@breakthestatic (#1376, #1377).
+
 ## 2.29.0-ea.1 (Early Access)
 
 **Sendspin now needs Music Assistant 2.10.7 or later.** With firmware v2.21.0-ea.1 the Echo sends only what the current Sendspin spec defines, so Music Assistant stops logging it as a "non-compliant client". Music Assistant 2.10.0 to 2.10.6 still expects the older forms and can no longer pair with it.
