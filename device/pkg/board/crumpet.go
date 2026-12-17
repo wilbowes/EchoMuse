@@ -28,8 +28,13 @@ var crumpetHardware = &Hardware{
 	},
 	// These control names/values match this unit's original mixer_paths.xml
 	// and were applied successfully before the measured capture.
-	Routes:     donutRoutes,
-	InputGains: donutInputGains,
+	Routes:       donutRoutes,
+	InputGains:   donutInputGains,
+	LightSensors: []LightSensor{{Driver: "tsl2572", Attr: "in_illuminance0_input", Bus: BusIIO}},
+	// Same MT7668 SDIO Bluetooth radio and btmtk_fops driver as donut: read()
+	// returns 0 bytes when no HCI packet is queued, so read through poll().
+	HCI:         "/dev/stpbt",
+	HCIPollRead: true,
 	Speaker: Speaker{
 		Volume: donutVolume,
 		Jack:   donutJack,

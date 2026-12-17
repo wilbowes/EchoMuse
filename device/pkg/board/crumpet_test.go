@@ -38,4 +38,10 @@ func TestMeasuredCrumpetProfile(t *testing.T) {
 	if l.Speaker.Voicing != donutVoicing {
 		t.Fatalf("wrong Voicing: got %p, want donutVoicing", l.Speaker.Voicing)
 	}
+	if l.HCI != "/dev/stpbt" || !l.HCIPollRead {
+		t.Fatalf("wrong Bluetooth HCI binding: hci=%q poll=%v", l.HCI, l.HCIPollRead)
+	}
+	if len(l.LightSensors) != 1 || l.LightSensors[0].Driver != "tsl2572" {
+		t.Fatalf("wrong LightSensors: %+v", l.LightSensors)
+	}
 }
