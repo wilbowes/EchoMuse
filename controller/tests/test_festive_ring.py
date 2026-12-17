@@ -1,4 +1,4 @@
-"""The Christmas idle ring (ledChristmas): the ring's resting look."""
+"""The festive idle ring (ledFestive): the ring's resting look."""
 import asyncio
 from types import SimpleNamespace
 
@@ -7,7 +7,7 @@ import em_leds
 import em_scenes
 
 
-def _device(christmas, anim=True, busy=False, outcome=None):
+def _device(festive, anim=True, busy=False, outcome=None):
     sent, frames = [], []
 
     async def send_led_anim(spec):
@@ -18,19 +18,19 @@ def _device(christmas, anim=True, busy=False, outcome=None):
     return SimpleNamespace(
         device_id="dev", led_anim_capable=anim, barge_detected=False,
         last_turn_outcome=outcome, is_busy=lambda: busy,
-        led_scene=em_scenes.resolve({"ledChristmas": christmas}),
+        led_scene=em_scenes.resolve({"ledFestive": festive}),
         send_led_anim=send_led_anim, set_leds=set_leds), sent, frames
 
 
 def test_off_by_default():
-    assert em_db.DEFAULT_DEVICE_CONFIG["ledChristmas"] is False
+    assert em_db.DEFAULT_DEVICE_CONFIG["ledFestive"] is False
     assert em_scenes.resolve({})["idle_anim"] is None
     # Only a real true turns it on; a stray string must not.
-    assert em_scenes.resolve({"ledChristmas": "true"})["idle_anim"] is None
+    assert em_scenes.resolve({"ledFestive": "true"})["idle_anim"] is None
 
 
-def test_christmas_is_a_dim_slow_red_green_chase_with_no_dead_man():
-    spec = em_scenes.resolve({"ledChristmas": True})["idle_anim"]
+def test_festive_is_a_dim_slow_red_green_chase_with_no_dead_man():
+    spec = em_scenes.resolve({"ledFestive": True})["idle_anim"]
     assert spec["pattern"] == "rotate" and spec["ttlSec"] == 0
     assert spec["periodMs"] >= 1000
     colors = [tuple(c) for c in spec["colors"]]
@@ -56,7 +56,7 @@ def test_rest_is_the_chase_with_it():
     # Firmware without led_anim gets the same colours, standing still.
     dev, _, frames = _device(True, anim=False)
     asyncio.run(em_leds.leds_off(dev))
-    assert [(l["r"], l["g"], l["b"]) for l in frames[0]] == em_scenes.CHRISTMAS_COLORS
+    assert [(l["r"], l["g"], l["b"]) for l in frames[0]] == em_scenes.FESTIVE_COLORS
 
 
 def test_a_turn_end_cue_hands_back_to_the_chase(monkeypatch):
@@ -93,9 +93,9 @@ def test_switching_it_on_paints_now_and_off_clears():
     async def send_control(msg):
         pass
     dev.send_control = send_control
-    asyncio.run(em_device_config.apply_live_config("dev", dev, {"ledChristmas": True}))
-    assert sent[-1] == em_scenes.CHRISTMAS_ANIM
-    asyncio.run(em_device_config.apply_live_config("dev", dev, {"ledChristmas": False}))
+    asyncio.run(em_device_config.apply_live_config("dev", dev, {"ledFestive": True}))
+    assert sent[-1] == em_scenes.FESTIVE_ANIM
+    asyncio.run(em_device_config.apply_live_config("dev", dev, {"ledFestive": False}))
     assert sent[-1] == {"pattern": "off"}
 
 
