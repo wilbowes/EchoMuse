@@ -376,8 +376,8 @@ def init_supports_trial(init_binary: bytes) -> bool:
 
 def init_supports_nand(init_binary: bytes) -> bool:
     """Whether this init understands raw SLC NAND MTD boot partitions (both
-    bad-block-aware rollback and the --boot-write OTA helper)."""
-    return b"--boot-write" in init_binary
+    bad-block-aware rollback, --boot-write OTA helper, and BCB confirmation)."""
+    return b"--boot-write" in init_binary and b"--bcb-success" in init_binary
 
 
 # ── The trial mark ───────────────────────────────────────────────────────────
@@ -475,7 +475,8 @@ def preflight_cmd() -> str:
         f"busybox dd if=/dev/zero of={NEW_IMG}.probe bs={BLOCK} count=1 "
         f"conv=notrunc,fsync 2>/dev/null && echo DDTOOL:ok; "
         f"rm -f {NEW_IMG}.probe; "
-        f"elif /init --boot-info >/tmp/.em_bi 2>/dev/null && grep -q '^KIND=mtd$' /tmp/.em_bi; then "
+        f"elif /init --help 2>&1 | grep -q -- '--boot-info' && "
+        f"/init --boot-info >/tmp/.em_bi 2>/dev/null && grep -q '^KIND=mtd$' /tmp/.em_bi; then "
         f"echo BOOTKIND:mtd; "
         f"echo \"MTDSIZE:$(sed -n 's/^SIZE=//p' /tmp/.em_bi)\"; "
         f"echo \"MTDDEV:$(sed -n 's/^DEV=//p' /tmp/.em_bi)\"; "
@@ -688,11 +689,24 @@ def md5_after(out: str, prefix: str) -> str:
     return ""
 
 
+def bcb_unconfirm_cmd() -> str:
+    """Clear the Amazon rolling-BCB successful bit on the running NAND slot
+    before an in-place boot write so a power loss mid-erase falls back cleanly
+    to the preserved Mode-3 slot once preloader tries expire."""
+    return (
+        f"if /init --help 2>&1 | grep -q -- '--bcb-unconfirm'; then "
+        f"/init --bcb-unconfirm 2>&1; echo \"BCBRC:$?\"; "
+        f"else echo \"BCBRC:0\"; fi; echo {OK}"
+    )
+
+
 def write_verdict(out: str, want_md5: str) -> str:
     """"ok", "mismatch" (the partition holds something else now) or
     "unknown" (the command did not finish, so nothing is known)."""
     if OK not in (out or ""):
         return "unknown"
+    if _line(out, "DD:") != "0":
+        return "mismatch"
     return "ok" if md5_after(out, "READBACK:") == want_md5 else "mismatch"
 
 
@@ -880,12 +894,22 @@ async def run_update(io) -> str:
         await io.sh(CONFIRM_CMD, 20.0)
         raise Refused("could not write the trial mark" + UNCHANGED)
 
+    if mtd:
+        bcb_out = await io.sh(bcb_unconfirm_cmd(), 30.0)
+        if OK not in bcb_out or _line(bcb_out, "BCBRC:") != "0":
+            await io.sh(CONFIRM_CMD, 20.0)
+            raise Refused(
+                "could not arm the bootloader slot retry counter before "
+                "writing NAND" + UNCHANGED)
+
     await io.step("Writing the boot partition — do not unplug the Echo")
-    verdict = write_verdict(
-        await io.sh(write_cmd(NEW_IMG, len(image), mtd=mtd), 180.0), info["md5"])
-    if verdict != "ok":
-        # Unknown (the link dropped mid-command) or a mismatch: ask the flash
-        # itself, once any dd still running has had time to finish.
+    write_out = await io.sh(write_cmd(NEW_IMG, len(image), mtd=mtd), 180.0)
+    verdict = write_verdict(write_out, info["md5"])
+    if verdict == "unknown" or (verdict == "mismatch" and _line(write_out, "DD:") == "0"):
+        # Unknown (the link dropped mid-command) or a readback mismatch after
+        # a zero-exit write: ask the flash itself, once any dd still running
+        # has had time to finish. Never let a stale digest override a non-zero
+        # write exit code.
         await io.sleep(10.0)
         out = await io.sh(verify_cmd(len(image), mtd=mtd), 90.0)
         if md5_after(out, "DEVMD5:") == info["md5"]:

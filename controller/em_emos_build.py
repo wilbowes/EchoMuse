@@ -741,7 +741,8 @@ def pack_kernel_of(parts: dict) -> bytes:
                     parts.get("mtkhdr", b""))
 
 
-def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64) -> list:
+def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64,
+                         board: str = None) -> list:
     """Everything wrong with a candidate init, as sentences, or an empty list.
 
     Both properties are silent when wrong and fatal on the device: there is no
@@ -773,6 +774,11 @@ def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64) -> list:
             "the init binary is not statically linked (it is position "
             "independent, so it needs a dynamic loader that does not exist "
             "at PID 1)")
+    if board in NAND_BOARDS and (
+            b"--boot-write" not in init_binary or b"--bcb-success" not in init_binary):
+        problems.append(
+            f"the init binary does not support raw SLC NAND / Amazon rolling "
+            f"BCB confirmation required for {board}")
     return problems
 
 
@@ -798,7 +804,7 @@ def build_emos_image(reference: bytes, init_binary: bytes, version: str,
     # Against the REFERENCE's kernel, not a constant: the same function builds
     # for both, and only the user's own image knows which.
     arch = reference_kernel_arch(reference)
-    problems = init_binary_problems(init_binary, arch or ARCH_ARM64)
+    problems = init_binary_problems(init_binary, arch or ARCH_ARM64, board=board)
     if problems:
         raise BuildError("; ".join(problems))
 

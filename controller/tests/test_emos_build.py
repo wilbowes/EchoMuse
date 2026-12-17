@@ -1078,7 +1078,7 @@ def crumpet_reference(trailing: bytes = b""):
 
 def test_crumpet_builds_from_raw_mtd_dump_with_trailing_signature():
     trailing = b"\x30\x82\x01\x00" + b"\xff" * 4092
-    init32 = fake_init(machine=40, elf_class=1)
+    init32 = fake_init(machine=40, elf_class=1) + b"--boot-write\0--bcb-success\0"
     info = eb.build_emos_image(crumpet_reference(trailing=trailing), init32,
                                "emos-v0.13", board="crumpet")
     rs = _ramdisk_size(info["image"])
@@ -1086,6 +1086,13 @@ def test_crumpet_builds_from_raw_mtd_dump_with_trailing_signature():
     assert info["cmdline"] == f"bootopt=64S3,32N2,32N2 initrd={RADDR:#x},{rs}"
     assert "ramoops" not in info["cmdline"]
     assert eb.CMDLINE_RECIPES["crumpet"].ramdisk_end == 0x44400000
+
+
+def test_crumpet_build_refuses_init_without_nand_and_bcb_support():
+    init32_old = fake_init(machine=40, elf_class=1)
+    with pytest.raises(eb.BuildError, match="SLC NAND"):
+        eb.build_emos_image(crumpet_reference(), init32_old,
+                            "emos-v0.13", board="crumpet")
 
 
 def test_crumpet_refuses_trailing_bytes_when_board_not_named():
@@ -1161,7 +1168,7 @@ def test_crumpet_mode3_board_name_roundtrips_and_builds():
     ref = bytearray(crumpet_reference())
     ref[48:64] = b"USB+WLAN-RootADB"
     # Update header SHA1 so roundtrip_diff checks the full header cleanly.
-    init32 = fake_init(machine=40, elf_class=1)
+    init32 = fake_init(machine=40, elf_class=1) + b"--boot-write\0--bcb-success\0"
     assert eb.roundtrip_diff(bytes(ref), ignore_id=True) is None
     info = eb.build_emos_image(bytes(ref), init32, "emos-v0.13", board="crumpet")
     assert info["image"][48:64] == b"USB+WLAN-RootADB"
