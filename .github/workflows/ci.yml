@@ -52,6 +52,10 @@ jobs:
       - name: Audio bench metrics
         working-directory: tools/audio_bench
         run: python -m pytest test_metrics.py -q
+      # The ratchet decides whether the lint jobs are red, so it is tested
+      # like anything else that decides something.
+      - name: Ratchet tests
+        run: python -m pytest tools/hygiene -v -p no:cacheprovider
 
   # Its own job so it runs beside the unit suite rather than after it: the
   # two were 165 s + 80 s in one job, which set the whole run's wall time.
@@ -951,6 +955,26 @@ jobs:
             echo "::error::not gofmt-formatted -- run: gofmt -w cmd internal pkg tools"
             exit 1
           fi
+      # staticcheck as a RATCHET (#822): the 14 findings on 2026-12-14 are in
+      # tools/hygiene/baseline/staticcheck.txt and pass; a new one, or one in
+      # a file that had none, fails. Fixing one also fails until the baseline
+      # is lowered, so the count only goes down.
+      #
+      # GOTOOLCHAIN=auto for the INSTALL only, as for govulncheck: this runner
+      # is pinned to the firmware's Go by go.mod, and the day staticcheck's
+      # minimum Go passes it the install still builds. The analysis itself
+      # runs under the module's own Go.
+      #
+      # Same scope as vet. cmd/ and the //go:build server bindings need the
+      # tinyalsa headers, which only the compiler image has, so they are not
+      # checked here; the U1000 findings in dacstep.go and boardoutput.go
+      # (holdMute) are code that only the server build calls.
+      - name: Install staticcheck
+        run: GOTOOLCHAIN=auto go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 # 2026.2.2
+      - name: Run staticcheck
+        run: |
+          python3 tools/hygiene/ratchet.py staticcheck --cwd device -- \
+            staticcheck ./internal/... ./pkg/...
 
   shell-lint:
     name: Shell lint (shellcheck)
