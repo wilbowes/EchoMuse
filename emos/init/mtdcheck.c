@@ -142,6 +142,39 @@ int main(void)
         unlink(GOODIMG);
     }
 
+    /* 4. Amazon rolling BCB scanner and slot activation logic. */
+    {
+        const unsigned esz = 4096;
+        unsigned char *blocks = malloc(8 * esz);
+        memset(blocks, 0xff, 8 * esz);
+        /* Place a valid BCB in block 5: slot_a=0x7f, slot_b=0xfe (b active? no, a=15, b=14). */
+        unsigned char *b5 = blocks + 5 * esz;
+        memset(b5, 0x00, 0x380);
+        memcpy(b5 + 0x360, "\0ABB\1", 5);
+        b5[0x365] = 0x7f;
+        b5[0x366] = 0xfe;
+
+        int is_bad[8] = {0, 0, 0, 0, 0, 0, 1, 0}; /* block 6 bad! */
+        int valid[8] = {0}, chosen = -1, spare = -1;
+        int rc = bcb_rr_scan_buf(blocks, esz, is_bad, 8, &chosen, valid, &spare);
+        check("bcb_rr_scan_buf finds block 5 and skips bad block 6 to spare 7",
+              rc == 0 && chosen == 5 && valid[5] == 1 && spare == 7);
+
+        bcb_apply_activate(b5, 1); /* activate slot b */
+        check("bcb_apply_activate(b) sets slot_b=0x7f and demotes slot_a to 0x7e",
+              b5[0x366] == 0x7f && b5[0x365] == 0x7e);
+
+        bcb_apply_activate(b5, 0); /* activate slot a */
+        check("bcb_apply_activate(a) sets slot_a=0x7f and demotes slot_b to 0x7e",
+              b5[0x365] == 0x7f && b5[0x366] == 0x7e);
+
+        /* No valid block -> fails closed. */
+        memset(blocks, 0xff, 8 * esz);
+        rc = bcb_rr_scan_buf(blocks, esz, is_bad, 8, &chosen, valid, &spare);
+        check("bcb_rr_scan_buf refuses when no valid BCB exists", rc == -1);
+        free(blocks);
+    }
+
     if (failures) {
         printf("\n%d FAILED\n", failures);
         return 1;

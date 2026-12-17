@@ -68,7 +68,7 @@ const FILES = _emosSystemFiles();
   // the files are the same relative paths). Firmware and the linker are loaded
   // by the kernel and by every dynamic binary, not named by init, so they are
   // checked by directory.
-  for (const gen of [5, 6, "donut"]) {
+  for (const gen of [5, 6, "donut", "crumpet"]) {
     for (const f of FILES[gen]) {
       if (f === "bin/linker") continue;
       const named = f.includes("firmware/")
@@ -346,6 +346,30 @@ const armB = [{ name: "boot_b", arch: "arm" }];
   check("donut's refusal names the Echo Dot 3rd gen", /Echo Dot 3rd gen/.test(bad.reason));
   const k32 = d(p(), "v2", [{ name: "boot_a", arch: "arm" }, { name: "boot_b", arch: "arm64" }]);
   check("donut's kernel refusal says 64-bit is what it runs", /64-bit kernel an Echo Dot 3rd gen/.test(k32.reason));
+}
+
+// ── crumpet (Echo Dot 3rd gen Refresh): Mode-3 Root-ADB, SLC NAND MTD ───────
+{
+  const c = (p, layout, heads) => donorVerdict({ probe: p, layout, heads, files: FILES,
+                                                 board: "crumpet" });
+  const CRUMPET6 = { ...FOS6, name: "Fire OS 6574.1 (NS65741/8146)", files: FILES.crumpet };
+  const armOne = [{ name: "boot_b", arch: "arm" }];
+  const mk = (o = {}) => parseDonorProbe([
+    "ACTIVE_SLOT=a",
+    ...sysLines("a", o.a || CRUMPET6),
+    "_DONORPROBE_OK",
+  ].join("\n"));
+  const ok = c(mk(), "mtd", armOne);
+  check("crumpet Mode-3 with FireOS 6 /system and 32-bit kernel builds, as generation 6",
+        ok.ok && ok.gen === 6);
+  check("crumpet does not require TWRP or lk_a", ok.ok);
+  check("crumpet refuses a 64-bit kernel",
+        !c(mk(), "mtd", [{ name: "boot_b", arch: "arm64" }]).ok);
+  check("crumpet refuses a non-MTD layout", !c(mk(), "v2", armOne).ok);
+  const nomod = c(mk({ a: { ...CRUMPET6, missing: ["lib/modules/wlan_mt76x8_sdio.ko"] } }), "mtd", armOne);
+  check("crumpet refuses a /system without the SDIO WiFi module",
+        !nomod.ok && /wlan_mt76x8_sdio\.ko/.test(nomod.reason));
+  check("crumpet refuses FireOS 5 /system", !c(mk({ a: FOS5 }), "mtd", armOne).ok);
 }
 
 if (fails) { console.log(`\n${fails} failure(s)`); process.exit(1); }

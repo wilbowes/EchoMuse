@@ -3419,7 +3419,7 @@ const _STEP_MODE = {
 function _bannerMode(banner) {
   const b = (banner || '').toLowerCase();
   if (b.includes('omni') || b.includes('twrp') || b.includes('recovery')) return 'twrp';
-  if (b.includes('csm') || b.includes('biscuit')) return 'android';
+  if (b.includes('csm') || b.includes('biscuit') || b.includes('crumpet') || b.includes('aeocp')) return 'android';
   return 'unknown';
 }
 
@@ -4633,6 +4633,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [provSerial, setProvSerial] = useState('');
   // Which Echo the detect step found (_echoBoard): the build needs it.
   const [provBoard, setProvBoard] = useState('');
+  // True when an SLC NAND board (crumpet) connected directly over Mode-3
+  // FireOS Root-ADB: no TWRP reboot is needed, and boot/misc writes go through
+  // init32's MTD/BCB helper (/data/local/tmp/em_mtd).
+  const crumpetDirectRef = useRef(false);
   const [initFile, setInitFile]     = useState(null);
   const [emosConsole, setEmosConsole] = useState(null);
   // After a filtered serial picker was cancelled, the next one lists every
@@ -5133,6 +5137,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       addLog('Echo 2nd gen (radar): expecting FireOS 6 in both slots. The Escrow Boot Image '
            + 'step checks that before anything is written, and is the way back — keep that file.', 'warn');
     }
+    if (board === 'crumpet') {
+      addLog('Echo Dot 3rd gen Refresh (crumpet, SLC NAND): installing directly from Mode-3 '
+           + 'FireOS Root-ADB onto the inactive boot slot (keeping Mode-3 intact as fallback).', 'warn');
+    }
     if (!board) {
       expectDisconnect.current = true;
       try { await c.close(); } catch {}
@@ -5197,6 +5205,40 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
     }
 
+    // Mode-3 FireOS Root-ADB on crumpet (SLC NAND): no TWRP exists on this
+    // board, and adbd already runs as root with /data mounted RW and /proc/mtd
+    // accessible. Keep this USB session and install straight onto the inactive
+    // boot slot so the running Mode-3 slot stays untouched as a fallback.
+    crumpetDirectRef.current = false;
+    if (board === 'crumpet' && !inRecovery) {
+      const m3 = await c.shell(
+        'echo "UID=$(id -u 2>/dev/null)"; '
+        + 'grep -q \'"boot_a"\' /proc/mtd 2>/dev/null && grep -q \'"boot_b"\' /proc/mtd 2>/dev/null '
+        + '&& grep -q \'"misc"\' /proc/mtd 2>/dev/null && echo MTD=yes || echo MTD=no');
+      const uid = ((m3.match(/^UID=(\S+)/m) || [])[1] || '').trim();
+      const hasMtd = /^MTD=yes$/m.test(m3);
+      if (uid !== '0') {
+        expectDisconnect.current = true;
+        try { await c.close(); } catch {}
+        setAdb(null);
+        throw new Error(
+          `Echo Dot 3rd gen Refresh (crumpet) needs root ADB over USB (Mode-3 FireOS Root-ADB) `
+          + `before running the wizard — got uid ${uid || 'unknown'}. Nothing has been written.`);
+      }
+      if (!hasMtd) {
+        expectDisconnect.current = true;
+        try { await c.close(); } catch {}
+        setAdb(null);
+        throw new Error(
+          'Could not find boot_a, boot_b and misc in /proc/mtd on this crumpet. '
+          + 'Nothing has been written.');
+      }
+      crumpetDirectRef.current = true;
+      addLog(`Android ${effRelease || '?'} Mode-3 Root-ADB confirmed on crumpet — no TWRP reboot `
+           + 'needed; keeping this USB session.', 'ok');
+      return c;
+    }
+
     // Already where the next step needs the device: say so and keep the
     // connection, rather than rebooting recovery into recovery and making the
     // operator re-pick the same device from the USB picker.
@@ -5233,6 +5275,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // interface is the failure documented above, so reading stale here costs
     // the step rather than a log line.
     const held = adbRef.current;
+    if (held && crumpetDirectRef.current) {
+      addLog('Mode-3 Root-ADB session active on crumpet — skipping TWRP and reusing this session.', 'ok');
+      return held;
+    }
     if (held && _bannerMode(held.banner) === 'twrp') {
       addLog('Already connected to TWRP — reusing the existing session.', 'ok');
       return held;
@@ -5274,6 +5320,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // Neither command's exit status means anything, so the result is checked
   // with _wipeVerdict.
   async function runWipeData(c) {
+    if (crumpetDirectRef.current) {
+      addLog('Factory reset (twrp wipe data) is skipped on Mode-3 crumpet; /data is preserved.', 'warn');
+      return;
+    }
     addLog('Wiping /data and /cache (TWRP factory reset)…', 'warn');
     const out = (await c.shell('twrp wipe data 2>&1; twrp wipe cache 2>&1')).trim();
     if (out) addLog(`  → ${out.replace(/\n/g, '\n  → ')}`);
@@ -5548,6 +5598,54 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                    + `(p${sysPart})` };
   }
 
+  // Slot choice for SLC NAND A/B boards (crumpet) installed directly from
+  // Mode-3 FireOS Root-ADB. Unlike amonet v2 on biscuit, crumpet's LK obeys
+  // the Amazon rolling BCB in misc, so emOS ALWAYS goes into the INACTIVE
+  // slot — leaving the running Mode-3 Root-ADB slot untouched as a fallback.
+  // The build reference prefers a stock image in the inactive slot, falling
+  // back to the running Mode-3 slot on re-provision (both carry the stock
+  // FireOS 6 32-bit ARM kernel + DTBs).
+  function chooseCrumpetBootSlots(slots, suffix, sizes) {
+    const sz = sizes || {};
+    if (!/^_[ab]$/.test((suffix || '').trim())) {
+      return { ok: false, reason:
+        `Could not read which slot crumpet booted (ro.boot.slot_suffix is `
+        + `${suffix ? `"${suffix}"` : 'empty'}). Refusing to guess which boot slot is inactive.` };
+    }
+    const booted = suffix.trim() === '_b' ? 'b' : 'a';
+    const target = booted === 'a' ? 'b' : 'a';
+    if (!slots[target] || !slots[target].dev) {
+      return { ok: false, reason:
+        `Inactive boot slot boot_${target} did not resolve to an MTD device. `
+        + 'Nothing has been read or written.' };
+    }
+    let donor = '';
+    if (slots[target].state === 'stock') donor = target;
+    else if (slots[booted] && slots[booted].state === 'stock' && slots[booted].dev) donor = booted;
+    if (!donor) {
+      return { ok: false, reason:
+        'Neither boot slot holds a FireOS boot image to build emOS from. '
+        + 'Nothing has been read or written.' };
+    }
+    return {
+      ok: true,
+      mtd: true,
+      booted,
+      donor,
+      target,
+      donorPart: `boot_${donor}`,
+      targetPart: `boot_${target}`,
+      donorDev: slots[donor].dev,
+      targetDev: slots[target].dev,
+      targetSize: Number(sz[target] || 0),
+      preserveDev: '',
+      systemPart: null,
+      reason: `emOS goes in inactive slot ${target.toUpperCase()} (boot_${target}), keeping `
+            + `Mode-3 FireOS in slot ${booted.toUpperCase()} untouched; built from slot `
+            + `${donor.toUpperCase()} (boot_${donor})`,
+    };
+  }
+
   // ── Is this Echo in a state emOS can be built from? (#619) ────────────────
   //
   // The unlock, the recovery, both system partitions and every stock kernel
@@ -5645,7 +5743,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     // `lk` is filled in by the caller from bytes it pulls off lkDev.
     return { complete: text.includes('_DONORPROBE_OK'), lkDev: pick('LKDEV'),
-             lk: pick('LK').toLowerCase(), twrp: pick('TWRP'), sys };
+             lk: pick('LK').toLowerCase(), twrp: pick('TWRP'),
+             activeSlot: pick('ACTIVE_SLOT'), sys };
   }
 
   // The kernel's architecture from the head of a boot image — the builder's
@@ -5708,16 +5807,22 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         'The check of this Echo\'s partitions did not finish, so nothing about it can be '
         + 'trusted yet. Nothing has been written. Check the cable and try this step again.' };
     }
-    // Radar and donut each have one unlock of their own (amonet-radar, kaeru),
-    // neither of which leaves amonet-biscuit's LK, so the LK is not read as
-    // evidence for them. Being in TWRP with an A/B layout is the unlock.
-    const radar = board === 'radar', donut = board === 'donut', own = radar || donut;
-    const ownName = radar ? 'Echo 2nd gen (radar)' : 'Echo Dot 3rd gen (donut)';
+    // Radar, donut and crumpet each have their own unlock, none of which leaves
+    // amonet-biscuit's LK. On crumpet (Mode-3 Root-ADB, SLC NAND MTD), there is
+    // no TWRP either — the active root ADB session over /proc/mtd is the unlock.
+    const radar = board === 'radar', donut = board === 'donut', crumpet = board === 'crumpet';
+    const own = radar || donut || crumpet;
+    const ownName = radar ? 'Echo 2nd gen (radar)'
+                  : donut ? 'Echo Dot 3rd gen (donut)'
+                          : 'Echo Dot 3rd gen Refresh (crumpet)';
     const amonet = _amonetLk(probe.lk);
     const lkSays = amonet ? `lk_a holds amonet ${amonet}'s LK` : 'lk_a holds neither amonet\'s LK';
     const tw = probe.twrp;
     let gen = 0, unreadable = false;
-    if (!own && !probe.lk) {
+    if (crumpet) {
+      if (layout === 'mtd') gen = 6;
+      else why.push(`expected SLC NAND MTD layout on ${ownName}, got "${layout || 'unknown'}"`);
+    } else if (!own && !probe.lk) {
       unreadable = true;
       why.push('the wizard could not read the lk_a partition, so it cannot tell amonet 1 from amonet 2');
     } else if (!tw) {
@@ -5737,17 +5842,20 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         + 'amonet 2 means TWRP 3.7.0 and FireOS 6)');
     }
     if (gen) {
-      seen.push(own ? `${ownName} unlock, TWRP ${tw}`
-                      : `amonet ${gen === 6 ? 2 : 1}: ${lkSays}, TWRP ${tw}`);
+      seen.push(crumpet ? `${ownName} Mode-3 Root-ADB, SLC NAND MTD`
+              : own ? `${ownName} unlock, TWRP ${tw}`
+                    : `amonet ${gen === 6 ? 2 : 1}: ${lkSays}, TWRP ${tw}`);
       // The donut runs its 32-bit FireOS 6 on a 64-bit kernel
       // (em_emos_build.FIREOS6_BOARDS), so its kernel says nothing about the
-      // generation; on biscuit and radar it decides it.
+      // generation; on biscuit, radar and crumpet it decides it.
       const want = gen === 6
         ? { layout: 'nested', release: '7.', arch: donut ? 'arm64' : 'arm', label: 'FireOS 6' }
         : { layout: 'root', release: '5.', arch: 'arm64', label: 'FireOS 5' };
-      const need = files[donut ? 'donut' : gen];
+      const need = files[crumpet ? 'crumpet' : donut ? 'donut' : gen];
       const other = gen === 6 ? 'FireOS 5' : 'FireOS 6';
-      const needed = gen === 6 ? ['a', 'b'] : ['a'];
+      const needed = crumpet
+        ? [probe.activeSlot === 'b' ? 'b' : 'a']
+        : (gen === 6 ? ['a', 'b'] : ['a']);
       for (const x of ['a', 'b']) {
         const s = probe.sys[x];
         const what = s.name || (s.release ? `Android ${s.release}` : 'an unreadable build');
@@ -7562,11 +7670,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
 
     // The shared steps stage uploads through /sdcard. In recovery that is not
-    // mounted; point it at the real storage so a 15MB push does not land in
-    // the recovery ramdisk and exhaust RAM.
-    const sdcard = (await c.shell('[ -d /sdcard ] && echo yes || echo no')).trim();
+    // mounted, and on Mode-3 FireOS 6 /sdcard is a symlink on RO squashfs `/`
+    // pointing at /storage/self/primary (with /storage on writable tmpfs).
+    // Point it at real /data storage so a 15MB push never hits RAM.
+    const sdcard = (await c.shell(
+      '[ -d /sdcard ] && touch /sdcard/.em_sdtest 2>/dev/null && rm -f /sdcard/.em_sdtest '
+      + '&& echo yes || echo no')).trim();
     if (sdcard !== 'yes') {
-      await c.shell('mkdir -p /data/media/0 && ln -sf /data/media/0 /sdcard');
+      await c.shell(
+        'mkdir -p /data/media/0 && (ln -sf /data/media/0 /sdcard 2>/dev/null '
+        + '|| { mkdir -p /storage/self && ln -sf /data/media/0 /storage/self/primary; })');
       addLog('  /sdcard → /data/media/0');
     }
     addLog('Recovery environment ready.', 'ok');
@@ -7590,6 +7703,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // Never overwrites: a record that exists is the one stock wrote. A failure
   // warns and carries on — WiFi works on the fallback (the spare ran on it).
   async function ensureWifiNvram(c) {
+    if (provBoard === 'crumpet' || crumpetDirectRef.current) return;
     const REC = '/data/nvram/APCFG/APRDEB/WIFI';
     const have = (await c.shell(`[ -s ${REC} ] && echo HAVE || echo NONE`)).trim();
     if (have === 'HAVE') {
@@ -7646,10 +7760,123 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     addLog('  WiFi NVRAM record written from this device\'s own /system (stock default).', 'ok');
   }
 
+  // Mode-3 FireOS 6 on crumpet ships no flash_erase, nandwrite or bcbtool.
+  // Push our static ARM32 emOS init (from the controller's /api/provision/emos_init)
+  // to /data/local/tmp/em_mtd so escrow, bad-block-safe flash/verify, and atomic
+  // Amazon rolling-BCB slot switching all run from one verified binary.
+  const EM_MTD = '/data/local/tmp/em_mtd';
+  async function ensureEmMtd(c) {
+    const chk = await c.shell(`[ -x ${EM_MTD} ] && ${EM_MTD} --bcb-status 2>&1 || true`);
+    if (/active=[ab]\b/.test(chk)) return chk.trim();
+    addLog('Uploading static ARM32 MTD/BCB helper (emOS init32)…');
+    let bytes = null;
+    const resp = await fetch(ingressPath('/api/provision/emos_init?arch=arm'), {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (resp.ok) {
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    } else if (initFile) {
+      bytes = new Uint8Array(await initFile.arrayBuffer());
+      addLog(`  controller init32 fetch returned HTTP ${resp.status}; using selected local init file`, 'warn');
+    } else {
+      let detail = `HTTP ${resp.status}`;
+      try { const j = await resp.json(); detail = j.message || j.error || detail; } catch {}
+      throw new Error(`Could not fetch 32-bit emOS init for crumpet MTD helper (${detail}).`);
+    }
+    await c.push(EM_MTD, bytes, pct => setProgress({ label: 'Uploading MTD helper', pct }));
+    setProgress(null);
+    await c.shell(`chmod 755 ${EM_MTD}`);
+    const out = (await c.shell(`${EM_MTD} --bcb-status 2>&1`)).trim();
+    if (!/active=[ab]\b/.test(out)) {
+      throw new Error(
+        `MTD/BCB helper (${EM_MTD}) could not read the Amazon rolling BCB in misc: `
+        + `${out || '(no output)'}. Nothing has been written.`);
+    }
+    addLog(`  MTD helper ready (${out})`, 'ok');
+    return out;
+  }
+
   // Step 2 — escrow. THE MOST IMPORTANT STEP IN THE FLOW, because it is the
   // only one that makes every step after it reversible.
   async function runEscrowBoot(c) {
     await prepareTwrpForInstall(c);
+
+    if (provBoard === 'crumpet' || crumpetDirectRef.current) {
+      const bcbLine = await ensureEmMtd(c);
+      addLog('Checking SLC NAND boot slots and FireOS 6 /system on crumpet…');
+      const files = _emosSystemFiles();
+      const needCrumpet = files.crumpet.join(' ');
+      const probe = await c.shell(
+        's=$(getprop ro.boot.slot_suffix 2>/dev/null); '
+        + '[ -z "$s" ] && s=$(sed -n "s/.*androidboot\\.slot_suffix=\\(_[ab]\\).*/\\1/p" /proc/cmdline); '
+        + 'echo "SUFFIX=$s"; '
+        + 'for x in a b; do '
+        + '  line=$(grep "\\\"boot_$x\\\"" /proc/mtd 2>/dev/null); '
+        + '  idx=$(echo "$line" | sed -n "s/^mtd\\([0-9]*\\):.*/\\1/p"); '
+        + '  set -- $line; hexsz="$2"; '
+        + '  if [ -z "$idx" ]; then echo "SLOT $x absent"; continue; fi; '
+        + '  d="/dev/mtd/mtd$idx"; [ -e "$d" ] || d="/dev/mtd$idx"; '
+        + '  [ -n "$hexsz" ] && echo "MTD_SIZE $x $((0x$hexsz))"; '
+        + '  m=$(dd if="$d" bs=8 count=1 2>/dev/null); '
+        + '  if [ "$m" != "ANDROID!" ]; then echo "SLOT $x empty $d"; continue; fi; '
+        + '  h=$(dd if="$d" bs=1 skip=64 count=512 2>/dev/null | tr -d "\\000"); '
+        + '  case "$h" in '
+        + '  *emos.system=*|*ramoops.mem_address=0x44400000*|*initrd=0x44000000,*) echo "SLOT $x ours $d";; '
+        + '  *) echo "SLOT $x stock $d";; esac; done; '
+        + 'ax=${s#_}; [ "$ax" = "b" ] || ax=a; '
+        + 'echo "ACTIVE_SLOT=$ax"; '
+        + 'echo "SYS_${ax}_node=/system"; '
+        + 'if [ -f /system/build.prop ]; then echo "SYS_${ax}_mount=ok"; echo "SYS_${ax}_layout=nested"; '
+        + '  for k in release name incremental; do '
+        + '    echo "SYS_${ax}_$k=$(grep -m1 "^ro.build.version.$k=" /system/build.prop 2>/dev/null | cut -d= -f2-)"; done; '
+        + `  for f in ${needCrumpet}; do if [ -s "/system/$f" ]; then echo "FILE_$ax $f yes"; else echo "FILE_$ax $f no"; fi; done; `
+        + 'else echo "SYS_${ax}_mount=fail"; fi; '
+        + 'echo _DONORPROBE_OK');
+      const suffix = ((probe.match(/^SUFFIX=(\S*)/m) || [])[1] || '').trim();
+      const slots = classifyBootSlots(probe);
+      const sizes = {};
+      for (const m of probe.matchAll(/^MTD_SIZE ([ab]) (\d+)$/gm)) sizes[m[1]] = Number(m[2]);
+      addLog(`  BCB: ${bcbLine}`);
+      addLog(`  slot A: ${slots.a.state} (${slots.a.dev || 'none'}), slot B: ${slots.b.state} (${slots.b.dev || 'none'})`);
+      const plan = chooseCrumpetBootSlots(slots, suffix, sizes);
+      if (!plan.ok) throw new Error(plan.reason);
+      addLog(`  → ${plan.reason}`, 'ok');
+
+      addLog(`Reading ${plan.donorPart} (${plan.donorDev}) via ${EM_MTD} (bad-block-safe)…`);
+      const rd = (await c.shell(`${EM_MTD} --mtd-read ${plan.donorPart} /data/local/tmp/emos_ref.img 2>&1; echo _MTDRC=$?`)).trim();
+      addLog(`  ${rd.split('\n')[0] || '(done)'}`);
+      if (!/_MTDRC=0/.test(rd)) {
+        await c.shell('rm -f /data/local/tmp/emos_ref.img');
+        throw new Error(`Could not read ${plan.donorPart} off crumpet NAND: ${rd}`);
+      }
+      const ref = await c.pull('/data/local/tmp/emos_ref.img');
+      await c.shell('rm -f /data/local/tmp/emos_ref.img');
+
+      const magic = new TextDecoder().decode(ref.slice(0, 8));
+      if (magic !== 'ANDROID!') {
+        throw new Error(
+          `Read ${ref.length} bytes from ${plan.donorPart} and it does not start with "ANDROID!" `
+          + `(got "${magic.replace(/[^\x20-\x7e]/g, '.')}"). Nothing has been written.`);
+      }
+      const donorProbe = parseDonorProbe(probe);
+      const heads = [{ name: plan.donorPart, arch: await _kernelArchOf(ref) }];
+      const gate = donorVerdict({ probe: donorProbe, layout: 'mtd', heads, files, board: 'crumpet' });
+      for (const line of gate.confirmed) addLog(`  ✓ ${line}`, 'ok');
+      for (const line of gate.notes) addLog(`  ${line}`, 'warn');
+      if (!gate.ok) throw new Error(gate.reason);
+
+      const md5 = await _md5Hex(ref);
+      addLog(`Escrowed ${(ref.length / 1024 / 1024).toFixed(1)} MB from ${plan.donorPart}, md5 ${md5}`, 'ok');
+      const serial = await _readSerial(c);
+      setEmosPlan(plan);
+      setEmosTarget(plan.targetDev);
+      setEmosRef({ bytes: ref, md5, target: plan.donorDev, partSize: plan.targetSize, serial });
+      await _recordEscrow(serial, md5, ref.length, 'stock');
+      _downloadBytes(ref, escrowFileName('echomuse-stock-boot', serial, md5));
+      addLog('A copy has been downloaded to your computer. KEEP IT — Mode-3 FireOS also remains '
+           + `untouched in slot ${plan.booted.toUpperCase()} as a fallback.`, 'warn');
+      return;
+    }
 
     addLog('Checking which partition the boot image lives in…');
     const probe = await c.shell(
@@ -8157,6 +8384,19 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     const T = await deviceTools(c);
 
+    if (plan.mtd) {
+      await ensureEmMtd(c);
+      const set = await c.shell(`${EM_MTD} --bcb-activate ${want} 2>&1; echo "_BCBRC=$?"`);
+      const st = await c.shell(`${EM_MTD} --bcb-status 2>&1`);
+      if (/_BCBRC=0/.test(set) && new RegExp(`active=${want}\\b`).test(st)) {
+        await c.shell(`rm -f ${EM_MTD}`);
+        addLog(`Amazon rolling BCB switched to slot ${want.toUpperCase()} (${st.trim()}).`, 'ok');
+        return null;
+      }
+      return `emOS was written to ${plan.targetPart} and verified, but switching the Amazon rolling `
+           + `BCB in misc to slot ${want.toUpperCase()} failed: ${JSON.stringify(set.trim())}`;
+    }
+
     const before = await _activeSlot(c, T);
     if (before && before.slot !== want) {
       // The staged-switch case, and the whole reason this step exists. Say so
@@ -8200,6 +8440,42 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // image first. deviceTools caches per connection, so this is free on
     // every call after the first.
     const T = await deviceTools(c);
+
+    if (emosPlan?.mtd || target.startsWith('/dev/mtd')) {
+      const partName = emosPlan?.targetPart || (target.endsWith('15') ? 'boot_b' : 'boot_a');
+      await ensureEmMtd(c);
+      const stage = '/data/local/tmp/emos_boot.img';
+      const vfile = '/data/local/tmp/emos_verify.img';
+      addLog(`Uploading the ${what} to the device…`);
+      await c.push(stage, bytes, pct => setProgress({ label: `Uploading ${what}`, pct }));
+      setProgress(null);
+      const staged = (await c.shell(`${T.md5sum} ${stage} 2>/dev/null`)).trim().split(/\s+/)[0];
+      if (staged !== md5) {
+        await c.shell(`rm -f ${stage}`);
+        return `The ${what} arrived on the device corrupted (md5 ${staged || 'unreadable'}, `
+             + `expected ${md5}). Nothing has been written.`;
+      }
+      addLog('  staged and verified on the device');
+      addLog(`Erasing, writing and verifying ${partName} (${target}) on SLC NAND…`);
+      const t0 = Date.now();
+      const wrote = (await c.shell(`${EM_MTD} --mtd-write ${partName} ${stage} 2>&1; ${T.sync}; echo _MTDRC=$?`)).trim();
+      const secs = (Date.now() - t0) / 1000;
+      addLog(`  ${wrote.split('\n')[0] || '(done)'} (${secs.toFixed(1)}s)`);
+      if (!/_MTDRC=0/.test(wrote)) {
+        await c.shell(`rm -f ${stage}`);
+        return `NAND write to ${partName} failed: ${wrote}`;
+      }
+      addLog('Reading back from SLC NAND to confirm full-image MD5…');
+      const rb = await c.shell(
+        `${EM_MTD} --mtd-read ${partName} ${vfile} >/dev/null 2>&1 `
+        + `&& ${T.md5sum} ${vfile} 2>/dev/null; rm -f ${stage} ${vfile}`);
+      const back = rb.trim().split(/\s+/)[0];
+      if (back !== md5) {
+        return `The NAND read-back did not match (got ${back || 'unreadable'}, expected ${md5}).`;
+      }
+      addLog(`Write verified against ${partName} (${target}) on SLC NAND.`, 'ok');
+      return null;
+    }
 
     addLog(`Uploading the ${what} to the device…`);
     await c.push('/tmp/emos_boot.img', bytes,
@@ -8325,10 +8601,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // would have failed correctly at the read-back and then blamed the
     // partition, sending the operator to restore a device that was never
     // touched by anything worse than a truncated write. Refuse before writing.
-    if (emosRef && emosImage.bytes.length > emosRef.bytes.length) {
+    const maxBootBytes = emosRef ? (emosRef.partSize || emosRef.bytes.length) : 0;
+    if (maxBootBytes && emosImage.bytes.length > maxBootBytes) {
       throw new Error(
         `The built image is ${(emosImage.bytes.length/1024/1024).toFixed(1)} MB but the boot `
-        + `partition is ${(emosRef.bytes.length/1024/1024).toFixed(1)} MB, so it cannot fit. `
+        + `partition is ${(maxBootBytes/1024/1024).toFixed(1)} MB, so it cannot fit. `
         + 'Nothing has been written and the device is untouched — this is a build '
         + 'problem, not a device one. Re-run Build emOS.');
     }
@@ -9005,7 +9282,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       // but it was the only thing standing in front of it, and a guard is
       // worth more when it is not the last one. Steps run over the serial
       // console have no ADB handle and are exempt via needsAdb.
-      const wantMode = STEP_MODE[stepIdx];
+      const wantMode = (crumpetDirectRef.current && STEP_MODE[stepIdx] === 'twrp')
+        ? 'android' : STEP_MODE[stepIdx];
       const gotMode  = _bannerMode(c?.banner);
       if (needsAdb && wantMode && gotMode !== 'unknown' && gotMode !== wantMode) {
         throw new Error(
@@ -9123,7 +9401,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // outcome is yes. It stays manual in every other case, because then it
     // genuinely means "I have got the device into TWRP, go and look".
     const alreadyThere = isEmos && step === _E.connect_twrp && adb
-                      && _bannerMode(adb.banner) === 'twrp';
+                      && (_bannerMode(adb.banner) === 'twrp' || crumpetDirectRef.current);
     if ((!autoSteps.has(step) && !alreadyThere)
         || running || restored || stepState[step] !== 'pending') return;
     // The emOS build's default source is the release, so the auto path has to

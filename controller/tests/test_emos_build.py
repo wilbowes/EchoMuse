@@ -1099,6 +1099,7 @@ def test_crumpet_refuses_trailing_bytes_when_board_not_named():
 def test_nand_boards_omit_ext4_e2fsck_from_payload():
     """Crumpet/Doebrite run UBIFS on /data (init skips e2fsck) and have a 4 MiB
     ramdisk ceiling; select_payload must omit e2fsck for NAND boards."""
+    pytest.importorskip("aiohttp")
     import em_emos_ota as ota
     init32 = fake_init(machine=40, elf_class=1)
     files = {
@@ -1114,3 +1115,57 @@ def test_nand_boards_omit_ext4_e2fsck_from_payload():
         {**files, "init": fake_init()}, "arm64", "emos-v0.13", "donut")
     assert err2 is None
     assert "e2fsck" in sbin_donut
+
+
+def test_fetch_init_arm_extracts_from_payload_bundle(monkeypatch):
+    """Real emos-v* releases ship init32 inside emos-payload.zip rather than as
+    a loose asset; fetch_init('arm') must extract it from the bundle so Mode-3
+    crumpet provisioning works against published releases."""
+    pytest.importorskip("aiohttp")
+    import asyncio
+    import em_emos_ota as ota
+    import em_releases
+
+    init32 = fake_init(machine=40, elf_class=1)
+    bundle = eb.build_payload_bundle({
+        "init": fake_init(),
+        "init32": init32,
+        "wpa_supplicant": b"S", "wpa_cli": b"C", "em-wifi": b"E", "busybox": b"B",
+    }, "emos-v0.13")
+
+    async def fake_fetch_emos():
+        return {
+            "version": "emos-v0.13",
+            "assets": {
+                "init": {"url": "https://example/init"},
+                "emos-payload.zip": {"url": "https://example/emos-payload.zip"},
+            },
+        }
+
+    async def fake_download(url, key=""):
+        assert url.endswith("emos-payload.zip")
+        return bundle
+
+    monkeypatch.setattr(em_releases, "fetch_emos", fake_fetch_emos)
+    monkeypatch.setattr(em_releases, "download", fake_download)
+    got, ver, err = asyncio.run(ota.fetch_init("arm"))
+    assert err is None
+    assert ver == "emos-v0.13"
+    assert got == init32
+
+
+def test_crumpet_mode3_board_name_roundtrips_and_builds():
+    """Mode-3 FireOS Root-ADB images set the 16-byte Android header board name
+    (e.g. 'USB+WLAN-RootADB'); the packer must round-trip valid ASCII board
+    names while still rejecting non-ASCII corruption in that field."""
+    ref = bytearray(crumpet_reference())
+    ref[48:64] = b"USB+WLAN-RootADB"
+    # Update header SHA1 so roundtrip_diff checks the full header cleanly.
+    init32 = fake_init(machine=40, elf_class=1)
+    assert eb.roundtrip_diff(bytes(ref), ignore_id=True) is None
+    info = eb.build_emos_image(bytes(ref), init32, "emos-v0.13", board="crumpet")
+    assert info["image"][48:64] == b"USB+WLAN-RootADB"
+    # Corrupted non-ASCII byte in name still fails roundtrip_diff.
+    corrupt = bytearray(ref)
+    corrupt[50] = 0xFF
+    assert eb.roundtrip_diff(bytes(corrupt), ignore_id=True) is not None
