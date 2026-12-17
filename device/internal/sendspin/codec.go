@@ -170,41 +170,31 @@ func (d *decoder) decode(dst []int16, payload []byte) ([]int16, error) {
 // chunkPayload splits an audio chunk (type byte already checked) into its
 // server timestamp and codec payload.
 //
-// 9.1.1: the header is the type byte and a big-endian int64 timestamp — nine
-// bytes. The spec, and aiosendspin from 10.0 (Music Assistant 2.10 ships
-// 10.2.1), add a uint32 send_ahead, making it thirteen. Nothing in the
-// handshake says which, so the payload tells:
+// The header is the spec's thirteen bytes: the type byte, a big-endian int64
+// timestamp and a uint32 send_ahead, which this player does not use. Every
+// server the device supports sends it: aiosendspin keeps 9.1.1's nine-byte
+// header for a client whose hello is on the old wire (unencrypted, or
+// carrying trust_level or player supported_commands), and the device's hello
+// has been on the spec's since #1371.
 //
-//   - FLAC: by the frame sync code (0xFFF8 fixed-blocksize, 0xFFF9
-//     variable) that every chunk starts with: whichever offset it sits at is
-//     where the payload begins.
-//   - Opus: by byte 9. In thirteen it is send_ahead's top byte, zero for any
-//     lead under 16.7s. In nine it is the packet's TOC, and a TOC of zero is
-//     SILK narrowband 10ms mono, which no encoder produces for 48kHz stereo
-//     music at the bitrates a server picks.
-//
-// A server that upgrades then keeps working.
-func chunkPayload(msg []byte, codec string) (ts int64, payload []byte, err error) {
-	if len(msg) < 9 {
+// The header length used to be guessed from the payload, for 9.1.1's sake:
+// FLAC by where the frame sync sat, Opus by byte 9 being zero. Byte 9 is
+// send_ahead's top byte, zero only while the chunk is sent under 2^24us
+// (16.78s) ahead of its timestamp. Music Assistant buffers a non-live stream
+// up to 30s ahead, so past that point every Opus packet reached libopus with
+// four header bytes in front of it, and played as noise.
+func chunkPayload(msg []byte) (ts int64, payload []byte, err error) {
+	if len(msg) < audioHeaderLen {
 		return 0, nil, errors.New("sendspin: audio chunk shorter than its header")
 	}
-	ts = int64(binary.BigEndian.Uint64(msg[1:9]))
-	if len(msg) >= 13 {
-		switch codec {
-		case "flac":
-			if !flacSync(msg[9:]) && flacSync(msg[13:]) {
-				return ts, msg[13:], nil
-			}
-		case "opus":
-			if msg[9] == 0 {
-				if len(msg) == 13 {
-					return 0, nil, errors.New("sendspin: audio chunk with no payload")
-				}
-				return ts, msg[13:], nil
-			}
-		}
+	if len(msg) == audioHeaderLen {
+		return 0, nil, errors.New("sendspin: audio chunk with no payload")
 	}
-	return ts, msg[9:], nil
+	return int64(binary.BigEndian.Uint64(msg[1:9])), msg[audioHeaderLen:], nil
 }
+
+// audioHeaderLen is the spec's audio chunk header: type, timestamp,
+// send_ahead.
+const audioHeaderLen = 13
 
 func flacSync(b []byte) bool { return len(b) >= 2 && b[0] == 0xFF && b[1]&0xFE == 0xF8 }

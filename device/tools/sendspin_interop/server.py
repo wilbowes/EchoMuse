@@ -26,6 +26,7 @@ import math
 import statistics
 import struct
 import sys
+import time
 
 from aiosendspin.audio.format import AudioFormat
 from aiosendspin.models.types import PairMethod
@@ -500,13 +501,66 @@ async def scenario_opus() -> None:
         await server.close()
 
 
+async def scenario_opus_far_ahead() -> None:
+    # The header's send_ahead is in µs, so its top byte (byte 9) turns
+    # non-zero 2^24µs = 16.78s ahead. Music Assistant buffers a non-live
+    # stream up to 30s ahead; the device used to read byte 9 as Opus's TOC
+    # there and play noise from ~15-30s into a track.
+    print("== Opus sent more than 16.78s ahead still decodes (send_ahead's top byte set)")
+    server = SendspinServer(asyncio.get_running_loop(), Identity.generate(), "interop-server", **STRICT,
+                            pairing_store=InMemoryServerPairingStore())
+    client = Client("-unpaired", "-codecs", "")
+    ready = await client.start("/tmp/opus_ahead.json")
+    cid = ready["clientId"]
+    try:
+        server.connect_to_client(URL)
+        await until(lambda: (c := server.get_client(cid)) is not None and c.is_connected, 10, "never connected")
+        await approve_unpaired(server, cid)
+        await until(lambda: player_available(server, cid), 15, "never available")
+        awaits = getattr(server.get_client(cid), "awaits_role_state", lambda _f: False)
+        await until(lambda: not awaits("player"), 5, "server never received the player's state")
+        amp = 32767 * 10 ** (-12 / 20)
+        st = server.get_client(cid).group.start_stream()
+        fmt = AudioFormat(sample_rate=RATE, bit_depth=16, channels=2)
+        n0 = len(client.events)
+        k = 0
+        last_us = None
+        while k < 22 * RATE:
+            st.prepare_audio(tones(k, RATE // 50, amp), fmt)
+            last_us = await st.commit_audio()
+            k += RATE // 50
+            await st.sleep_to_limit_buffer(25_000_000)
+        # The player's buffer_capacity holds ~48s of Opus, so nothing holds
+        # the chunks back: each leaves as it is committed.
+        ahead_s = (last_us - time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) // 1000) / 1e6
+        print(f"   committed {k / RATE:.0f}s; the last chunk is due {ahead_s:.1f}s from now")
+        if ahead_s < 17:
+            raise Fail(f"the server got only {ahead_s:.1f}s ahead; the scenario needs over 16.78s")
+        await asyncio.sleep(24)
+        st.stop()
+        if any("decode:" in e.get("line", "") for e in client.events[n0:]):
+            raise Fail("the player logged a decode error")
+        periods = client.periods(n0)
+        late = periods[len(periods) * 4 // 5:-20]  # the last ~4s, all of it sent > 16.78s ahead
+        if len(late) < 60:
+            raise Fail(f"only {len(late)} late periods played ({len(periods)} in all)")
+        db = 10 * math.log10(statistics.mean(p["rms"] for p in late) / (amp * amp / 4))
+        print(f"   last {len(late)} periods: level {db:+.2f} dB from expected")
+        if abs(db) > 1:
+            raise Fail(f"audio sent far ahead plays {db:+.2f} dB from the tones: the payload was misread")
+    finally:
+        await client.stop()
+        await server.close()
+
+
 async def main() -> int:
     logging.basicConfig(level=logging.WARNING)
     print(f"   strict server: {bool(STRICT)}")
     nc = NonCompliant()
     logging.getLogger("aiosendspin").addHandler(nc)
     failed = 0
-    for sc in (scenario_pair_and_play, scenario_unpaired, scenario_live_buffer, scenario_opus):
+    for sc in (scenario_pair_and_play, scenario_unpaired, scenario_live_buffer, scenario_opus,
+               scenario_opus_far_ahead):
         try:
             await sc()
             print("   PASS")

@@ -539,7 +539,7 @@ func (s *session) onAudio(msg []byte) {
 	if s.dec == nil || !s.isAdmitted() || s.c.external() {
 		return
 	}
-	ts, payload, err := chunkPayload(msg, s.dec.f.Codec)
+	ts, payload, err := chunkPayload(msg)
 	if err != nil {
 		return
 	}

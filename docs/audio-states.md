@@ -303,11 +303,13 @@ runs a strict server, so any of them fails it.
 
 Still accepted from a 9.1.1-era server, since each can be told apart and
 costs nothing: fragments as type bytes 2/3 (the spec's is type 1 with a flags
-byte; the device never sends one), the 9-byte audio chunk header (13 in the
-spec; FLAC told apart by where the frame sync sits, Opus by byte 9: zero is
-`send_ahead`'s top byte, anything else the packet's TOC), and a `server/hello`
-re-sent after a re-handshake (answered; nothing else is said from the start
-of that exchange until its `server/activate`).
+byte; the device never sends one), and a `server/hello` re-sent after a
+re-handshake (answered; nothing else is said from the start of that exchange
+until its `server/activate`).
+The audio chunk header is read as the spec's 13 bytes only. aiosendspin sends
+the 9-byte one only to a client whose hello is on the old wire, which the
+device's no longer is. The device used to guess the length from the payload,
+and for Opus the guess failed once a chunk was sent 16.78s or more ahead.
 
 When Music Assistant moves to a newer aiosendspin, re-run the interop harness
 against it first (`device/tools/sendspin_interop/run.sh <version>`).
