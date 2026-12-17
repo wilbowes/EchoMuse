@@ -1,11 +1,11 @@
 {
  "files": {
-  "em_db.py": 3581,
+  "em_db.py": 3582,
   "em_esphome.py": 3200
  },
  "functions": {
   "em_barge_watcher.barge_watcher": 293,
-  "em_controller.handle_control": 589,
+  "em_controller.handle_control": 580,
   "em_db.record_device_stats": 206,
   "em_device.Device.__init__": 396,
   "em_device_view.merge_device": 183,
@@ -18,7 +18,7 @@
   "em_playback.run_post_turn_playback": 173,
   "em_player.MediaSession._feed": 318,
   "em_routes_provision._post_provision_emos_image": 157,
-  "em_scenes.resolve": 159,
+  "em_scenes.resolve": 160,
   "em_shell.stream_file": 237,
   "em_turn.run_voice_locked": 437,
   "em_wake_listen._stream_listen": 662

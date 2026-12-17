@@ -12,6 +12,8 @@ Config keys (global or per-device, pushed live like any other config):
   ledScene        — "standard" | "airy" | "malevolent" | "pride" | "custom"
   ledListenColor  — "#RRGGBB", custom scene only
   ledThinkColor   — "#RRGGBB", custom scene only
+  ledFestive      — true: the idle ring is a slow, dim red/green chase
+                    (FESTIVE_ANIM) instead of dark
 
 resolve(config) returns everything em_controller's LED helpers need:
   listening   — ready-to-send list of 12 {id,r,g,b} dicts
@@ -25,6 +27,22 @@ NUM_LEDS = 12
 # the two "nothing upstream" signals are the same colour; the device scales
 # brightness itself when it renders a pulse.
 LINK_ORANGE = (255, 40, 0)
+
+# Festive idle ring: alternating red/green, one step every 2 s, at ~20%
+# brightness. Dim and moving on purpose: solid red is the mute ring and
+# green the standard listening ring, so the idle look must read as
+# decoration, not as a state. ttlSec 0 = no dead-man: it is the resting ring,
+# and the device's own link, mute and volume displays still paint over it.
+FESTIVE_RED   = (48, 0, 0)
+FESTIVE_GREEN = (0, 48, 0)
+FESTIVE_COLORS = [FESTIVE_RED, FESTIVE_GREEN] * 6
+FESTIVE_ANIM = {
+    "pattern":  "rotate",
+    "colors":   [list(c) for c in FESTIVE_COLORS],
+    "periodMs": 2000,
+    "ttlSec":   0,
+}
+
 
 def _solid(r: int, g: int, b: int) -> list:
     return [(r, g, b)] * NUM_LEDS
@@ -134,6 +152,14 @@ def _meter_curve(config: dict) -> dict:
     return out
 
 
+def _idle_look(config: dict) -> dict:
+    """The resting ring: idle_anim None = dark (the default); idle_leds is
+    the static frame for firmware without led_anim."""
+    on = config.get("ledFestive") is True
+    return {"idle_anim": dict(FESTIVE_ANIM) if on else None,
+            "idle_leds": _leds(FESTIVE_COLORS) if on else None}
+
+
 def resolve(config: dict) -> dict:
     """
     Turn a device config dict into a render-ready scene. Unknown scene
@@ -224,6 +250,7 @@ def resolve(config: dict) -> dict:
 
     return {
         "name":           name,
+        **_idle_look(config or {}),
         "listening":      listening_leds,
         "spin_frame":     spin_frame,
         "listening_anim": listening_anim,

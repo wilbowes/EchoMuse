@@ -1,6 +1,6 @@
 """
-The ring of LEDs as a turn drives it: off, listening, the thinking spin,
-and the end-of-turn outcome animation.
+The ring of LEDs as a turn drives it: at rest (dark, or the idle look),
+listening, the thinking spin, and the end-of-turn outcome animation.
 
 Moved out of em_controller (2026-11) with no change to the bodies.
 """
@@ -10,6 +10,7 @@ import logging
 
 import em_device
 import em_scenes
+import em_tasks
 
 log = logging.getLogger("echomuse")
 
@@ -23,10 +24,43 @@ def _make_leds(r, g, b):
 
 
 async def leds_off(device: em_device.Device):
-    if device.led_anim_capable:
+    """Put the ring at rest: dark, or the idle look (ledFestive)."""
+    scene = device.led_scene
+    if scene.get("idle_anim"):
+        if device.led_anim_capable:
+            await device.send_led_anim(scene["idle_anim"])
+        else:
+            await device.set_leds(scene["idle_leds"])
+    elif device.led_anim_capable:
         await device.send_led_anim({"pattern": "off"})
     else:
         await device.set_leds(_make_leds(0, 0, 0))
+
+
+async def ring_on_connect(device: em_device.Device):
+    # #263: hand the device its current listening animation so a wake it
+    # detected ITSELF can light the ring immediately, instead of waiting
+    # for leds_listening to make the round trip (measured +522ms before
+    # the ring moved; control-plane tail reaches 2s, #139). The
+    # controller's frame still lands within an RTT and takes over — the
+    # device just stops being two hops behind its own event.
+    if device.led_anim_capable and device.led_scene.get("listening_anim"):
+        await device.send_control(
+            {"type": "config",
+             "listeningAnim": device.led_scene["listening_anim"]})
+    # The idle look (ledFestive) is the resting ring, so a fresh
+    # connection paints it; dark needs nothing.
+    if device.led_scene.get("idle_anim") and not device.is_busy():
+        await leds_off(device)
+
+
+async def _idle_after(device: em_device.Device, seconds: float):
+    # A turn-end cue self-clears to DARK on the device after its TTL; with an
+    # idle look on, put it back once the cue is done, unless a new turn (or
+    # playback) has the ring by then.
+    await asyncio.sleep(seconds)
+    if device.led_scene.get("idle_anim") and not device.is_busy():
+        await leds_off(device)
 
 
 # Turn outcomes that get a distinguishing ring cue at turn end. Everything
@@ -68,6 +102,10 @@ _OUTCOME_ANIM = {
 # anything at all on a turn that lasted milliseconds.
 NO_HA_HOLD_S = 0.6
 
+# After a turn-end cue's TTL, wait this much more before repainting the idle
+# look, so the device's own clear lands first and the repaint wins.
+IDLE_REPAINT_PAD_S = 0.3
+
 
 async def leds_turn_end(device: em_device.Device):
     """
@@ -93,6 +131,9 @@ async def leds_turn_end(device: em_device.Device):
                 # so this is a hold, not a repaint.
                 await asyncio.sleep(NO_HA_HOLD_S)
             await device.send_led_anim(anim)
+            if device.led_scene.get("idle_anim"):
+                em_tasks.spawn(_idle_after(device, anim.get("ttlSec", 1) + IDLE_REPAINT_PAD_S),
+                               name=f"idle-ring-{device.device_id}")
             return
     await leds_off(device)
 
