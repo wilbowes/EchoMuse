@@ -105,6 +105,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      # mypy over the pure-logic modules listed in pyproject.toml, as a
+      # RATCHET (#822): the findings it started with are in
+      # tools/hygiene/baseline/mypy.txt and a new one fails. numpy and scipy
+      # at the controller's own pins, because they are the only third-party
+      # imports those modules have.
+      - name: Type check (ratchet)
+        run: |
+          pip install -c controller/requirements.txt mypy==2.3.1 numpy scipy
+          python tools/hygiene/ratchet.py mypy -- mypy --no-incremental
       - name: Install ruff
         run: pip install ruff==0.16.10
       # Why this job exists, in one sentence: `time.monotonic()` was added to
