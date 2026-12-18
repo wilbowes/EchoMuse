@@ -1,5 +1,5 @@
 """
-A RUN_END between STT_END and INTENT_END ends the turn (#506).
+A RUN_END after STT_START and before INTENT_END ends the turn (#506).
 
 Home Assistant opens ask_question, announce and start_conversation with
 `_cancel_running_pipeline()`. When the turn's own intent is what asked, the
@@ -13,6 +13,10 @@ listening turn `no_speech`, no answer reached the script. With this: wake
 turn `superseded` at 3.3s, listening 2ms after the question, `answered`.
 
 These drive the real event handler with the messages HA sends.
+
+An offline announcement also cancels the run during STT, before STT_END.
+That RUN_END must release both the mic stream and the TTS waiter; the known
+premature RUN_END before STT_START must still be ignored.
 """
 
 import _oww_stub
@@ -75,9 +79,17 @@ def test_a_run_end_before_stt_is_still_premature():
     send(s, ET.VOICE_ASSISTANT_RUN_END)
     assert not s._tts_event.is_set()
     assert not s._run_finished and not s._ha_ended_early
+
+
+def test_an_announcement_cancelling_during_stt_ends_the_turn():
+    s = satellite()
+    send(s, ET.VOICE_ASSISTANT_RUN_START)
     send(s, ET.VOICE_ASSISTANT_STT_START)
+    assert not s._stt_ended
     send(s, ET.VOICE_ASSISTANT_RUN_END)
-    assert not s._tts_event.is_set()
+    assert s._run_finished and s._ha_ended_early
+    assert s._ha_vad_end.is_set(), "mic streaming would continue after HA stopped"
+    assert s._tts_event.is_set(), "turn would wait 30 seconds for a TTS reply"
 
 
 def test_an_ordinary_turn_is_not_marked():

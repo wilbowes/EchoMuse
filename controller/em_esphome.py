@@ -353,6 +353,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # STT_END seen this turn. Only read on an answer-only run, where
         # INTENT_END structurally never arrives — see _answer_only.
         self._stt_ended         = False
+        self._stt_started       = False
         # This turn was started by HA's announce-then-listen, and HA may have
         # truncated its own pipeline at STT. `assist_satellite.ask_question`
         # sets `end_stage = STT` (entity.py, keyed on its answer future), so
@@ -924,7 +925,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 return
             log.debug(f"[{self._log_name}] Aborted run drained — our RUN_START seen")
 
-        if event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
+        if event_type == ET.VOICE_ASSISTANT_STT_START:
+            self._stt_started = True
+
+        elif event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
             # HA's model-driven VAD heard speech begin — authoritative
             # counterpart to the controller's SNR-relative check in
             # _stream_mic_audio (covers quiet speech in a noisy room that
@@ -1076,23 +1080,25 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # against — the overwhelmingly common case.
                 self._run_finished = True
                 self._tts_event.set()
-            elif self._stt_ended:
-                # HA ended the run between STT and the intent's result, which
-                # is HA cancelling its own pipeline: ask_question, announce
-                # and start_conversation all open with
+            elif self._stt_started:
+                # HA ended the run after STT began, before intent completed.
+                # An announcement can cancel the pipeline while the user is
+                # still speaking, before STT_END. ask_question, announce and
+                # start_conversation all open with
                 # _cancel_running_pipeline(). When the turn's own intent is
                 # what asked (#506), that is this run, the question follows
                 # 2ms later, and waiting out the reply timeout holds the
                 # voice lock the question needs. The premature RUN_END this
-                # guard is for arrives before STT_START, so STT_END tells the
+                # guard is for arrives before STT_START, so STT_START tells the
                 # two apart. Measured 2026-10-12 on 15LE, twice: STT result,
                 # RUN_END +5ms, AnnounceRequest +7ms, then 30s of nothing.
                 log.info(
-                    f"[{self._log_name}] HA ended the run before the intent "
-                    f"finished — ending the turn"
+                    f"[{self._log_name}] HA ended the run after STT started "
+                    f"but before intent finished — ending the turn"
                 )
                 self._run_finished = True
                 self._ha_ended_early = True
+                self._ha_vad_end.set()
                 self._tts_event.set()
             else:
                 log.debug(
@@ -1332,6 +1338,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         )
         self._run_started           = False
         self._run_finished          = False
+        self._stt_started           = False
         self._ha_ended_early        = False
         self._ha_never_started      = False
         self._tts_started           = False
