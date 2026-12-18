@@ -71,7 +71,7 @@ import os
 import socket
 import time
 import uuid
-from typing import AsyncIterator, TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
@@ -89,7 +89,6 @@ import em_recordings
 import em_runbarrier
 import em_earlytts
 import em_speechgate
-import em_wav
 import em_oww_models
 import em_oww_metadata
 import em_player

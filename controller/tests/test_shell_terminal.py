@@ -15,7 +15,6 @@ back to deciding by the entry's existence.
 
 import ast
 import asyncio
-from pathlib import Path
 
 import pytest
 

@@ -62,7 +62,6 @@ import logging
 import os
 import signal
 import socket
-import struct
 import time
 
 from aiohttp import web

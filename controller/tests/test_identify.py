@@ -26,7 +26,6 @@ _oww_stub.install()
 
 import _sources  # noqa: E402
 import em_device
-import em_controller  # noqa: E402 — must follow the stub
 import em_identify as ident  # noqa: E402
 
 
