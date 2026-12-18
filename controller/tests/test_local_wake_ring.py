@@ -20,10 +20,12 @@ ROOT = CONTROLLER.parent
 def test_the_controller_pushes_the_listening_anim_at_registration():
     src = (CONTROLLER / "em_controller.py").read_text()
     block = src[src.index("device.led_scene     = em_scenes.resolve(config)"):]
-    block = block[:2000]
-    assert '"listeningAnim"' in block, \
+    assert "em_leds.ring_on_connect(device)" in block[:200], \
+        "registration must hand the ring over right after resolving the scene"
+    body = _sources.def_source("ring_on_connect")
+    assert '"listeningAnim"' in body, \
         "registration must hand the device its listening animation"
-    assert "led_anim_capable" in block, \
+    assert "led_anim_capable" in body, \
         "firmware without local animation must keep the old behaviour"
 
 

@@ -297,11 +297,12 @@ DEFAULT_DEVICE_CONFIG = {
     "limiterEnabled":   True,
     "limiterThreshold": -1.0,
     "limiterRelease":   150,
-    # LED ring scene (controller-side rendering — see em_scenes.py).
-    # ledListenColor/ledThinkColor only apply when ledScene is "custom".
+    # LED ring (em_scenes.py). Listen/Think colours apply only to "custom";
+    # ledFestive makes the idle ring a slow, dim red/green chase.
     "ledScene":         "standard",
     "ledListenColor":   "#00b400",
     "ledThinkColor":    "#00c800",
+    "ledFestive":       False,
     # Opt-in accessibility feedback for volume changes made from HA, the
     # dashboard, automations, or another remote source. Physical buttons show
     # the cyan arc regardless; mute and boot restore stay silent.

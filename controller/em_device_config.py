@@ -13,6 +13,7 @@ import logging
 import em_config_types
 import em_console_pw
 import em_esphome
+import em_leds
 import em_oww_sync
 import em_scenes
 import em_shadow
@@ -124,6 +125,7 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
         live.bass_guard_enabled = bool(effective["bassGuardEnabled"])
     if "bassGuardDb" in effective:
         live.bass_guard_db = float(effective["bassGuardDb"])
+    was_idle_look = live.led_scene.get("idle_anim")
     live.led_scene = em_scenes.resolve(effective)
     # #263: keep the device's cached listening animation in step when the
     # scene changes live, same push as at registration. Without it the ring
@@ -135,6 +137,13 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
                  "listeningAnim": live.led_scene["listening_anim"]})
         except Exception:
             pass  # device offline — next connect re-sends it
+    # Festive mode switched on or off: repaint the resting ring now, unless
+    # a turn or playback has it (that ends in leds_off, which picks it up).
+    if live.led_scene.get("idle_anim") != was_idle_look and not live.is_busy():
+        try:
+            await em_leds.leds_off(live)
+        except Exception:
+            pass  # device offline — the connect path paints it
 
 
 # The console password record never leaves the controller. Hashing before
