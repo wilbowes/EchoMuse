@@ -168,6 +168,9 @@ TTS_WAIT_TIMEOUT = em_turnclock.tts_wait_seconds(
 # Single media_player entity key — stable per connection.
 # Required: HA's ESPHome integration silently ignores devices with zero
 # entities (confirmed empirically, see session handoff finding #2).
+import em_notification
+from em_notification_endpoint import ControllerEndpoint, RING_KEY, STYLE_KEY, RejectProtocol
+
 MEDIA_PLAYER_KEY = 1
 # Entity keys are per-device and must be stable across reconnects — HA keys
 # its entity registry on them, so renumbering renames everyone's entities.
@@ -624,6 +627,14 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Microphone Muted",
                     icon="mdi:microphone-off",
                 )
+            if self._device_has("led_anim"):
+                yield api_pb2.ListEntitiesSwitchResponse(
+                    key=RING_KEY, object_id="notification_ring",
+                    name="Notification Ring", icon="mdi:bell-ring")
+                yield api_pb2.ListEntitiesSelectResponse(
+                    key=STYLE_KEY, object_id="notification_pattern",
+                    name="Notification Pattern", options=em_notification.preferences.options(),
+                    icon="mdi:palette")
             yield api_pb2.ListEntitiesDoneResponse()
             return
 
@@ -631,6 +642,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                              api_pb2.SubscribeHomeAssistantStatesRequest)):
             log.debug(f"[{self._log_name}] {type(msg).__name__} from {self.peer}")
             yield self._media_state_msg()
+            if self._device_has("led_anim"):
+                ring = self._owning_server.ring
+                yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
+                yield _controller.selection_state()
             # Otherwise HA shows "unknown" until the button is next pressed.
             if self._mic_capable:
                 yield self._mic_muted_msg()
@@ -688,71 +703,19 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             yield _HANDLED
             return
 
+        if self._device_has("led_anim"):
+            ring = self._owning_server.ring
+            if isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == RING_KEY:
+                ring.configure(msg.state)
+                yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
+                return
+            if isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
+                _controller.select(msg.state, publish=True)
+                yield _controller.selection_state()
+                return
+
         if isinstance(msg, api_pb2.MediaPlayerCommandRequest):
-            device_id = (self._owning_server.device_id
-                         if self._owning_server is not None else None)
-            if msg.has_volume and self._owning_server is not None:
-                # HA set an explicit volume — convert float (0.0–1.0) to the
-                # device's native level and forward to the physical device.
-                # The conversion is em_volume's, not a local `* 175`: the
-                # ceiling is the codec's unity gain, above which the DAC
-                # clips (see em_volume's docstring).
-                level = em_volume.ha_volume_to_device(msg.volume)
-                self._owning_server.output_mute.volume_set(level)
-                log.debug(
-                    f"[{self._log_name}] MediaPlayerCommandRequest: "
-                    f"volume={msg.volume:.3f} → level={level}"
-                )
-                send_fn = self._owning_server._send_volume_set
-                if send_fn is not None:
-                    em_tasks.spawn(send_fn(level))
-                else:
-                    log.warning(f"[{self._log_name}] volume set requested but device not connected")
-            if msg.has_media_url and device_id is not None:
-                if msg.has_announcement and msg.announcement:
-                    # play_media with announce=true — same contract as
-                    # VoiceAssistantAnnounceRequest (interrupts music via
-                    # the standalone-play wrapper, resumes after).
-                    log.info(f"[{self._log_name}] play_media announce: {msg.media_url!r}")
-                    em_tasks.spawn(self._play_media_announce(msg.media_url))
-                else:
-                    log.info(f"[{self._log_name}] play_media: {msg.media_url!r}")
-                    em_tasks.spawn(em_player.play(device_id, msg.media_url))
-            elif msg.has_command and device_id is not None:
-                cmd = msg.command
-                # Logged because the sender is otherwise invisible: a pause
-                # from Music Assistant, an automation or a UI looks the same
-                # on our side, and play_media is the only command we logged.
-                _name = {api_pb2.MEDIA_PLAYER_COMMAND_PAUSE: "pause",
-                         api_pb2.MEDIA_PLAYER_COMMAND_PLAY: "play",
-                         api_pb2.MEDIA_PLAYER_COMMAND_STOP: "stop"}.get(cmd)
-                if _name:
-                    log.info(f"[{self._log_name}] media command: {_name}")
-                if cmd in (api_pb2.MEDIA_PLAYER_COMMAND_MUTE,
-                           api_pb2.MEDIA_PLAYER_COMMAND_UNMUTE):
-                    self._apply_output_mute(cmd == api_pb2.MEDIA_PLAYER_COMMAND_MUTE)
-                elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_PAUSE:
-                    em_tasks.spawn(em_player.pause(device_id))
-                elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_PLAY:
-                    em_tasks.spawn(em_player.resume(device_id))
-                elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_STOP:
-                    em_tasks.spawn(em_player.stop(device_id))
-                else:
-                    log.debug(
-                        f"[{self._log_name}] MediaPlayerCommandRequest: "
-                        f"command={cmd} (unhandled)"
-                    )
-            # Optimistic for play_media (the feed pushes the authoritative
-            # state as soon as the decoder is up); current state otherwise.
-            if msg.has_media_url and not (msg.has_announcement and msg.announcement):
-                yield api_pb2.MediaPlayerStateResponse(
-                    key=MEDIA_PLAYER_KEY,
-                    state=MediaPlayerState.PLAYING,
-                    volume=self._current_volume,
-                    muted=self._current_muted,
-                )
-            else:
-                yield self._media_state_msg()
+            yield from self._media_command(msg)
             return
 
         if isinstance(msg, api_pb2.SubscribeHomeassistantServicesRequest):
@@ -1115,6 +1078,73 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._tts_abort.set()
 
     # ── Announcement handling ────────────────────────────────────────────
+
+    def _media_command(self, msg):
+        device_id = (self._owning_server.device_id
+                     if self._owning_server is not None else None)
+        if msg.has_volume and self._owning_server is not None:
+            # HA set an explicit volume — convert float (0.0–1.0) to the
+            # device's native level and forward to the physical device.
+            # The conversion is em_volume's, not a local `* 175`: the
+            # ceiling is the codec's unity gain, above which the DAC
+            # clips (see em_volume's docstring).
+            level = em_volume.ha_volume_to_device(msg.volume)
+            self._owning_server.output_mute.volume_set(level)
+            log.debug(
+                f"[{self._log_name}] MediaPlayerCommandRequest: "
+                f"volume={msg.volume:.3f} → level={level}"
+            )
+            send_fn = self._owning_server._send_volume_set
+            if send_fn is not None:
+                em_tasks.spawn(send_fn(level))
+            else:
+                log.warning(f"[{self._log_name}] volume set requested but device not connected")
+        if msg.has_media_url and device_id is not None:
+            if msg.has_announcement and msg.announcement:
+                # play_media with announce=true — same contract as
+                # VoiceAssistantAnnounceRequest (interrupts music via
+                # the standalone-play wrapper, resumes after).
+                log.info(f"[{self._log_name}] play_media announce: {msg.media_url!r}")
+                em_tasks.spawn(self._play_media_announce(msg.media_url))
+            else:
+                log.info(f"[{self._log_name}] play_media: {msg.media_url!r}")
+                em_tasks.spawn(em_player.play(device_id, msg.media_url))
+        elif msg.has_command and device_id is not None:
+            cmd = msg.command
+            # Logged because the sender is otherwise invisible: a pause
+            # from Music Assistant, an automation or a UI looks the same
+            # on our side, and play_media is the only command we logged.
+            _name = {api_pb2.MEDIA_PLAYER_COMMAND_PAUSE: "pause",
+                     api_pb2.MEDIA_PLAYER_COMMAND_PLAY: "play",
+                     api_pb2.MEDIA_PLAYER_COMMAND_STOP: "stop"}.get(cmd)
+            if _name:
+                log.info(f"[{self._log_name}] media command: {_name}")
+            if cmd in (api_pb2.MEDIA_PLAYER_COMMAND_MUTE,
+                       api_pb2.MEDIA_PLAYER_COMMAND_UNMUTE):
+                self._apply_output_mute(cmd == api_pb2.MEDIA_PLAYER_COMMAND_MUTE)
+            elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_PAUSE:
+                em_tasks.spawn(em_player.pause(device_id))
+            elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_PLAY:
+                em_tasks.spawn(em_player.resume(device_id))
+            elif cmd == api_pb2.MEDIA_PLAYER_COMMAND_STOP:
+                em_tasks.spawn(em_player.stop(device_id))
+            else:
+                log.debug(
+                    f"[{self._log_name}] MediaPlayerCommandRequest: "
+                    f"command={cmd} (unhandled)"
+                )
+        # Optimistic for play_media (the feed pushes the authoritative
+        # state as soon as the decoder is up); current state otherwise.
+        if msg.has_media_url and not (msg.has_announcement and msg.announcement):
+            yield api_pb2.MediaPlayerStateResponse(
+                key=MEDIA_PLAYER_KEY,
+                state=MediaPlayerState.PLAYING,
+                volume=self._current_volume,
+                muted=self._current_muted,
+            )
+        else:
+            yield self._media_state_msg()
+        return
 
     def _media_state_msg(self) -> "api_pb2.MediaPlayerStateResponse":
         """
@@ -2210,6 +2240,7 @@ class DeviceESPhomeServer:
         # The physical mic mute button (#438) and HA's wake word picker
         # (#286). On the server so both outlive a reconnect: `mic_muted` is
         # compared against to tell a press from the device's re-report.
+        self.ring = em_notification.Ring(self, em_state.devices)
         self.mic_muted: bool = False
         self.wake_word_enabled: bool = True
         # What HA last read of it, None until it asks (em_wakeword.ha_needs_refresh).
@@ -2327,7 +2358,7 @@ class DeviceESPhomeServer:
                 f"[esphome.{self.device_id[-8:]}] Second connection attempt — "
                 f"rejecting (single-claimant)"
             )
-            return _RejectProtocol()
+            return RejectProtocol()
 
         satellite = EchoMuseSatellite(
             device_id=self.device_id,
@@ -2352,6 +2383,12 @@ class DeviceESPhomeServer:
         log.info(f"[esphome.{self.device_id[-8:]}] Listening on {host}:{self.port}")
 
     async def stop(self) -> None:
+        self.ring.stop_test()
+        self.ring.set_private({})
+        if self.ring.broadcast:
+            self.ring.set_broadcast(False)
+        if self.ring.enabled:
+            self.ring.configure(False)
         # Detach state up front so a device reconnect during the await below
         # sees _server is None and starts a fresh listener, instead of
         # trusting a listener that close() has already shut down.
@@ -2378,27 +2415,6 @@ class DeviceESPhomeServer:
         self._mdns_info = info
 
 
-class _RejectProtocol(SatelliteServerProtocol):
-    """
-    Minimal protocol that immediately rejects a second inbound connection.
-
-    Sends DisconnectResponse on first message received, then closes.
-    This keeps the TCP handshake but refuses to proceed with the ESPHome
-    protocol — HA's ESPHome integration will retry later.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(server_name="reject", log_name="esphome.reject")
-        self._rejected = False
-
-    def handle_message(self, msg):
-        if not self._rejected:
-            self._rejected = True
-            log.debug("[esphome.reject] Sending DisconnectResponse to second claimant")
-            yield api_pb2.DisconnectResponse()
-            self.close()
-
-
 # ─── Fleet management ─────────────────────────────────────────────────────────
 
 # device_id → DeviceESPhomeServer
@@ -2410,6 +2426,9 @@ _servers: dict[str, DeviceESPhomeServer] = {}
 # ListEntities — the one HA caches — is built from an empty list.
 _pending_caps: dict[str, list[str]] = {}
 _azc: Optional[AsyncZeroconf] = None
+
+
+_controller = ControllerEndpoint(_servers, ESPHOME_PROJECT_VERSION)
 
 
 async def start_esphome_servers(
@@ -2437,9 +2456,14 @@ async def start_esphome_servers(
 
     log.info(f"Starting ESPHome servers for {len(approved)} approved device(s)")
 
+    em_notification.preferences.load()
     for row in approved:
         await _register_device_server(row["device_id"], row["label"])
 
+    try:
+        await _controller.start(host, _azc, _make_device_mdns_info)
+    except Exception:
+        log.exception("Cannot advertise controller notification endpoint")
     log.info(f"ESPHome servers ready ({len(_servers)} device(s))")
 
 
@@ -2503,6 +2527,10 @@ async def _register_device_server(device_id: str, label: str | None) -> DeviceES
     if caps:
         server.set_capabilities(caps)
     _servers[device_id] = server
+    server.ring.groups = _controller.managed.groups
+    server.ring.set_private(_controller.private)
+    if _controller.winner is not None:
+        server.ring.set_broadcast(True, announce=False, style=_controller.winner)
 
     # mDNS registration — _esphomelib._tcp, one per device port,
     # same pattern as the controller's own _emcontroller._tcp service.
@@ -2524,6 +2552,7 @@ async def stop_esphome_servers() -> None:
     """Stop all ESPHome API servers and deregister mDNS services."""
     global _azc
 
+    await _controller.stop()
     for device_id, server in list(_servers.items()):
         if server._mdns_info and _azc:
             try:
@@ -2886,6 +2915,9 @@ async def device_connected(
     if server._server is not None:
         log.debug(f"[esphome.{device_id[-8:]}] device_connected: port {server.port} already listening")
         return
+    server.ring.groups = _controller.managed.groups
+    server.ring.set_private(_controller.private)
+    server.ring.set_broadcast(_controller.winner is not None, announce=False, style=_controller.winner)
     await server.start(host)
     log.info(f"[esphome.{device_id[-8:]}] ESPHome port {server.port} up (device connected)")
 
@@ -3167,7 +3199,7 @@ def _make_device_mdns_info(device_id: str, label: str, port: int,
         port=port,
         properties={
             "version": ESPHOME_PROJECT_VERSION,
-            "friendly_name": f"{label} Voice Assistant",
+            "friendly_name": label if device_id == "controller" else f"{label} Voice Assistant",
             # mac is MANDATORY for HA discovery: the ESPHome config flow's
             # zeroconf step aborts (reason "mdns_missing_mac") when the TXT
             # record lacks it — devices advertised without it never produce
@@ -3178,7 +3210,7 @@ def _make_device_mdns_info(device_id: str, label: str, port: int,
             # required to agree, and nothing reports it if they stop.
             "mac": mac.replace(":", "").lower(),
             "network": "ethwifi",
-            "project_name": f"EchoMuse.{device_model(device_id)}",
+            "project_name": "EchoMuse.Controller" if device_id == "controller" else f"EchoMuse.{device_model(device_id)}",
             "project_version": ESPHOME_PROJECT_VERSION,
         },
         server=f"{svc_name}.local.",

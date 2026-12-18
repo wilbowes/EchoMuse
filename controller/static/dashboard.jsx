@@ -10704,7 +10704,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 04 RING */}
       <Stage n="04" title="Ring"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; red always means the mics are off."
+        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; steady red means the mics are off."
         scope={scopeEl('ring')} dim={secStyle('ring')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
@@ -11211,6 +11211,474 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
+function NotificationActivity({view}) {
+  const endpoint='/api/notifications/active';
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [pending,setPending]=useState(false);
+  useEffect(()=>{
+    let closed=false;
+    async function refresh(){
+      try {
+        const result=await API.get(endpoint);
+        if(!closed){setData(result);setError('');}
+      } catch(e){if(!closed)setError(e.message||'Unable to load notifications.');}
+    }
+    if(!pending)refresh();
+    const timer=!pending && setInterval(refresh,4000);
+    return ()=>{closed=true;clearInterval(timer);};
+  },[pending]);
+  async function send(action,key){
+    setPending(true);
+    try {setData(await API.post(endpoint,{action,key}));setError('');}
+    catch(e){setError(e.error||e.message||'Could not update indicator.');}
+    finally{setPending(false);}
+  }
+  const card={display:'flex',gap:'var(--space-6)',alignItems:'center',background:'var(--card)',borderRadius:'var(--radius-card)',padding:'var(--space-7)'};
+  const meta={color:'var(--muted)',fontSize:'var(--fs-lg)',marginTop:'var(--space-3)',lineHeight:1.5,overflowWrap:'anywhere'};
+  const expiry=t=>t?new Date(t*1000).toLocaleTimeString():'Until cleared';
+  if(!data)return <div role="status">{error||'Loading…'}</div>;
+  return <div style={{display:'grid',gap:'var(--space-6)'}}>
+    {error && <div role="alert">{error}</div>}
+    {view==='active'?<>
+      <div>Active notifications ({data.active.length})</div>
+      <div style={meta}>Clearing a private indicator hides it on its target Dots. The source integration keeps its own message. A switch controlled by an automation may turn back on.</div>
+      {data.active.length===0 && <div style={card}>No active notifications.</div>}
+      {data.active.map(a=><div style={card} key={a.action+a.key}>
+        <div style={{flex:1,minWidth:0}}>
+          <strong>{a.name}</strong>
+          <div style={meta}>{a.owner} · Priority {a.priority} · {a.targets.join(', ')}</div>
+          <div style={meta}>{a.action==='clear'?'ID '+a.key.split(':').pop().slice(0,8)+' · Renewable until ':a.expires?'Expires ':''}{expiry(a.expires)}</div>
+        </div>
+        <Pill disabled={pending} onClick={()=>send(a.action,a.key)}>Clear</Pill>
+      </div>)}
+    </>:<>
+      <strong>Managed profiles</strong>
+      <div style={meta}>Profiles inherit system priority and arrival settings. Disable a profile to block its indicators until re-enabled.</div>
+      {!Object.keys(data.groups).length && <div style={card}>No managed profiles.</div>}
+      {Object.entries(data.groups).map(([key,g])=><div key={key} style={card}>
+        <div style={{flex:1,minWidth:0}}>
+          <strong>{g.label}</strong> · {g.owner}
+          <div style={meta}>{data.sources?.[g.owner]>Date.now()/1000?'Receiving updates':'Waiting for updates'}</div>
+          <div style={meta}>{g.targets.join(', ')} · {g.color?<><span style={{display:'inline-block',width:12,height:12,borderRadius:'var(--radius-card)',background:'rgb('+g.color.join(',')+')'}}/> Profile color</>:'Inherited color'}</div>
+          <div style={meta}>{Object.values(data.levels).join(' · ')}</div>
+          <div style={meta}>Pending overrides · {[g.motion,g.period&&g.period+' ms',g.sound,g.volume!=null?g.volume+'%':null,g.frequency&&('Every '+g.frequency+' cycle(s)')].filter(Boolean).join(' · ')||'None'}</div>
+        </div>
+        <Pill disabled={pending} onClick={()=>send(g.disabled?'enable':'disable',key)}>{g.disabled?'Enable':'Disable'}</Pill>
+      </div>)}
+    </>}
+  </div>;
+}
+
+function NotificationSettings({devices}) {
+  const [cfg, setCfg] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(null);
+  const preview = useRef(null);
+  const [previewRing, setPreviewRing] = useState(null);
+  function stopPreview() {
+    const current = preview.current;
+    preview.current = null;
+    if (current) {
+      window.cancelAnimationFrame(current.frame);
+      current.ctx.close().catch(()=>{});
+    }
+  }
+  useEffect(()=>()=>stopPreview(),[]);
+  const url = '/api/notifications';
+  const fail = e => setNote(e.error || e.message || 'Unable to save settings.');
+  useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
+  const [target,setTarget] = useState('');
+  const [running,setRunning] = useState(null);
+  const [sending,setSending] = useState(false);
+  const [seconds,setSeconds] = useState(0);
+  const dots = devices.filter(d=>d.approved).sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
+  const dot = dots.find(d=>d.device_id===target);
+  const [replacement,setReplacement] = useState(null);
+  const [view,setView]=useState('system');
+  const testUrl='/api/notifications/test';
+  useEffect(()=>{
+    if (!running) return;
+    const timer=setInterval(()=>{
+      const left=Math.max(0,Math.ceil((running.end-Date.now())/1000));
+      setSeconds(left);
+      if (!left) {stopPreview();setPreviewRing(null);setRunning(null);}
+    },200);
+    return ()=>clearInterval(timer);
+  },[running]);
+  if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
+  const label = key => cfg.labels?.[key] || key;
+  const deleted = cfg.deleted || [];
+  const restorable = deleted.filter(k=>Object.values(cfg.priorities || {}).includes(k));
+  const allKeys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+  const keys = allKeys.filter(k=>!deleted.includes(k));
+  const remaining = keys.filter(k=>k!==cfg.style);
+  async function changePatternList(action) {
+    setBusy(true); setNote('');
+    try {
+      const updated=await API.post(url,action);
+      setCfg(updated); setReplacement(null); if(action.deletePattern) setEdit(null);
+      setNote(action.deletePattern?'Notification deleted.':'Built-in notification restored.');
+    } catch(e) {fail(e);setReplacement(null);}
+    finally {setBusy(false);}
+  }
+  function draftConfig() {
+    const {name,sound:cue,original}=edit;
+    const phases=standaloneProfile();
+    const style=phases.pendingRing;
+    let key=original || name.trim();
+    if (!original && (!/^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,39}$/.test(key) || allKeys.some(k=>k.toLowerCase()===key.toLowerCase()))) {
+      key='Pattern '+Math.random().toString(36).slice(2,12);
+    }
+    const bucket=Object.hasOwn(cfg.presets,key)?'overrides':'custom';
+    return {style:key,[bucket]:{...cfg[bucket],[key]:style},
+      labels:{...cfg.labels,[key]:name.trim()||key},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:phases}};
+  }
+  function restore() {
+    if (!window.confirm('Restore the original name, colors, timing and sounds for '+cfg.style+'?')) return;
+    const changes={};
+    for(const key of ['overrides','labels','sounds','phases']){
+      changes[key]={...cfg[key]};delete changes[key][cfg.style];
+    }
+    save(changes);
+  }
+  const sound = edit ? edit.sound : cfg.sounds[cfg.style];
+  const profile = edit ? edit.profile : cfg.phases[cfg.style];
+  const priorityLevel = Object.keys(cfg.priorities || {}).find(level=>cfg.priorities[level]===(edit?edit.original:cfg.style));
+  function ringFor(part) {
+    if (profile[part+'Ring']) return profile[part+'Ring'];
+    const key=profile[part];
+    const choice=key?(cfg.overrides?.[key]||cfg.presets[key]||cfg.custom[key]):base;
+    return Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
+  }
+  function brightnessFor(part) {return profile[part+'Brightness']??profile.brightness??100;}
+  function pendingTiming(ring) {
+    const {pattern,periodMs}=ring;
+    const ms=pattern==='solid'?4000:periodMs*(['spin','rotate'].includes(pattern)?12:1);
+    const sync=pattern==='pulse' && profile.pendingSound==='Gentle pulse';
+    const minimum=sync?1:Math.ceil(1500/ms);
+    const count=Math.max(minimum,profile.soundMultiplier??(pattern==='flash'?4:1));
+    return {cycle:ms/1000,count,minimum,interval:ms*count/1000};
+  }
+  function standaloneProfile() {
+    return {...profile,arrival:'',pending:'',arrivalRing:ringFor('arrival'),pendingRing:ringFor('pending'),
+      arrivalBrightness:brightnessFor('arrival'),pendingBrightness:brightnessFor('pending')};
+  }
+  function setPhase(change) {
+    stopPreview(); setPreviewRing(null);
+    const next = {...profile,...change};
+    if (edit) setEdit({...edit,profile:next});
+    else save({phases:{...cfg.phases,[cfg.style]:next}});
+  }
+  const locked = busy || sending || !!running || replacement!==null;
+  const unavailable = !!target && !dot?.connected;
+  async function runPreview(phase='both') {
+    setNote(''); setSending(true);
+    try {
+      if (running) {
+        if (running.device) await API.post(testUrl,{device_id:running.device,stop:running.token});
+        stopPreview(); setPreviewRing(null); setRunning(null);
+        return;
+      }
+      if (target) {
+        const body={device_id:target,style:cfg.style,audible:true,phase};
+        if (edit) {
+          const draft=draftConfig();
+          body.style=draft.style;
+          body.draft={custom:cfg.custom,overrides:cfg.overrides,...draft};
+        }
+        const result=await API.post(testUrl,body);
+        setSeconds(Math.ceil(result.duration));
+        setRunning({device:target,token:result.token,end:Date.now()+1000*result.duration});
+        return;
+      }
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const current={ctx};
+      preview.current=current;
+      await ctx.resume();
+      const segments=[];
+      for (const part of ['arrival','pending']) {
+        if (phase!=='both' && part!==phase) continue;
+        const pending=part==='pending';
+        const ring=ringFor(part);
+        const cue=pending?profile.pendingSound:sound;
+        const sync=pending && ring.pattern==='pulse' && cue==='Gentle pulse';
+        let buffer=null;
+        if (!sync && cue!=='Silent') {
+          const blob=await API.blob('/api/notifications/preview?name='+encodeURIComponent(cue));
+          if (preview.current!==current) return;
+          buffer=await ctx.decodeAudioData(await blob.arrayBuffer());
+        }
+        segments.push({pending,ring,cue,sync,buffer,offset:pending&&phase==='both'?1.5:0});
+      }
+      if (preview.current!==current) return;
+      const duration=phase==='arrival'?Math.max(1.5,segments[0].buffer?.duration||0):15;
+      const start=ctx.currentTime+.03;
+      for (const {pending,ring,cue,sync,buffer,offset} of segments) {
+        const {cycle,interval}=pendingTiming(ring);
+        const volume=(pending?profile.level:(profile.arrivalLevel??100))/100;
+        const moving=['spin','rotate'].includes(ring.pattern);
+        const first=!pending?0:sync?cycle/4:ring.pattern==='flash'?Math.min(interval,4*cycle):
+          moving?Math.min(2,cycle/2):cycle/2-.125;
+        for(let t=offset+first;t<duration;t+=interval) {
+          const gain=ctx.createGain();
+          if (sync) {
+            const tone=ctx.createOscillator();
+            tone.frequency.value=cfg.chimes[cue][0];
+            const curve=window.Float32Array.from({length:257},(_,j)=>.11*volume*Math.sin(Math.PI*j/256)**2);
+            gain.gain.setValueCurveAtTime(curve,start+t,cycle/2);
+            tone.connect(gain).connect(ctx.destination);
+            tone.start(start+t);tone.stop(start+t+cycle/2);
+          } else if(buffer) {
+            const source=ctx.createBufferSource();
+            source.buffer=buffer;gain.gain.value=volume;
+            source.connect(gain).connect(ctx.destination);source.start(start+t);
+          }
+          if (!pending) break;
+        }
+      }
+      setSeconds(Math.ceil(duration));
+      setRunning({end:Date.now()+duration*1000+30});
+      const draw=()=>{
+        if(preview.current!==current)return;
+        const elapsed=Math.max(0,ctx.currentTime-start);
+        const {ring,offset,pending}=segments.length===2&&elapsed>=1.5?segments[1]:segments[0];
+        const {pattern,colors,periodMs}=ring;
+        const pos=(elapsed-offset)*1000/Math.max(50,periodMs||1000);
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const step=reduced?0:Math.floor(pos)%12;
+        const pixels=Array.from({length:12},(_,i)=>{
+          const n=(i-step+12)%12;
+          if(pattern==='spin')return n===0?colors[0]:n===11?(colors[1]||colors[0]):[52,57,68];
+          return colors[(pattern==='rotate'?n:i)%colors.length];
+        });
+        const fade=!reduced && (pattern==='pulse'||pattern==='flash');
+        setPreviewRing({colors:pixels,brightness:brightnessFor(pending?'pending':'arrival'),opacity:fade ? .15+.85*Math.sin(Math.PI*pos)**2:1});
+        current.frame=window.requestAnimationFrame(draw);
+      };
+      draw();
+    } catch(e) {stopPreview();setPreviewRing(null);fail(e);}
+    finally {setSending(false);}
+  }
+  const selected = cfg.presets[cfg.style];
+  const base = edit ? {pattern:edit.pattern,colors:edit.colors,periodMs:edit.periodMs} : cfg.overrides?.[cfg.style] || (Array.isArray(selected)
+    ? {pattern:selected[0], colors:selected[1], periodMs:selected[2]} : cfg.custom[cfg.style]);
+  const spec = ringFor('pending');
+  const field = {padding:'var(--space-5) var(--space-6)', maxWidth:'100%', minWidth:0, color:'var(--text)', background:'var(--card)', border:'1px solid var(--border-hard)', borderRadius:'var(--radius-lg)'};
+  const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:'var(--space-6)'};
+  const hex = rgb => '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
+  const previewHex = rgb => rgb.join(',')==='145,75,0' ? hex([255,255,0]) : hex(rgb);
+  async function save(changes) {
+    stopPreview(); setPreviewRing(null);
+    setBusy(true); setNote('');
+    try {
+      const updated = await API.post(url, {...cfg, ...changes});
+      setCfg(updated); setEdit(null); setNote('Saved to EchoMuse Controller.');
+    } catch(e) { fail(e); } finally { setBusy(false); }
+  }
+  async function readFile(file) {
+    if (!file) return;
+    try {
+      if (file.size > 32768) throw Error('Use a notification file under 32 KB.');
+      const {name,pattern,colors,periodMs,sound="Soft bell",profile={arrival:"",pending:"",pendingSound:"Gentle pulse",level:10}} = JSON.parse(await file.text());
+      if (typeof name !== 'string' || !['pulse','spin','rotate','solid','flash'].includes(pattern) ||
+          !Array.isArray(colors) || colors.length < 1 || colors.length > 12 ||
+          !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
+          !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse notification JSON file.');
+      if (!Object.hasOwn(cfg.chimes,sound)) throw Error('Unknown notification sound.');
+      if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || !(Number.isInteger(profile.level)&&profile.level>=0&&profile.level<=100) ||
+          (profile.soundMultiplier!==undefined && (!Number.isInteger(profile.soundMultiplier)||profile.soundMultiplier<1||profile.soundMultiplier>12)) ||
+          ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
+        throw Error('Check the phase settings and import referenced rings first.');
+      for (const part of ['arrival','pending']) {
+        const r=profile[part+'Ring'];
+        if(r!==undefined && (!r || !['solid','pulse','flash','spin','rotate'].includes(r.pattern) ||
+          !Number.isInteger(r.periodMs) || !Array.isArray(r.colors) || !r.colors.length || r.colors.length>12 ||
+          !r.colors.every(c=>Array.isArray(c)&&c.length===3&&c.every(v=>Number.isInteger(v)&&v>=0&&v<=255))))
+          throw Error('Invalid '+part+' ring.');
+      }
+      setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported notification, then save.');
+    } catch(e) { fail(e); }
+  }
+  const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
+  const rotating = ['spin','rotate'].includes(spec.pattern);
+  const collision = edit && allKeys.some(n=>n!==edit.original && [n,label(n)].some(v=>v.toLowerCase()===edit.name.trim().toLowerCase()));
+  return <div style={{display:'grid',gap:'var(--space-9)',color:'var(--text)',fontFamily:'var(--font-sans)',fontSize:'var(--fs-lg)'}}>
+    <style>{`.em-notify-action{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--border-hard);border-radius:var(--radius-xl);background:var(--surface);color:var(--accent);cursor:pointer}
+      .em-notify-action:hover:enabled{background:var(--accent);color:var(--bg)}
+      .em-notify-action:disabled{opacity:.45;cursor:default}
+      @keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
+      @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
+    <div style={row}>
+      {[['system','Notifications'],['managed','Managed profiles'],['active','Active notifications']].map(([key,text])=>
+        <Pill key={key} accent={view===key} disabled={locked||!!edit} onClick={()=>setView(key)}>{text}</Pill>)}
+    </div>
+    {view!=='system'?<NotificationActivity view={view}/>:<>
+    <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
+      disabled={locked || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
+    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Previews always use the configured sounds and volumes."
+      disabled={locked || !!edit} value={cfg.audible} onChange={audible=>save({audible})}/>
+    <div style={{...row,background:'var(--card)',padding:'var(--space-9)',borderRadius:'var(--radius-dialog)',gap:'var(--space-12)'}}>
+      <div style={{background:'var(--sunken)',borderRadius:'var(--radius-circle)',padding:'var(--space-4)'}}>
+        <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
+          style={{display:'block',filter:'brightness('+ (previewRing?.brightness??brightnessFor('pending'))+'%)',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
+            fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'var(--border-hard)':previewHex(spec.colors[i%spec.colors.length])}/>)}
+        </svg>
+      </div>
+      <div style={{flex:'1 1 260px',minWidth:0,display:'grid',gap:'var(--space-6)'}}>
+        <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 38px auto',gap:'var(--space-5)',alignItems:'end'}}>
+          <label>Notification
+            <span aria-hidden="true" style={{display:'inline-block',width:12,height:12,borderRadius:'var(--radius-circle)',marginLeft:'var(--space-4)',verticalAlign:'middle',background:previewHex(spec.colors[0]),border:'1px solid var(--border-hard)'}}/>
+            <select style={{...field,width:'100%',marginTop:'var(--space-3)'}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
+              {edit?<option value="">{edit.name||"New notification"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
+            </select>
+          </label>
+          {!edit && <button type="button" className="em-notify-action" title="Add notification" aria-label="Add notification" disabled={locked} onClick={()=>{
+            setEdit({name:'',pattern:'pulse',colors:[[145,75,0]],periodMs:4000,sound:'Echo 01 · Classic',
+              profile:{arrival:'',pending:'',arrivalRing:{pattern:'solid',colors:[[145,75,0]],periodMs:0},
+                pendingSound:'Gentle pulse',arrivalLevel:100,level:10,brightness:100}});
+            setNote('');
+          }}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></button>}
+          <div style={{display:'flex',alignItems:'center',height:38}}>{!edit && <Pill small disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit</Pill>}</div>
+          <label style={{gridColumn:1}}>Preview device
+            <select style={{...field,width:'100%',marginTop:'var(--space-3)'}} disabled={locked} value={target} onChange={e=>{setTarget(e.target.value);setNote('');}}>
+              <option value="">This browser</option>
+              {dots.map(d=><option key={d.device_id} value={d.device_id} disabled={!d.connected}>{d.label||d.device_id}{d.connected?'':' (offline)'}</option>)}
+            </select>
+          </label>
+          <button type="button" className="em-notify-action" title={running?'Stop preview':'Preview notification'} aria-label={running?'Stop preview':'Preview notification'}
+            disabled={sending||(!running&&(locked||unavailable))} onClick={()=>runPreview()}>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              {running?<rect x="4" y="4" width="12" height="12" rx="2"/>:<path d="M5 2.5v15L17 10z"/>}
+            </svg>
+          </button>
+          {running && <span style={{lineHeight:'38px'}}>{seconds}s</span>}
+        </div>
+        <small style={{color:'var(--muted)'}}>Priority {profile.priority??20} · {profile.autoClear?'Clears after '+profile.autoClear+' seconds':'Until cleared'}. Higher priority displays first.</small>
+      </div>
+    </div>
+    {priorityLevel && <div style={{...row,justifyContent:'space-between',padding:'0 var(--space-2)'}}>
+      <strong>Priority · {priorityLevel[0].toUpperCase()+priorityLevel.slice(1)}</strong>
+      {edit ? <label><input type="checkbox" checked={!!profile.overrideRecipientColor} disabled={locked}
+        onChange={e=>setPhase({overrideRecipientColor:e.target.checked})}/> Override recipient color</label>
+        : <span>{profile.overrideRecipientColor?'Use arrival and pending colors':'Use recipient color'}</span>}
+      {edit && <small style={{color:'var(--muted)',flexBasis:'100%'}}>When enabled, private indicators use the ring colors below for both phases. The inbox controls when they clear.</small>}
+    </div>}
+    {edit && <div style={row}>
+      <label>Notification name <input disabled={locked} style={field} placeholder="Notification name" aria-label="Notification name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
+      <label>Priority <input type="number" aria-label="Priority" min="0" max="100" style={{...field,width:80}} disabled={locked} value={profile.priority??20} onChange={e=>setPhase({priority:e.target.value===''?'':Number(e.target.value)})}/></label>
+      <label title="For category switches. Set to 0 to keep active until switched off.">Auto-clear (seconds) <input type="number" aria-label="Auto-clear seconds" min="0" max="86400" style={{...field,width:95}} disabled={locked} value={profile.autoClear??0} onChange={e=>setPhase({autoClear:e.target.value===''?'':Number(e.target.value)})}/></label>
+      {edit.original && edit.name.trim()!==label(edit.original) && <small>Check Home Assistant automations that use the old name.</small>}
+    </div>}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:'var(--space-7)'}}>
+      {['arrival','pending'].map(phase=>{
+        const pending = phase==='pending';
+        const title = pending ? 'Pending' : 'Arrival';
+        const cue = pending ? profile.pendingSound : sound;
+        const ring = ringFor(phase);
+        const {colors,pattern,periodMs}=ring;
+        const timing=pendingTiming(ring);
+        const brightness=brightnessFor(phase);
+        const volume=pending?profile.level:(profile.arrivalLevel??100);
+        const spin=pattern==='spin', moving=spin||pattern==='rotate';
+        const min=pattern==='flash'?800:moving?50:400;
+        const max=pattern==='flash'?1800:10000;
+        const motions={solid:'Steady',pulse:'Pulse',flash:'Flash',spin:'Spin',rotate:'Rotate'};
+        const change = changes=>setPhase({[phase+'Ring']:{...ring,...changes}});
+        const speed = (periodMs*(moving?12:1)/1000).toFixed(3).replace(/\.?0+$/,'');
+        const section={fontSize:'var(--fs-base)',fontWeight:600,letterSpacing:1,color:'var(--muted)',textTransform:'uppercase'};
+        const input={...field,width:'100%',marginTop:'var(--space-2)',boxSizing:'border-box'};
+        return <div key={phase} style={{display:'grid',gap:'var(--space-6)',alignContent:'start',padding:'var(--space-8)',background:'var(--card)',borderRadius:'var(--radius-card)',minWidth:0}}>
+          <div style={{...row,justifyContent:'space-between'}}>
+            <strong>{title}</strong>
+            <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
+          </div>
+          <div style={{fontSize:'var(--fs-lg)',color:'var(--muted)'}}>{pending?(profile.autoClear?'Until auto-clear or switch off':'Repeats until cleared'):'Plays once for 1.5 seconds'}</div>
+          <div style={section}>Ring</div>
+          <div style={{...row,gap:'var(--space-4)'}}>
+            <span>{colors.length===1?'Color':'Colors'}</span>
+            {colors.map((c,i)=>edit ? <input key={i} disabled={locked} type="color" aria-label={title+' color '+(i+1)} title={spin?(i?'Trail':'Head'):hex(c)}
+              style={{width:34,height:30,padding:'var(--space-1)',borderRadius:'var(--radius-md)',cursor:'pointer'}} value={previewHex(c)}
+              onChange={e=>{const next=[...colors]; next[i]=e.target.value.toLowerCase()===hex([255,255,0])?[145,75,0]:e.target.value.slice(1).match(/../g).map(v=>parseInt(v,16));change({colors:next});}}/> :
+              <span key={i} title={hex(c)} style={{width:20,height:20,borderRadius:'var(--radius-circle)',background:previewHex(c),border:'1px solid var(--border-hard)'}}/>)}
+            {edit && !spin && <>
+              <Pill small disabled={locked||colors.length>=12} onClick={()=>change({colors:[...colors,[25,100,170]]})}>Add color</Pill>
+              {colors.length>1 && <Pill small disabled={locked} onClick={()=>change({colors:colors.slice(0,-1)})}>Remove last</Pill>}
+            </>}
+          </div>
+          {edit?<label>Motion<select aria-label={title+' motion'} style={input} disabled={locked} value={pattern} onChange={e=>{
+            const motion=e.target.value;
+            let palette=colors;
+            if(motion==='spin') palette=[colors[0],colors[1]||colors[0].map(v=>Math.round(v*.25))];
+            if(motion==='rotate' && colors.length===1) palette=[colors[0],...Array(11).fill([0,0,0])];
+            change({pattern:motion,colors:palette,periodMs:{solid:0,pulse:4000,flash:1000,spin:100,rotate:100}[motion]});
+          }}>{Object.entries(motions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>:
+            <div>Motion · {motions[pattern]}</div>}
+          {pattern!=='solid' && <label>Speed · {speed} s per {moving?'rotation':'cycle'}
+            {edit && <><input aria-label={title+' speed'} style={{width:'100%'}} type="range" min={min} max={max} step={1} disabled={locked}
+              value={min+max-periodMs} onChange={e=>change({periodMs:min+max-Number(e.target.value)})}/>
+              <div style={{display:'flex',justifyContent:'space-between',fontSize:'var(--fs-base)',color:'var(--muted)'}}><span>Slower</span><span>Faster</span></div></>}
+          </label>}
+          <label>Brightness · {brightness}%
+            {edit && <input aria-label={title+' brightness'} type="range" style={{width:'100%'}} min={1} max={100} disabled={locked} value={brightness}
+              onChange={e=>setPhase({[phase+'Brightness']:Number(e.target.value)})}/>}
+          </label>
+          <div style={{...section,borderTop:'1px solid var(--border)',paddingTop:'var(--space-6)'}}>Sound</div>
+          {edit?<select aria-label={title+' sound'} style={input} disabled={locked} value={cue}
+            onChange={e=>pending?setPhase({pendingSound:e.target.value}):setEdit({...edit,sound:e.target.value})}>
+            {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
+          </select>:<div>{cue}</div>}
+          {pending && cue!=='Silent' && <label>Sound frequency · Every {timing.interval} s
+            {edit && <select aria-label="Pending sound frequency" style={input} disabled={locked}
+              value={timing.count} onChange={e=>setPhase({soundMultiplier:Number(e.target.value)})}>
+              {Array.from({length:13-timing.minimum},(_,i)=>i+timing.minimum).map(n=>
+                <option key={n} value={n}>{n===1?'1':'1/'+n}× {pattern==='solid'?'base rate (4 s)':'ring rate'}</option>)}
+            </select>}
+          </label>}
+          <label>Volume · {cue==='Silent'?'Off':volume+'%'}
+            {edit && <input type="range" aria-label={title+' volume'} style={{width:'100%'}} min={0} max={100} disabled={locked||cue==='Silent'}
+              value={volume} onChange={e=>setPhase({[pending?'level':'arrivalLevel']:Number(e.target.value)})}/>}
+          </label>
+        </div>;
+      })}
+    </div>
+    {!edit ? <div style={row}>
+      <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={locked}
+        onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
+      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile:standaloneProfile()},null,2))}>Export notification</a>
+      {Array.isArray(selected) && <Pill disabled={locked} onClick={restore}>Restore default</Pill>}
+      {restorable.length>0 && <details style={{width:'100%'}}>
+        <summary style={{cursor:'pointer'}}>Deleted built-in notifications ({restorable.length})</summary>
+        {restorable.map(k=><div style={{...row,marginTop:'var(--space-4)'}} key={k}><span>{k}</span>
+          <Pill small disabled={locked} onClick={()=>changePatternList({restorePattern:k})}>Restore notification</Pill>
+        </div>)}
+      </details>}
+    </div> : <>
+      <div style={row}><Pill accent disabled={locked || collision || !edit.name.trim()} onClick={()=>{
+        save(draftConfig());
+      }}>{edit.original?'Save changes':'Save and select'}</Pill><Pill disabled={locked} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
+      {collision && <span>Choose a new name.</span>}</div>
+      {edit.original && <div style={{borderTop:'1px solid var(--border)',paddingTop:'var(--space-7)'}}>
+        {replacement===null && <Pill small danger disabled={locked||!remaining.length} onClick={()=>{setNote('');setReplacement(remaining[0]);}}>Delete notification</Pill>}
+        {replacement!==null && <div role="group" aria-label="Confirm notification deletion" style={{display:'grid',gap:'var(--space-5)',padding:'var(--space-7)',borderRadius:'var(--radius-card)',background:'var(--surface)',border:'1px solid var(--border-hard)'}}>
+          <strong>Delete “{label(cfg.style)}”?</strong>
+          <div style={{fontSize:'var(--fs-lg)'}}>{Array.isArray(selected)?'You can restore the factory version later. Your edits will be lost.':'This custom notification will be permanently deleted.'}</div>
+          <small>Check Home Assistant automations that select this notification by name.</small>
+          <div style={row}>
+            <Pill danger disabled={busy} onClick={()=>changePatternList({deletePattern:cfg.style,replacement})}>Confirm deletion</Pill>
+            <Pill disabled={busy} onClick={()=>setReplacement(null)}>Keep notification</Pill>
+          </div>
+        </div>}
+        {!remaining.length && <small>Create or restore another notification before deleting the last one.</small>}
+      </div>}
+    </>}
+    <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>
+    </>}
+  </div>;
+}
+
 function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, isAdmin,
                         emosFleet = true, devices = [] }) {
   const overrides = fleetOverrides(devices);
@@ -11378,8 +11846,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
   // System is admin-only because both its endpoints are. Kept separate from
   // Config, which is device config pushed to the fleet — these are settings
   // for the controller process itself and never reach a device.
-  const TABS = isAdmin ? ['fleet', 'system', 'users', 'account', 'support'] : ['fleet', 'account'];
-  const TAB_LABELS = { fleet: 'Config', system: 'System', users: 'Users', account: 'Account', support: 'Support' };
+  const TABS = isAdmin ? ['fleet', 'system', 'notifications', 'users', 'account', 'support'] : ['fleet', 'account'];
+  const TAB_LABELS = { fleet: 'Config', system: 'System', notifications: 'Notifications', users: 'Users', account: 'Account', support: 'Support' };
 
   return (
     <div style={{ position:'fixed', inset:0, background:'rgba(180,176,168,0.5)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:200, backdropFilter:'blur(8px)' }}
@@ -11400,6 +11868,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
         {/* Body */}
         <div className="em-modal-body" style={{ overflowY:'auto', padding:'var(--space-12) var(--space-14) var(--space-16)', flex:1 }}>
 
+          {tab === 'notifications' && isAdmin && <NotificationSettings devices={devices}/>}
           {tab === 'fleet' && (
             <>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>

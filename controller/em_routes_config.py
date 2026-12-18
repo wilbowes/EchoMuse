@@ -27,6 +27,12 @@ log = logging.getLogger("echomuse.api")
 
 
 def register(app: web.Application) -> None:
+    app.router.add_post("/api/notifications/test", _test_notification)
+    app.router.add_get("/api/notifications/preview", _preview_chime)
+    app.router.add_get("/api/notifications/active", _indicators)
+    app.router.add_post("/api/notifications/active", _indicators)
+    app.router.add_get("/api/notifications", _notifications)
+    app.router.add_post("/api/notifications", _notifications)
     app.router.add_get("/api/global/config",   _get_global_config)
     app.router.add_post("/api/global/config",  _post_global_config)
 
@@ -127,3 +133,77 @@ async def _post_global_config(request: web.Request) -> web.Response:
             await em_ble_proxy.reconcile(row["device_id"])
 
     return em_http.ok({"config": config, "pushed_to": pushed})
+
+
+@auth.require_admin
+async def _indicators(request):
+    import em_esphome
+    try:
+        command = await em_http.json_body(request) if request.method == "POST" else None
+        response = em_http.ok(em_esphome._controller.indicators(command))
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (KeyError, TypeError, ValueError):
+        return em_http.error("invalid_indicator", "This indicator is no longer available.", 400)
+
+
+@auth.require_admin
+async def _notifications(request):
+    import em_esphome
+    import em_notification
+
+    if request.method == "POST":
+        try:
+            data = await em_http.json_body(request)
+            prefs = em_notification.preferences
+            if isinstance(data, dict) and "deletePattern" in data:
+                data = prefs.remove_pattern(data["deletePattern"], data.get("replacement"))
+            elif isinstance(data, dict) and "restorePattern" in data:
+                data = prefs.restore_pattern(data["restorePattern"])
+            elif isinstance(data, dict) and data.get("deleted", []) != prefs.data["deleted"]:
+                raise ValueError("Notification list changed. Reopen Notifications to refresh.")
+            em_esphome._controller.save(data, publish=True)
+        except ValueError as exc:
+            return em_http.error("invalid_style", str(exc), 400)
+    return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,
+                            chimes=em_notification.CHIMES, priorities=em_notification.PRIORITY_STYLES))
+
+
+@auth.require_admin
+async def _preview_chime(request):
+    import io
+    import wave
+    import em_notification
+
+    name = request.query.get("name")
+    if name not in em_notification.CHIME_AUDIO:
+        return em_http.error("unknown_sound", "Unknown notification sound.", 400)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        wav.writeframes(em_notification.CHIME_AUDIO[name])
+    return web.Response(body=out.getvalue(), content_type="audio/wav")
+
+
+@auth.require_admin
+async def _test_notification(request):
+    import em_esphome
+
+    data = await em_http.json_body(request)
+    if not isinstance(data, dict) or not isinstance(data.get("device_id"), str):
+        return em_http.error("invalid_target", "Select one Dot.", 400)
+    server = em_esphome.get_server(data["device_id"])
+    if server is None:
+        return em_http.error("offline", "This Dot is unavailable.", 409)
+    if "stop" in data:
+        if not isinstance(data["stop"], str):
+            return em_http.error("invalid_test", "Invalid test ID.", 400)
+        return em_http.ok({"stopped": server.ring.stop_test(data["stop"])})
+    if "draft" in data and not isinstance(data["draft"], dict):
+        return em_http.error("invalid_draft", "Invalid style.", 400)
+    try:
+        token = server.ring.start_test(data.get("style"), True,
+                                       data.get("draft"), data.get("phase", "both"))
+    except ValueError as exc:
+        return em_http.error("test_unavailable", str(exc), 400)
+    return em_http.ok({"token": token, "duration": server.ring.test_duration})

@@ -570,6 +570,8 @@ class Device:
         return self.tcp_loss.drain(snaps)
 
     async def send_control(self, msg: dict):
+        if msg.get("type") in ("led_anim", "leds"):
+            self.notification_frame = (None, 0)
         try:
             await self.control_ws.send(json.dumps(msg))
         except Exception as e:
