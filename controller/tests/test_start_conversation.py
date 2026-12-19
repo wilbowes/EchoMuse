@@ -249,12 +249,13 @@ def test_an_answer_only_run_ends_on_stt_not_intent():
     wait — the question answered correctly, the device unresponsive after it,
     and every one of them recorded as a timeout.
     """
-    branch = ESPHOME_CODE[ESPHOME_CODE.index("if self._intent_ended or self._turn_cancelled"):]
-    branch = branch[:400]
-    assert "self._answer_only and self._stt_ended" in branch, (
-        "RUN_END is still gated on INTENT_END alone — an answered question "
-        "will park the turn until the TTS wait expires"
-    )
+    import em_runend
+    v = em_runend.decide(run_started=True, intent_ended=False,
+                         turn_cancelled=False, answer_only=True,
+                         stt_ended=True, pipeline_error=False)
+    assert v == em_runend.FINISHED, (
+        "an answered question must finish at STT_END, not read as HA "
+        "cancelling it")
 
 
 def test_the_answer_only_flag_comes_from_the_turns_own_label():
