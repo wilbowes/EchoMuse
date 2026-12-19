@@ -45,7 +45,7 @@ def level_to_db(level: int) -> float:
     return (level - DEVICE_VOLUME_MAX) * DB_PER_STEP
 
 
-def device_level_to_ha(level: int) -> float:
+def device_level_to_ha(level: float) -> float:
     """Convert a device volume level to an HA float (0.0–1.0): 0 for silent,
     0.01 for anything audible at or below the floor (0 would read as muted),
     else the level's place in the band."""

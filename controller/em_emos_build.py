@@ -576,7 +576,7 @@ def keep_initramfs(zimage: bytes) -> bytes:
 
 def pack(parts: dict, zimage: bytes, dtbs: bytes, ramdisk: bytes,
          extra_cmdline: str = RAMOOPS_CMDLINE, system_part: int = None,
-         recipe: CmdlineRecipe = None) -> bytes:
+         recipe: CmdlineRecipe | None = None) -> bytes:
     """Assemble a boot image from its parts, using the reference's own header.
 
     With a `recipe` the cmdline is the board's (see CMDLINE_RECIPES) and
@@ -759,7 +759,7 @@ def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64) -> list:
 
 def build_emos_image(reference: bytes, init_binary: bytes, version: str,
                      build_id: str = "", sbin: dict = None,
-                     system_part: int = None, board: str = None) -> dict:
+                     system_part: int = None, board: str | None = None) -> dict:
     """Build the image, refusing rather than warning at every gate.
 
     Returns the image and what went into it, so the wizard can show the user
@@ -834,7 +834,7 @@ def build_emos_image(reference: bytes, init_binary: bytes, version: str,
             "flash something assembled by a parser already shown to be wrong."
             + detail)
 
-    recipe = CMDLINE_RECIPES.get(board)
+    recipe = CMDLINE_RECIPES.get(board) if board else None
     if recipe is None and any(t.startswith(INITRD_KEY.encode())
                               for t in parts["cmdline"].split()):
         # An emOS image for a board with a recipe, rebuilt without knowing the
