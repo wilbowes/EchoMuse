@@ -416,11 +416,19 @@ def rollback_text(rec: dict, running) -> str:
             f"unconfirmed boots; the Echo is running {running}")
 
 
-def mark_verdict(mark: dict, running_build) -> str:
+def mark_verdict(mark: dict, running_build, boot_id=None) -> str:
     """What a mark found on a connected device means.
 
     "none"      no mark.
     "confirm"   it names the build that is running: the update worked.
+    "pending"   the boot partition holds the image the mark names, but the
+                Echo has not booted it yet (the link dropped, or the controller
+                restarted, between the write and the reboot). The mark must
+                stay: init trials that image on its next boot (trial_state in
+                init.c compares the mark to the partition's header id).
+                Treating this as rolled back deleted the mark, so the new image
+                booted untrialled and was promoted to known-good (persona
+                review 2026-12-19).
     "rolled_back"  it names another: init restored the previous image (an init
                 that predates the mark leaves it behind).
     """
@@ -428,6 +436,8 @@ def mark_verdict(mark: dict, running_build) -> str:
         return "none"
     if mark.get("build") and mark.get("build") == running_build:
         return "confirm"
+    if boot_id and mark.get("id") == boot_id:
+        return "pending"
     return "rolled_back"
 
 
@@ -653,6 +663,8 @@ def status_cmd() -> str:
     """What a connected emOS device is running, and any mark it carries."""
     return (f"echo OSR_BEGIN; cat {OS_RELEASE} 2>/dev/null; echo OSR_END; "
             f"echo MARK_BEGIN; cat {TRIAL_MARK} 2>/dev/null; echo MARK_END; "
+            f"echo HDR_BEGIN; busybox dd if={BOOT_DEV} bs={BLOCK} count=1 "
+            f"2>/dev/null | busybox base64; echo HDR_END; "
             f"echo \"STATE:$(cat {BOOT_STATE} 2>/dev/null)\"; "
             f"echo \"UPTIME:$(cat /proc/uptime 2>/dev/null)\"; "
             f"[ -e {NEW_IMG} ] && echo NEWIMG:left; "
@@ -677,7 +689,14 @@ def parse_status(out: str) -> dict:
             "state": _line(out, "STATE:"),
             "uptime": _uptime(_line(out, "UPTIME:")),
             "leftover": _line(out, "NEWIMG:") == "left",
-            "rollback": parse_rollback(_between(out, "RB_BEGIN", "RB_END"))}
+            "rollback": parse_rollback(_between(out, "RB_BEGIN", "RB_END")),
+            "boot_id": _header_id(_b64(_between(out, "HDR_BEGIN", "HDR_END")))}
+
+
+def _header_id(header: bytes):
+    """The boot partition's header id, or None when it was not read (an
+    older reply, or a short read): unknown must never look like a match."""
+    return stored_id(header) if len(header) >= 596 else None
 
 
 def _uptime(text: str):
@@ -920,7 +939,10 @@ async def settle_on_connect(sh):
     st = parse_status(await sh(status_cmd(), 30.0))
     if not st:
         return {}, "none"
-    verdict = mark_verdict(st["mark"], st["build"])
+    verdict = mark_verdict(st["mark"], st["build"], st.get("boot_id"))
+    if verdict == "pending":
+        # Written, not yet booted: leave the mark and the image for init.
+        return st, verdict
     # init removes the mark when it restores the old image, so a rollback
     # nobody watched leaves no mark — only the image that was pushed. Found on
     # C95, 2026-10-02: rolled back with the controller stopped, 7MB left on

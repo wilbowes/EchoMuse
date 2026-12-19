@@ -227,6 +227,12 @@ async def status_on_connect(live, device_id: str) -> None:
     if verdict == "confirm":
         await em_events.push_log(device_id, "info", "controller",
                               f"✓ emOS update confirmed: {st['version']}")
+    elif verdict == "pending":
+        await em_events.push_log(
+            device_id, "warn", "controller",
+            f"emOS {st['mark'].get('version', '?')} is written but the Echo "
+            f"has not restarted into it yet; it will be on trial when it "
+            f"next restarts.")
     elif verdict == "incomplete":
         log.warning(f"[api] [{device_id}] an emOS update did not complete; "
                     f"running {st['version']}")
