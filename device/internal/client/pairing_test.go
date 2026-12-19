@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -213,5 +214,45 @@ func TestRefusedByTLS(t *testing.T) {
 	_, _, err = d.Dial("wss://"+addr+"/control", nil)
 	if err == nil || refusedByTLS(err) {
 		t.Fatalf("nothing listening is not a refusal: %v", err)
+	}
+}
+
+// A CA file that is present but unusable keeps the device a CA holder: no
+// plain dial except to ask to pair, never the token on one, and no wss dial
+// it cannot verify. Read as "no CA", it dialled plain with its token.
+func TestAnUnusableCAFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	ca, tok := dir+"/ca.pem", dir+"/token"
+	writeFile(t, ca, "-----BEGIN CERTIFICATE-----\nMIIB") // truncated push
+	writeFile(t, tok, "secret\n")
+
+	c := loadLinkCredsFrom(ca, tok)
+	if !c.holdsCA() || c.tlsConf != nil {
+		t.Fatalf("an unparseable CA must still count as held: %+v", c)
+	}
+	if got := c.headerFor("ws://10.99.0.1:8767").Get("X-EM-Token"); got != "" {
+		t.Fatalf("token sent on a plain dial: %q", got)
+	}
+	if plan := dialPlan(c.holdsCA(), c.tlsPortFor(8770), false); len(plan) != 0 {
+		t.Fatalf("outside a pairing window there must be nothing to dial, got %+v", plan)
+	}
+	plan := dialPlan(c.holdsCA(), c.tlsPortFor(8770), true)
+	if len(plan) != 1 || plan[0].tls || !plan[0].pairing {
+		t.Fatalf("in a pairing window: one plain dial asking to pair, got %+v", plan)
+	}
+}
+
+func TestAnAbsentCAIsStillPlain(t *testing.T) {
+	dir := t.TempDir()
+	c := loadLinkCredsFrom(dir+"/ca.pem", dir+"/token")
+	if c.holdsCA() {
+		t.Fatal("no CA file must not count as a CA holder")
+	}
+}
+
+func writeFile(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
