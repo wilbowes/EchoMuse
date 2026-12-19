@@ -247,8 +247,8 @@ func startLoopback(l *board.Layout) (chan []byte, error) {
 
 // readLoop opens the ALSA device and reads periods forever, fanning each
 // period out to all current subscribers. Runs for the lifetime of the process.
-// When the stream ends (ALSA error), all subscriber channels are closed so
-// callers unblock and can detect the death rather than hanging on empty channels.
+// When the ALSA stream ends it is reopened (keepCapturing), so `stream` is
+// never closed and subscribers never see EOF.
 //
 // Capture-loss telemetry (2026-07-10): the ALSA ring is only PeriodSize ×
 // PeriodCount = 160ms deep, so any stall of this chain longer than that
@@ -286,11 +286,9 @@ func startLoopback(l *board.Layout) (chan []byte, error) {
 func (p *PcmMicrophone) readLoop() {
 	stream := make(chan []byte, 16)
 
-	go func() {
-		if err := p.device.GetAudioStreamChunked(p.device.DeviceConfig, 512, 2560, stream); err != nil {
-			log.Printf("mic: ALSA stream error: %v", err)
-		}
-	}()
+	go keepCapturing(func() error {
+		return p.device.GetAudioStreamChunked(p.device.DeviceConfig, 512, 2560, stream)
+	}, time.Sleep, time.Now, func() bool { return true })
 
 	rate := int64(p.device.DeviceConfig.SampleRate)
 	bytesPerFrame := p.bytesPerFrame
@@ -364,16 +362,6 @@ func (p *PcmMicrophone) readLoop() {
 		}
 		p.mu.Unlock()
 	}
-
-	// Stream ended — close all subscriber channels so callers see EOF rather
-	// than blocking on a channel that will never receive again.
-	p.mu.Lock()
-	log.Printf("mic: ALSA stream closed — notifying %d subscribers", len(p.subs))
-	for _, ch := range p.subs {
-		close(ch)
-	}
-	p.subs = nil
-	p.mu.Unlock()
 }
 
 // subscribe registers a new subscriber and returns its channel.
