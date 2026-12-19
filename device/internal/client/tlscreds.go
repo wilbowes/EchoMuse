@@ -41,19 +41,45 @@ const (
 var BuildUnix = ""
 
 type linkCreds struct {
-	tlsConf *tls.Config // nil — no CA on disk, plain ws
+	tlsConf *tls.Config // nil — no usable CA on disk
 	token   string      // "" — no token on disk
+	// caUnusable: a CA file is there but cannot be used (unparseable, or a
+	// read error other than absence). The device was given a CA, so it stays
+	// a CA holder: no plain dial except to ask to pair, never the token on
+	// one. Treating it as "no CA" dropped to plain ws and sent the token
+	// there (persona review 2026-12-19); a truncated push is one way in.
+	caUnusable bool
+}
+
+// holdsCA reports whether this device was given a CA, usable or not.
+func (c linkCreds) holdsCA() bool { return c.tlsConf != nil || c.caUnusable }
+
+// tlsPortFor is the TLS port a dial plan may use: none without a usable CA,
+// because a wss dial it cannot verify must not be attempted.
+func (c linkCreds) tlsPortFor(port int) int {
+	if c.tlsConf == nil {
+		return 0
+	}
+	return port
 }
 
 // loadLinkCreds reads the credential files. Absent files are the normal
 // pre-rollout state, not an error.
-func loadLinkCreds() linkCreds {
+func loadLinkCreds() linkCreds { return loadLinkCredsFrom(credCAPath, credTokenPath) }
+
+func loadLinkCredsFrom(caPath, tokenPath string) linkCreds {
 	var creds linkCreds
 
-	if pem, err := os.ReadFile(credCAPath); err == nil {
+	if pem, err := os.ReadFile(caPath); err != nil {
+		if !os.IsNotExist(err) {
+			creds.caUnusable = true
+			log.Printf("[tls] %s unreadable (%v) — no plain dial except to pair; re-pair to recover", caPath, err)
+		}
+	} else {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			log.Printf("[tls] %s exists but contains no valid PEM certificate — ignoring", credCAPath)
+			creds.caUnusable = true
+			log.Printf("[tls] %s holds no valid PEM certificate — no plain dial except to pair; re-pair to recover", caPath)
 		} else {
 			creds.tlsConf = &tls.Config{
 				RootCAs:    pool,
@@ -64,7 +90,7 @@ func loadLinkCreds() linkCreds {
 		}
 	}
 
-	if tok, err := os.ReadFile(credTokenPath); err == nil {
+	if tok, err := os.ReadFile(tokenPath); err == nil {
 		creds.token = strings.TrimSpace(string(tok))
 	}
 
@@ -77,7 +103,7 @@ func loadLinkCreds() linkCreds {
 // the token there would hand it to whatever answered.
 func (c linkCreds) headerFor(baseURL string) http.Header {
 	h := http.Header{}
-	if c.token != "" && !(c.tlsConf != nil && strings.HasPrefix(baseURL, "ws://")) {
+	if c.token != "" && !(c.holdsCA() && strings.HasPrefix(baseURL, "ws://")) {
 		h.Set("X-EM-Token", c.token)
 	}
 	return h
