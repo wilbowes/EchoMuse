@@ -9,7 +9,8 @@ import (
 )
 
 // Amazon's privacy driver, present on the FireOS 6 kernel (amz_priv.c, driven
-// from kpd.c) and absent on FireOS 5's. Where it exists it owns gpio444 — the
+// from kpd.c) and absent on biscuit's FireOS 5 kernel; rook's FireOS 5 kernel
+// has it on the keypad. Where it exists it owns gpio444 — the
 // mute button LED, which it names amz_priv_trig — so the sysfs GPIO path above
 // fails with EBUSY and the LED is the driver's to light.
 //
@@ -51,6 +52,14 @@ func privacyDir() string {
 // a value we cannot interpret would leave the button unable to unmute.
 func findPrivacy(root string) (dir string, gpio bool) {
 	matches, _ := filepath.Glob(filepath.Join(root, "soc/*/amz_privacy/privacy_state"))
+	if len(matches) > 0 {
+		return filepath.Dir(matches[0]), false
+	}
+	// rook's FireOS 5 kernel has the same driver's attributes on the keypad
+	// itself (05EU, 2026-10-19: privacy_state, privacy_trigger one-way,
+	// privacy_timer_on). biscuit's FireOS 5 keypad has none of them (VVV,
+	// 2026-12-15), so this finds nothing there.
+	matches, _ = filepath.Glob(filepath.Join(root, "soc/*.keypad/privacy_state"))
 	if len(matches) > 0 {
 		return filepath.Dir(matches[0]), false
 	}

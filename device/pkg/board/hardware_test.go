@@ -132,6 +132,66 @@ func TestDonutResolvesByNameOnly(t *testing.T) {
 	}
 }
 
+// testdata/rook-fireos5 is what 05EU (FireOS 5.1.1) reported on 2026-10-19:
+// idme, /proc/asound/pcm and every i2c client's name as read; the input
+// devices as getevent named them, in /proc/bus/input/devices form.
+const rookFOS5 = "testdata/rook-fireos5"
+
+func TestRookResolvesByNameOnly(t *testing.T) {
+	b := Detect(rookFOS5)
+	if b != Rook {
+		t.Fatalf("fixture detected as %v", IDOf(b))
+	}
+	l := Resolve(rookFOS5, b)
+	// biscuit's names, enumerated differently: its volume keys are event4,
+	// where biscuit's number fallback is event2.
+	if want := []string{"/dev/input/event1", "/dev/input/event4"}; !reflect.DeepEqual(l.Keys, want) {
+		t.Errorf("keys %q, want %q", l.Keys, want)
+	}
+	if l.Capture == nil || *l.Capture != (PCMAddr{0, 24}) || l.Playback == nil || *l.Playback != (PCMAddr{0, 23}) {
+		t.Errorf("capture %+v playback %+v, want 0-24 and 0-23", l.Capture, l.Playback)
+	}
+	if l.Mics.Channels != 6 || l.Mics.NumMics() != 4 || l.Mics.Format != S24LE3 || l.Mics.EchoRef != 5 {
+		t.Errorf("mics %+v: 4 mics and the loopback in a 6-channel S24_3LE frame", l.Mics)
+	}
+	if got := strings.Join(l.MicADCs(), ""); got != "AB" {
+		t.Errorf("mic ADCs %q, want AB: rook has two", got)
+	}
+	// The mute is a hardware latch; gpio444 is its input.
+	if l.MuteLEDGPIO != "" {
+		t.Errorf("mute LED gpio %q: rook's 444 is the latch's input", l.MuteLEDGPIO)
+	}
+	if l.Ring || l.LEDRing != "" || l.HCI != "" {
+		t.Errorf("ring %v %q, hci %q: rook has a screen and a UART Broadcom", l.Ring, l.LEDRing, l.HCI)
+	}
+	// The ring is the only part not found, and it is not a fault.
+	if len(l.Problems) != 1 || !strings.HasPrefix(l.Problems[0], "led ring:") {
+		t.Errorf("problems %q", l.Problems)
+	}
+	// Its mute button sends KEY_POWER.
+	if l.KeyCodes[keyPower] != keyMute {
+		t.Errorf("key codes %v: KEY_POWER must mean mute", l.KeyCodes)
+	}
+	// Only controls its mixer lists (05EU's 175): nothing on ADC_C or ADC_D.
+	for _, c := range append(append(append([]Ctl{}, l.Routes...), l.InputGains...), l.Speaker.Jack.Insert...) {
+		if strings.HasPrefix(c.Name, "ADC_C") || strings.HasPrefix(c.Name, "ADC_D") {
+			t.Errorf("writes %q, which rook's mixer does not have", c.Name)
+		}
+	}
+}
+
+// The boards before rook all state a ring and an HCI node, so the
+// capabilities that now follow them announce exactly as before; and no board
+// but rook translates a key.
+func TestBoardsBeforeRookKeepRingHCIAndKeys(t *testing.T) {
+	for _, b := range []*Board{Biscuit, Radar, Donut, nil} {
+		l := Resolve(t.TempDir(), b)
+		if !l.Ring || l.HCI == "" || l.KeyCodes != nil {
+			t.Errorf("%s: ring %v, hci %q, key codes %v", IDOf(b), l.Ring, l.HCI, l.KeyCodes)
+		}
+	}
+}
+
 // Opening the Dot 3's microphones before its loopback costs it the amplifier
 // until reboot, so a loopback the board states and the kernel does not list
 // leaves it with no microphones, and says so.
