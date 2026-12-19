@@ -19,6 +19,15 @@ import em_dbwriter
 
 # Connected /api/events WebSocket clients.
 clients: set = set()
+# Each client's transport, so a tab that stops reading can be aborted rather
+# than closed (a graceful close waits on the buffer that never drains).
+transports: dict = {}
+
+
+def _abort(ws) -> None:
+    t = transports.pop(ws, None)
+    if t is not None:
+        t.abort()
 
 
 async def push(event: dict) -> None:
@@ -30,7 +39,7 @@ async def push(event: dict) -> None:
     """
     if not clients:
         return
-    await em_broadcast.broadcast(clients, json.dumps(event))
+    await em_broadcast.broadcast(clients, json.dumps(event), on_stuck=_abort)
 
 
 async def push_log(

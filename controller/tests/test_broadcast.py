@@ -77,3 +77,39 @@ def test_the_old_loop_did_raise():
         assert "changed size" in str(e)
     else:
         raise AssertionError("the unsnapshotted loop should have raised")
+
+
+class Stuck:
+    """A tab that stopped reading: send_str never completes."""
+    async def send_str(self, payload):
+        await asyncio.Event().wait()
+
+
+def test_a_client_that_stops_reading_is_dropped_within_the_timeout():
+    ok, stuck = Client(), Stuck()
+    clients = {ok, stuck}
+    aborted = []
+
+    async def go():
+        t0 = asyncio.get_running_loop().time()
+        await em_broadcast.broadcast(clients, "x", on_stuck=aborted.append, timeout=0.2)
+        return asyncio.get_running_loop().time() - t0
+
+    took = asyncio.run(go())
+    assert took < 1.0, "a stuck tab held the broadcaster"
+    assert clients == {ok} and ok.got == ["x"]
+    assert aborted == [stuck]
+
+
+def test_a_failed_send_is_not_aborted_only_removed():
+    bad = Client(fail=True)
+    clients = {bad}
+    aborted = []
+    asyncio.run(em_broadcast.broadcast(clients, "x", on_stuck=aborted.append))
+    assert clients == set() and aborted == []
+
+
+def test_no_clients_sends_nothing():
+    clients = set()
+    asyncio.run(em_broadcast.broadcast(clients, "x"))
+    assert clients == set()
