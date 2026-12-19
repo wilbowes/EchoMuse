@@ -1924,7 +1924,19 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
       }
 
       setPushLog(l => [...l, 'Deploying…']);
-      const res = await API.post(`/api/devices/${device.device_id}/update`, { upload_token: up.upload_token, force });
+      let res;
+      try {
+        res = await API.post(`/api/devices/${device.device_id}/update`, { upload_token: up.upload_token, force });
+      } catch (e) {
+        // The server refuses a downgrade without force; ask, as for a re-flash.
+        if (e.error !== 'ahead_of_release') throw e;
+        if (!confirm(`${device.label || device.device_id} runs ${device.firmware_ver}, newer than ${up.version}.\n\nDowngrade it anyway?`)) {
+          setPushLog(l => [...l, 'Cancelled — device runs a newer build.']);
+          setPushing(false);
+          return;
+        }
+        res = await API.post(`/api/devices/${device.device_id}/update`, { upload_token: up.upload_token, force: true });
+      }
       // The picker has done its job — the bytes are on the controller and the
       // deploy is running from the upload token, not from this File handle.
       // Leaving the filename sitting there invites a second Deploy click on a
@@ -11098,6 +11110,7 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
   const SKIP_REASONS = {
     not_approved:       'not approved',
     already_current:    'already up to date',
+    ahead_of_release:   'runs a newer build',
     update_in_progress: 'update already running',
   };
 

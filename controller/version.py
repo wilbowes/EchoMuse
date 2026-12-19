@@ -151,6 +151,28 @@ def firmware_update(device: str | None, latest: str | None) -> bool:
     return l > d
 
 
+def install_refusal(running: str | None, target: str | None,
+                    force: bool = False) -> str | None:
+    """
+    Why installing `target` on a device running `running` needs `force`, or
+    None when it doesn't. "already_running": the same version. "ahead": the
+    device runs a NEWER version (EA firmware on a GA controller, or a build
+    past the tag), so installing would downgrade it. Both endpoints used to
+    compare strings only, so a GA controller's "Deploy all" downgraded every
+    EA and dev-build Echo while the modal (which uses firmware_update) said it
+    would leave them alone (persona review 2026-12-19). Unparseable versions
+    keep the old rule: only an exact match is refused.
+    """
+    if force or not target:
+        return None
+    if running == target:
+        return "already_running"
+    d, t = firmware_key(running) if running else None, firmware_key(target)
+    if d is not None and t is not None and t < d:
+        return "ahead"
+    return None
+
+
 def offers_ea_firmware(controller_version: str = VERSION) -> bool:
     """
     Only a GA controller build (a plain X.Y.Z) is limited to GA firmware.

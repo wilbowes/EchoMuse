@@ -2458,9 +2458,10 @@ def test_the_payload_syncs_tell_a_missing_file_from_a_silent_device():
 def test_the_update_endpoint_refuses_a_version_the_device_already_runs():
     fn = _strip_prose(_sources.def_source("_post_device_update"))
 
-    assert 'row["firmware_ver"] == release["version"]' in fn, (
+    assert 'version.install_refusal(' in fn and 'row["firmware_ver"]' in fn, (
         "the update endpoint must compare the target against what the device "
-        "is already running"
+        "is already running (version.install_refusal; behaviour in "
+        "tests/test_deploy_ahead_of_release.py)"
     )
     assert "already_running" in fn, "the refusal needs a named error code"
     assert 'body.get("force")' in fn, (
