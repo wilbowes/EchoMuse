@@ -33,9 +33,13 @@ def test_every_model_survives_project_name_split():
 def test_every_board_the_firmware_knows_has_a_model():
     import re
     from pathlib import Path
-    src = (Path(__file__).resolve().parents[2] / "device/pkg/board/board.go").read_text()
-    ids = set(re.findall(r'\bID:\s*"([a-z0-9_]+)"', src))
-    assert ids, "no board ids found in board.go"
+    board_dir = Path(__file__).resolve().parents[2] / "device/pkg/board"
+    ids = set()
+    for p in sorted(board_dir.glob("*.go")):
+        if p.name.endswith("_test.go"):
+            continue
+        ids.update(re.findall(r'\bID:\s*"([a-z0-9_]+)"', p.read_text(encoding="utf-8")))
+    assert ids, "no board ids found in device/pkg/board/*.go"
     assert ids <= set(em_boards.MODELS), ids - set(em_boards.MODELS)
 
 

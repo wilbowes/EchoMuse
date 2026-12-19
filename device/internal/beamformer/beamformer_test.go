@@ -311,6 +311,32 @@ func TestArrayWithoutACentreMicrophone(t *testing.T) {
 	}
 }
 
+// Crumpet listens on ch2 by Vol- when wakeMic is 0; donut keeps its first edge
+// mic (ch1). An explicit choice wins, and 0 or anything out of range returns
+// to the board's default.
+func TestDot3DefaultWakeMicIsVolMinus(t *testing.T) {
+	for _, c := range []struct {
+		b    *board.Board
+		want int
+	}{{board.Donut, 1}, {board.Crumpet, 2}} {
+		bf := New(c.b.Hardware.Mics)
+		if got := bf.omniChannel(); got != c.want {
+			t.Errorf("%s default wakeMic=0: ch%d, want ch%d", c.b.ID, got, c.want)
+		}
+		if got := bf.OutputChannel(-1); got != c.want {
+			t.Errorf("%s unlocked output: ch%d, want ch%d", c.b.ID, got, c.want)
+		}
+		for _, m := range []struct{ mic, want int }{
+			{1, 1}, {0, c.want}, {4, 0}, {-1, c.want}, {3, 3}, {5, c.want}, {4, 0}, {6, c.want},
+		} {
+			bf.SetWakeMic(m.mic)
+			if got := bf.omniChannel(); got != m.want {
+				t.Errorf("%s wakeMic=%d: ch%d, want ch%d", c.b.ID, m.mic, got, m.want)
+			}
+		}
+	}
+}
+
 // S32_LE carries the same 24 bits in the top three bytes of four, so a value
 // reads the same as S24_3LE does, the low byte (always 0 on the Dot 3) is
 // ignored, and extraction and decoding agree.

@@ -35,6 +35,7 @@ function liftFunction(name) {
 
 const classifyBootSlots = eval(`(${liftFunction("classifyBootSlots")})`);
 const chooseBootSlots = eval(`(${liftFunction("chooseBootSlots")})`);
+const chooseCrumpetBootSlots = eval(`(${liftFunction("chooseCrumpetBootSlots")})`);
 
 let fails = 0;
 function check(what, cond) {
@@ -176,6 +177,39 @@ const ALL = ["stock", "ours", "empty", "weird"];
   // some other address; reading stock as ours is the error that overwrites it.
   check("...by full address, not the bare ramoops key",
         !!line && !/ramoops\.mem_address=\*/.test(line));
+}
+
+// ── crumpet SLC NAND Mode-3 slot choice ─────────────────────────────────────
+{
+  const cp = (a, b) =>
+    `SLOT a ${a} /dev/mtd/mtd13\nSLOT b ${b} /dev/mtd/mtd15`;
+  const sizes = { a: 15990784, b: 15990784 };
+  // Mode-3 booted in A, stock in B -> target B, donor B (keeps Mode-3 A untouched).
+  const r1 = chooseCrumpetBootSlots(classifyBootSlots(cp("stock", "stock")), "_a", sizes);
+  check("crumpet booted A (stock/stock) -> target B, donor B, mtd=true",
+        r1.ok && r1.mtd === true && r1.booted === "a" && r1.target === "b" && r1.donor === "b"
+        && r1.targetPart === "boot_b" && r1.donorPart === "boot_b" && r1.targetSize === 15990784
+        && r1.systemPart === null);
+  // Re-provisioning case: Mode-3 booted in A, emOS already in B -> target B, donor A!
+  const r2 = chooseCrumpetBootSlots(classifyBootSlots(cp("stock", "ours")), "_a", sizes);
+  check("crumpet booted A (stock/ours) -> target B, donor A (re-provision)",
+        r2.ok && r2.target === "b" && r2.donor === "a" && r2.donorPart === "boot_a");
+  // Mode-3 booted in B, stock in A -> target A, donor A.
+  const r3 = chooseCrumpetBootSlots(classifyBootSlots(cp("stock", "stock")), "_b", sizes);
+  check("crumpet booted B (stock/stock) -> target A, donor A",
+        r3.ok && r3.booted === "b" && r3.target === "a" && r3.donor === "a");
+  // Refusals.
+  check("crumpet missing suffix -> refuses",
+        !chooseCrumpetBootSlots(classifyBootSlots(cp("stock", "stock")), "", sizes).ok);
+  check("crumpet ours/ours -> refuses",
+        !chooseCrumpetBootSlots(classifyBootSlots(cp("ours", "ours")), "_a", sizes).ok);
+  check("crumpet missing inactive MTD -> refuses",
+        !chooseCrumpetBootSlots(classifyBootSlots("SLOT a stock /dev/mtd/mtd13\nSLOT b absent"), "_a", sizes).ok);
+  // Regression guards for MTD write/helper safety in dashboard.jsx.
+  check("dashboard captures --mtd-write exit status before sync",
+        src.includes("--mtd-write ${partName} ${stage} 2>&1; rc=$?; ${T.sync}; echo _MTDRC=$rc"));
+  check("dashboard has no hardcoded mtd15 fallback in _writeBootPartition",
+        !src.includes("target.endsWith('15')"));
 }
 
 console.log(fails ? "\nFAILED" : "\nall ok");

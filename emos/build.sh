@@ -136,9 +136,13 @@ fi
 
 # e2fsck, when one has been built (tools/build-e2fsck.sh). init prefers it to
 # /system/bin/e2fsck for the /data check; the Dot 3's FireOS 6 has no ext4
-# checker at all, so there it is the only one.
+# checker at all, so there it is the only one. SLC NAND boards (crumpet) mount
+# UBIFS on /data and have a 4 MiB ramdisk ceiling, so skip it.
 E2FSCK=${E2FSCK:-$HERE/prebuilt/e2fsck}
-if [ -f "$E2FSCK" ]; then
+case "${EMOS_BOARD:-}" in
+    crumpet) E2FSCK="" ;;
+esac
+if [ -n "$E2FSCK" ] && [ -f "$E2FSCK" ]; then
     install -m 0755 "$E2FSCK" "$WORK/root/sbin/e2fsck"
     echo "including e2fsck ($(stat -c%s "$E2FSCK") bytes)"
 fi
@@ -153,22 +157,48 @@ fi
 # number, which is worse than "unknown" because it looks plausible.
 EMOS_VERSION=${EMOS_VERSION:-$(git -C "$HERE" describe --tags --match 'emos-v*' --dirty 2>/dev/null \
     || echo "0.1-$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo unknown)")}
+BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 cat > "$WORK/root/etc/os-release" <<OSREL
 NAME="emOS"
 ID=emos
 PRETTY_NAME="emOS $EMOS_VERSION"
 VERSION="$EMOS_VERSION"
 VERSION_ID="$EMOS_VERSION"
-BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+BUILD_ID="$BUILD_ID"
 HOME_URL="https://github.com/wilbowes/EchoMuse"
 OSREL
 install -m 0755 "$WORK/init" "$WORK/root/init"
-( cd "$WORK/root" && find . | cpio -o -H newc 2>/dev/null | gzip -9 ) > "$WORK/ramdisk.gz"
 
-# LK gunzips an AArch64 Image, so the kernel must go back in COMPRESSED — the
-# same bytes the reference image carries. Handing it an uncompressed Image
-# silently doubles the image and does not boot.
-EMOS_SYSTEM_PART="${EMOS_SYSTEM_PART:-}" python3 "$HERE/mkboot.py" "$REF" <(python3 - "$REF" <<'EOF'
+if [ -n "${EMOS_BOARD:-}" ]; then
+    # Boards that need kernel patching (skip_initramfs -> keep_initramfs),
+    # cmdline recipes (donut/crumpet) or trailing-signature handling
+    # pack through controller/em_emos_build.py directly so there is one rule.
+    python3 - "$PACKER" "$REF" "$WORK/init" "$WORK/root/sbin" "$OUT" \
+        "$EMOS_VERSION" "$BUILD_ID" "$EMOS_BOARD" "${EMOS_SYSTEM_PART:-}" <<'EOF'
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("_eb", sys.argv[1])
+eb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(eb)
+ref = pathlib.Path(sys.argv[2]).read_bytes()
+init_bin = pathlib.Path(sys.argv[3]).read_bytes()
+sbin_dir = pathlib.Path(sys.argv[4])
+sbin = {p.name: p.read_bytes() for p in sbin_dir.iterdir() if p.is_file() and not p.is_symlink()}
+sys_part = int(sys.argv[9]) if sys.argv[9].isdigit() else None
+info = eb.build_emos_image(ref, init_bin, sys.argv[6], sys.argv[7],
+                           sbin=sbin, system_part=sys_part, board=sys.argv[8])
+pathlib.Path(sys.argv[5]).write_bytes(info["image"])
+print(f"built     : {sys.argv[5]} ({info['size']} bytes, board={sys.argv[8]})")
+print(f"  kernel_patched : {info['kernel_patched']}")
+print(f"  ramdisk        : {info['ramdisk_size']} bytes")
+print(f"  cmdline        : {info['cmdline']}")
+EOF
+else
+    ( cd "$WORK/root" && find . | cpio -o -H newc 2>/dev/null | gzip -9 ) > "$WORK/ramdisk.gz"
+
+    # LK gunzips an AArch64 Image, so the kernel must go back in COMPRESSED — the
+    # same bytes the reference image carries. Handing it an uncompressed Image
+    # silently doubles the image and does not boot.
+    EMOS_SYSTEM_PART="${EMOS_SYSTEM_PART:-}" python3 "$HERE/mkboot.py" "$REF" <(python3 - "$REF" <<'EOF'
 import struct, sys
 ref = open(sys.argv[1], "rb").read()
 ksz = struct.unpack("<I", ref[8:12])[0]
@@ -176,7 +206,8 @@ kernel = ref[2048:2048 + ksz][0x200:]
 i = kernel.find(b"\xd0\x0d\xfe\xed")          # first DTB ends the kernel
 sys.stdout.buffer.write(kernel[:i])
 EOF
-) "$WORK/ramdisk.gz" "$OUT"
+    ) "$WORK/ramdisk.gz" "$OUT"
+fi
 
 echo
 echo "built $OUT — flash with:"

@@ -1056,3 +1056,123 @@ def test_boards_without_a_recipe_keep_their_cmdline():
     assert info["cmdline"].startswith(CMDLINE.decode())
     assert eb.RAMOOPS_CMDLINE in info["cmdline"]
     assert eb.INITRD_KEY not in info["cmdline"]
+
+
+# ── Crumpet: SLC NAND 32-bit ARM Dot 3 Refresh ──────────────────────────────
+
+CRUMPET_CMDLINE = (
+    b"bootopt=64S3,32N2,32N2 lowmemorykiller.minfree=1536,2048,4096,8192,"
+    b"16384,16384 lowmemorykiller.adj=0,100,200,300,900,906 "
+    b"buildvariant=user "
+    b"veritykeyid=id:f3530e18f64d11fc25eb2dd762979f078de990bf")
+
+
+def crumpet_reference(trailing: bytes = b""):
+    """A 32-bit ARM zImage carrying skip_initramfs under crumpet's stock cmdline,
+    with optional trailing X.509 signature / erased-flash bytes from raw MTD."""
+    body = (b"Linux version 4.4.22+ " + b"filler " * 3000
+            + b"skip_initramfs\0" + b"more " * 3000)
+    z = arm_zimage() + gzip.compress(body, compresslevel=1, mtime=0)
+    return make_reference(zimage=z, cmdline=CRUMPET_CMDLINE) + trailing
+
+
+def test_crumpet_builds_from_raw_mtd_dump_with_trailing_signature():
+    trailing = b"\x30\x82\x01\x00" + b"\xff" * 4092
+    init32 = fake_init(machine=40, elf_class=1) + b"--boot-write\0--bcb-success\0"
+    info = eb.build_emos_image(crumpet_reference(trailing=trailing), init32,
+                               "emos-v0.13", board="crumpet")
+    rs = _ramdisk_size(info["image"])
+    assert info["kernel_patched"]
+    assert info["cmdline"] == f"bootopt=64S3,32N2,32N2 initrd={RADDR:#x},{rs}"
+    assert "ramoops" not in info["cmdline"]
+    assert eb.CMDLINE_RECIPES["crumpet"].ramdisk_end == 0x44400000
+
+
+def test_crumpet_build_refuses_init_without_nand_and_bcb_support():
+    init32_old = fake_init(machine=40, elf_class=1)
+    with pytest.raises(eb.BuildError, match="SLC NAND"):
+        eb.build_emos_image(crumpet_reference(), init32_old,
+                            "emos-v0.13", board="crumpet")
+
+
+def test_crumpet_refuses_trailing_bytes_when_board_not_named():
+    trailing = b"\x30\x82\x01\x00" + b"\xff" * 4092
+    init32 = fake_init(machine=40, elf_class=1)
+    with pytest.raises(eb.BuildError, match="reproduce"):
+        eb.build_emos_image(crumpet_reference(trailing=trailing), init32,
+                            "emos-v0.13")
+
+
+def test_nand_boards_omit_ext4_e2fsck_from_payload():
+    """Crumpet runs UBIFS on /data (init skips e2fsck) and has a 4 MiB
+    ramdisk ceiling; select_payload must omit e2fsck for NAND boards."""
+    pytest.importorskip("aiohttp")
+    import em_emos_ota as ota
+    init32 = fake_init(machine=40, elf_class=1)
+    files = {
+        "init32": init32,
+        "wpa_supplicant": b"S", "wpa_cli": b"C", "em-wifi": b"E",
+        "busybox": b"B", "e2fsck": b"F", "tinysshd": b"T",
+    }
+    _, sbin_crumpet, _, err = ota.select_payload(files, "arm", "emos-v0.13", "crumpet")
+    assert err is None
+    assert "e2fsck" not in sbin_crumpet
+    assert {"wpa_supplicant", "wpa_cli", "em-wifi", "busybox", "tinysshd"} <= set(sbin_crumpet)
+    _, sbin_donut, _, err2 = ota.select_payload(
+        {**files, "init": fake_init()}, "arm64", "emos-v0.13", "donut")
+    assert err2 is None
+    assert "e2fsck" in sbin_donut
+
+
+def test_fetch_init_arm_extracts_from_payload_bundle(monkeypatch):
+    """Real emos-v* releases ship init32 inside emos-payload.zip rather than as
+    a loose asset; fetch_init('arm') must extract it from the bundle so Mode-3
+    crumpet provisioning works against published releases."""
+    pytest.importorskip("aiohttp")
+    import asyncio
+    import em_emos_ota as ota
+    import em_releases
+
+    init32 = fake_init(machine=40, elf_class=1)
+    bundle = eb.build_payload_bundle({
+        "init": fake_init(),
+        "init32": init32,
+        "wpa_supplicant": b"S", "wpa_cli": b"C", "em-wifi": b"E", "busybox": b"B",
+    }, "emos-v0.13")
+
+    async def fake_fetch_emos():
+        return {
+            "version": "emos-v0.13",
+            "assets": {
+                "init": {"url": "https://example/init"},
+                "emos-payload.zip": {"url": "https://example/emos-payload.zip"},
+            },
+        }
+
+    async def fake_download(url, key=""):
+        assert url.endswith("emos-payload.zip")
+        return bundle
+
+    monkeypatch.setattr(em_releases, "fetch_emos", fake_fetch_emos)
+    monkeypatch.setattr(em_releases, "download", fake_download)
+    got, ver, err = asyncio.run(ota.fetch_init("arm"))
+    assert err is None
+    assert ver == "emos-v0.13"
+    assert got == init32
+
+
+def test_crumpet_mode3_board_name_roundtrips_and_builds():
+    """Mode-3 FireOS Root-ADB images set the 16-byte Android header board name
+    (e.g. 'USB+WLAN-RootADB'); the packer must round-trip valid ASCII board
+    names while still rejecting non-ASCII corruption in that field."""
+    ref = bytearray(crumpet_reference())
+    ref[48:64] = b"USB+WLAN-RootADB"
+    # Update header SHA1 so roundtrip_diff checks the full header cleanly.
+    init32 = fake_init(machine=40, elf_class=1) + b"--boot-write\0--bcb-success\0"
+    assert eb.roundtrip_diff(bytes(ref), ignore_id=True) is None
+    info = eb.build_emos_image(bytes(ref), init32, "emos-v0.13", board="crumpet")
+    assert info["image"][48:64] == b"USB+WLAN-RootADB"
+    # Corrupted non-ASCII byte in name still fails roundtrip_diff.
+    corrupt = bytearray(ref)
+    corrupt[50] = 0xFF
+    assert eb.roundtrip_diff(bytes(corrupt), ignore_id=True) is not None

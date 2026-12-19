@@ -300,3 +300,33 @@ An MT8167 board with its own layout; no input device or PCM shares the Dot
   into the chip at the start of every Bluetooth session; without it every
   Dot 2 shares one default address. A new board gets this if its idme has
   the address.
+
+## The Echo Dot 3rd gen Refresh (`crumpet`)
+
+Read from a C78MP8 PVT unit (`device_type_id` `A1RABVCI4QCIKC`, stock 4.4.22
+kernel booted in RAM on 2026-10-29; fixture
+`device/pkg/board/testdata/crumpet-ram/`). An MT8167 board that shares
+`donut`'s audio codec, routes, gains and button layout:
+
+- **Buttons and privacy latch.** `gpio-keys` carries action and volume;
+  `gpio-privacy` supplies the hardware mute latch reconciled by the server.
+  No mute LED GPIO is stated (`MuteLEDGPIO` empty).
+- **Audio.** `TDM_Capture` (4 channels S32_LE at 16 kHz on two
+  `tlv320aic3101` ADCs, `ADC_A` and `ADC_B`), `DL1_Playback` into a `tas2770`
+  amplifier, and `DL1_AWB_Record` (48 kHz / 2 ch) as the loopback opened
+  before capture. A 4-channel tap test (2026-10-30) confirmed ch0 by Vol+
+  (0 deg), ch1 by Action (90), ch2 by Vol- (180), ch3 by Mute (270), matching
+  `donutMics`; with `wakeMic` 0 the wake word listens on ch2 by Vol-
+  (`MicArray.DefaultWakeMic` 2; `donut` keeps its first edge mic). The speaker plays `donutVoicing` with `BassGuard{70, -24}`
+  (stock NS65741-8149 `EQ_70.cfg` matches `donutVoicing` to 0.53 dB RMS across
+  100 Hz–16 kHz; stock's -50 dB threshold pumps).
+- **LED ring.** `is31fl3236` at `0-003f` with `RingLED0` 210 degrees clockwise
+  from Vol+.
+- **Light sensor and Bluetooth.** `tsl2572` on IIO (`in_illuminance0_input`)
+  and MT7668 SDIO Bluetooth (`/dev/stpbt` via `btmtksdio.ko`, `HCIPollRead`),
+  matching `donut`.
+- **emOS (SLC NAND).** `boot_a`/`boot_b` live on raw MTD (`/proc/mtd`),
+  `/system` mounts SquashFS from `ubiblock1_0`/`ubiblock1_1` according to
+  `androidboot.slot_suffix`, and `/data` mounts UBIFS (`ubi1:userdata`) with no
+  `e2fsck`. The 32-bit ARM kernel requires the `skip_initramfs` rename and the
+  199-byte `initrd=0x44000000,<size>` recipe (`ramdisk_end = 0x44400000`).

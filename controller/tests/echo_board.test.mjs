@@ -47,6 +47,13 @@ check("Dot 3 with a model naming Amazon", _echoBoard("Amazon Echo Dot", "donut_p
 check("Dot 3 under a TWRP build's own strings", _echoBoard("Echo Dot 3rd Gen", "omni_donut"), "");
 check("a codename merely containing donut", _echoBoard("", "donut_puffin_x"), "");
 
+// Read off Crumpet (stock FireOS 6.5.7.4.1 /system/build.prop).
+check("crumpet, from /system", _echoBoard("AEOCP", "crumpet"), "crumpet");
+check("crumpet by codename alone", _echoBoard("", "crumpet"), "crumpet");
+check("crumpet by model alone", _echoBoard("AEOCP", ""), "crumpet");
+check("crumpet with a model naming Amazon", _echoBoard("Amazon Echo Dot", "crumpet"), "crumpet");
+check("a codename merely containing crumpet", _echoBoard("", "crumpet_x"), "");
+
 // Nothing else.
 check("Spot (rook)", _echoBoard("AEORK", "rook_puffin"), "");
 check("an unread identity", _echoBoard("", ""), "");
@@ -56,6 +63,7 @@ check("a codename merely containing radar", _echoBoard("", "radar_puffin_x"), ""
 const emosOnly = src.slice(src.indexOf("const emosOnly = {"), src.indexOf("\n    }\n", src.indexOf("const emosOnly = {")));
 check("the FireOS flow refuses radar", /radar:/.test(emosOnly) && /!isEmos/.test(emosOnly), true);
 check("the FireOS flow refuses donut", /donut:/.test(emosOnly), true);
+check("the FireOS flow refuses crumpet", /crumpet:/.test(emosOnly), true);
 check("and skips amonet-biscuit's unlock check for both",
       /const unlock = emosOnly\[board\]/.test(src), true);
 
