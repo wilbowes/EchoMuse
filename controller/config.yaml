@@ -72,6 +72,7 @@ options:
   server_tls_port: 8770
   server_ip: ""
   mdns_name: "echomuse"
+  mdns_hostname: ""
   esphome_project_version: "2.0.0"
   # Base for the per-device ESPHome satellite ports. Differs per release
   # channel so the two add-ons hand out disjoint ranges — see em_db's
@@ -110,6 +111,7 @@ schema:
   server_tls_port: "int(1,65535)"
   server_ip: "str"
   mdns_name: "match(^[a-z0-9][a-z0-9-]{0,62}$)"
+  mdns_hostname: "str"
   esphome_project_version: "str"
   esphome_port_base: "int(1024,60000)"
   oww_model: "str"

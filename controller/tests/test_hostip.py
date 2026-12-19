@@ -143,3 +143,146 @@ def test_any_other_failure_is_not_swallowed():
     except RuntimeError:
         return
     raise AssertionError("a failure that is not about the address must surface")
+
+
+# ── mDNS SRV target hostname (#1143) ─────────────────────────────────────────
+
+@pytest.mark.parametrize("configured", [
+    "bee",
+    "bee.local",
+    "bee.local.",
+    "Bee.LOCAL.",
+    "  Bee.Local  ",
+])
+def test_configured_mdns_hostname_normalises(configured):
+    assert em_hostip.resolve_mdns_hostname(configured) == "bee.local."
+
+
+@pytest.mark.parametrize("configured", [None, "", "   "])
+def test_unset_mdns_hostname_is_none(configured):
+    assert em_hostip.resolve_mdns_hostname(configured) is None
+
+
+@pytest.mark.parametrize("label", [
+    "a",
+    "0",
+    "ab",
+    "a-b",
+    "a" * 63,
+])
+def test_rfc1123_valid_configured_labels_pass(label):
+    assert em_hostip.resolve_mdns_hostname(label) == f"{label}.local."
+
+
+@pytest.mark.parametrize("bad", [
+    "a" * 64,
+    "-bee",
+    "bee-",
+    "-",
+    "my_host",
+    "my host",
+    "bee.fritz.box",
+    "bee.local.local",
+    ".local",
+    ".local.",
+])
+def test_rfc1123_invalid_configured_hostname_raises(bad):
+    with pytest.raises(em_hostip.MDNSHostnameError) as e:
+        em_hostip.resolve_mdns_hostname(bad)
+    assert "MDNS_HOSTNAME" in str(e.value)
+
+
+def test_mdns_server_keeps_the_service_name_when_unset():
+    em_hostip._configured_mdns_server.cache_clear()
+    try:
+        assert em_hostip.mdns_server(None, "echomuse.local.") == "echomuse.local."
+        assert em_hostip.mdns_server("", "echomuse-abc-bt.local.") == "echomuse-abc-bt.local."
+    finally:
+        em_hostip._configured_mdns_server.cache_clear()
+
+
+def test_mdns_server_never_reads_the_host_hostname(monkeypatch):
+    import socket
+
+    def boom():
+        raise AssertionError("the host hostname must not be consulted")
+
+    monkeypatch.setattr(socket, "gethostname", boom)
+    em_hostip._configured_mdns_server.cache_clear()
+    try:
+        assert em_hostip.mdns_server(None, "echomuse.local.") == "echomuse.local."
+        assert em_hostip.mdns_server("bee", "echomuse.local.") == "bee.local."
+    finally:
+        em_hostip._configured_mdns_server.cache_clear()
+
+
+def test_configured_mdns_server_logs_once(caplog):
+    import logging
+
+    em_hostip._configured_mdns_server.cache_clear()
+    try:
+        with caplog.at_level(logging.INFO, logger="echomuse.hostip"):
+            assert em_hostip.mdns_server("bee", "a.local.") == "bee.local."
+            assert em_hostip.mdns_server("bee", "b.local.") == "bee.local."
+            assert em_hostip.mdns_server(None, "c.local.") == "c.local."
+        records = [r for r in caplog.records if "bee.local." in r.message]
+        assert len(records) == 1
+        assert not [r for r in caplog.records if "c.local." in r.message]
+    finally:
+        em_hostip._configured_mdns_server.cache_clear()
+
+
+@pytest.mark.parametrize("env_hostname", [None, "", "bee", "bee.local"])
+def test_mdns_srv_targets_follow_mdns_hostname(monkeypatch, env_hostname):
+    import socket
+    import _oww_stub
+
+    _oww_stub.install()
+    try:
+        import em_ble_proxy
+        import em_controller
+        import em_esphome
+    finally:
+        _oww_stub.uninstall()
+
+    # The host's own name must never leak in as a default.
+    monkeypatch.setattr(socket, "gethostname", lambda: "host-should-not-appear")
+    monkeypatch.setattr(em_esphome, "_serialno_to_mac", lambda _id: "AA:BB:CC:DD:EE:FF")
+    if env_hostname is None:
+        monkeypatch.delenv("MDNS_HOSTNAME", raising=False)
+    else:
+        monkeypatch.setenv("MDNS_HOSTNAME", env_hostname)
+
+    em_hostip._configured_mdns_server.cache_clear()
+    try:
+        device_id = "G090L90912345678"
+        short_id = device_id[-12:].lower()
+
+        ctrl = em_controller._make_mdns_info(tls_active=True)
+        voice = em_esphome._make_device_mdns_info(
+            device_id, "Kitchen", 16001, "AA:BB:CC:DD:EE:FF")
+        bt = em_ble_proxy._make_mdns_info(device_id, "Kitchen", 17001)
+
+        if env_hostname:
+            # Opt-in: every service shares the one configured SRV target.
+            assert ctrl.server == "bee.local."
+            assert voice.server == "bee.local."
+            assert bt.server == "bee.local."
+        else:
+            # Unset: today's per-service names, unchanged.
+            assert ctrl.server == f"{em_controller.MDNS_NAME}.local."
+            assert voice.server == f"echomuse-{short_id}.local."
+            assert bt.server == f"echomuse-{short_id}-bt.local."
+
+        assert ctrl.name == f"{em_controller.MDNS_NAME}._emcontroller._tcp.local."
+        assert voice.name == f"echomuse-{short_id}._esphomelib._tcp.local."
+        assert bt.name == f"echomuse-{short_id}-bt._esphomelib._tcp.local."
+
+        assert ctrl.properties[b"server"] == em_controller.MDNS_NAME.encode()
+        assert ctrl.properties[b"tls_port"] == str(em_controller.SERVER_TLS_PORT).encode()
+        assert voice.properties[b"mac"] == b"aabbccddeeff"
+        assert voice.properties[b"friendly_name"] == b"Kitchen Voice Assistant"
+        assert bt.properties[b"mac"] == b"a8bbccddeeff"
+        assert bt.properties[b"friendly_name"] == b"Kitchen BT Proxy"
+    finally:
+        em_hostip._configured_mdns_server.cache_clear()
