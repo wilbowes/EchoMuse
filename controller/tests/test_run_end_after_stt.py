@@ -71,14 +71,27 @@ def test_it_does_not_need_intent_start():
     assert s._tts_event.is_set() and s._ha_ended_early
 
 
-def test_a_run_end_before_stt_is_still_premature():
-    """The RUN_END the guard was written for arrives before STT_START, with
-    the real one following after TTS_END. It must stay non-terminal."""
+def test_a_run_end_before_stt_starts_ends_the_turn():
+    """HA can cancel before STT_START too (an announce right after the wake).
+    HA 2026.12 emits RUN_END only when a run ends, so this is that run
+    ending, not a stray: waiting it out hung the turn ~50 s (em_runend)."""
     s = satellite()
     send(s, ET.VOICE_ASSISTANT_RUN_START)
     send(s, ET.VOICE_ASSISTANT_RUN_END)
-    assert not s._tts_event.is_set()
-    assert not s._run_finished and not s._ha_ended_early
+    assert s._tts_event.is_set() and s._ha_vad_end.is_set()
+    assert s._run_finished and s._ha_ended_early
+
+
+def test_an_intent_error_is_a_failure_not_superseded():
+    """ERROR then RUN_END back to back (intent-failed): the turn must keep
+    its error cue and count as failed, never read as HA cancelling it."""
+    s = satellite()
+    up_to_stt_end(s)
+    send(s, ET.VOICE_ASSISTANT_INTENT_START)
+    send(s, ET.VOICE_ASSISTANT_ERROR, code="intent-failed", message="x")
+    send(s, ET.VOICE_ASSISTANT_RUN_END)
+    assert s._run_finished and s._tts_event.is_set()
+    assert not s._ha_ended_early
 
 
 def test_an_announcement_cancelling_during_stt_ends_the_turn():

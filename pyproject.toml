@@ -62,6 +62,7 @@ files = [
     "controller/em_recordings.py",
     "controller/em_rttlog.py",
     "controller/em_runbarrier.py",
+    "controller/em_runend.py",
     "controller/em_scenes.py",
     "controller/em_shadow.py",
     "controller/em_shellplane.py",

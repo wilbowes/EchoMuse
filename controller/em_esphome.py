@@ -87,6 +87,7 @@ import em_ns
 import em_announce
 import em_recordings
 import em_runbarrier
+import em_runend
 import em_earlytts
 import em_speechgate
 import em_oww_models
@@ -353,7 +354,6 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # STT_END seen this turn. Only read on an answer-only run, where
         # INTENT_END structurally never arrives — see _answer_only.
         self._stt_ended         = False
-        self._stt_started       = False
         # This turn was started by HA's announce-then-listen, and HA may have
         # truncated its own pipeline at STT. `assist_satellite.ask_question`
         # sets `end_stage = STT` (entity.py, keyed on its answer future), so
@@ -925,10 +925,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 return
             log.debug(f"[{self._log_name}] Aborted run drained — our RUN_START seen")
 
-        if event_type == ET.VOICE_ASSISTANT_STT_START:
-            self._stt_started = True
-
-        elif event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
+        if event_type == ET.VOICE_ASSISTANT_STT_VAD_START:
             # HA's model-driven VAD heard speech begin — authoritative
             # counterpart to the controller's SNR-relative check in
             # _stream_mic_audio (covers quiet speech in a noisy room that
@@ -1033,78 +1030,29 @@ class EchoMuseSatellite(SatelliteServerProtocol):
 
         elif event_type == ET.VOICE_ASSISTANT_RUN_END:
             log.info(f"[{self._log_name}] Pipeline run ended")
-
-            if not self._run_started:
-                # HA ended a run it never started. Terminal, and safe to act
-                # on: the premature RUN_END below is a real thing HA does
-                # MID-turn, and a mid-turn RUN_END by definition follows the
-                # RUN_START that opened it.
-                #
-                # Without this the turn held the microphone until our own
-                # timers expired — measured at 20.0s (the streaming hard cap)
-                # and 5.2s (the no-speech window) — while HA had re-armed for
-                # the next wake word 18ms after ending this one. That is what
-                # made the setup flow's second "say it again" step land on a
-                # device still listening for the first.
-                #
-                # Unblocking both waiters mirrors the ERROR path below, which
-                # is the established shape for "HA is done, stop feeding it".
+            # Every RUN_END ends the wait on HA; em_runend says why.
+            verdict = em_runend.decide(
+                run_started=self._run_started,
+                intent_ended=self._intent_ended,
+                turn_cancelled=self._turn_cancelled,
+                answer_only=self._answer_only,
+                stt_ended=self._stt_ended,
+                pipeline_error=self._pipeline_error)
+            self._run_finished = True
+            if verdict == em_runend.NEVER_STARTED:
+                # HA ended a run it never started (the setup wizard's
+                # interception): refused, outcome pipeline_refused + ack_anim.
                 self._ha_never_started = True
-                self._run_finished = True
                 self._ha_vad_end.set()
-                self._tts_event.set()
-                return
-            # HA can emit a RUN_END that isn't the turn's real terminal event —
-            # confirmed in practice: a RUN_END arriving before STT_START, with
-            # the genuine terminal RUN_END following ~5s later after TTS_END.
-            # Only treat RUN_END as "nothing more is coming" once the turn has
-            # reached INTENT_END (STT + intent resolution genuinely done) or
-            # was cancelled locally — otherwise a premature/duplicate RUN_END
-            # wins the race against _stream_mic_audio and ends the turn before
-            # STT/intent/TTS ever ran. A turn that legitimately ends with no
-            # spoken response (e.g. a silent light-toggle intent) still passes
-            # through INTENT_END first, so this doesn't add a 30s stall for
-            # that case — only a premature RUN_END before INTENT_END is held.
-            #
-            # An answer-only run never reaches INTENT_END, so STT_END is its
-            # terminal marker instead. `assist_satellite.ask_question` sets
-            # `end_stage = STT`, so HA's pipeline is genuinely over: it has the
-            # text it asked for and there is no intent and no TTS to wait on.
-            # Narrow on purpose — only a turn HA started with an announcement,
-            # and only once STT has actually produced a result — because the
-            # premature RUN_END this guard exists for arrives before STT_START.
-            if self._intent_ended or self._turn_cancelled or (
-                    self._answer_only and self._stt_ended):
-                # The genuine terminal RUN_END. Nothing more is coming for
-                # this run, so teardown has nothing left to serialise
-                # against — the overwhelmingly common case.
-                self._run_finished = True
-                self._tts_event.set()
-            elif self._stt_started:
-                # HA ended the run after STT began, before intent completed.
-                # An announcement can cancel the pipeline while the user is
-                # still speaking, before STT_END. ask_question, announce and
-                # start_conversation all open with
-                # _cancel_running_pipeline(). When the turn's own intent is
-                # what asked (#506), that is this run, the question follows
-                # 2ms later, and waiting out the reply timeout holds the
-                # voice lock the question needs. The premature RUN_END this
-                # guard is for arrives before STT_START, so STT_START tells the
-                # two apart. Measured 2026-10-12 on 15LE, twice: STT result,
-                # RUN_END +5ms, AnnounceRequest +7ms, then 30s of nothing.
-                log.info(
-                    f"[{self._log_name}] HA ended the run after STT started "
-                    f"but before intent finished — ending the turn"
-                )
-                self._run_finished = True
+            elif verdict == em_runend.ENDED_EARLY:
+                # HA cancelled this run for announce/ask_question/start_
+                # conversation: superseded, no closing AnnounceFinished
+                # (HA would take it as the reply to what it just sent).
+                log.info(f"[{self._log_name}] HA ended the run before the "
+                         f"intent finished — ending the turn")
                 self._ha_ended_early = True
                 self._ha_vad_end.set()
-                self._tts_event.set()
-            else:
-                log.debug(
-                    f"[{self._log_name}] Ignoring RUN_END — INTENT_END not yet "
-                    f"seen, treating as premature/duplicate rather than turn end"
-                )
+            self._tts_event.set()
 
         elif event_type == ET.VOICE_ASSISTANT_ERROR:
             code = data.get("code", "")
@@ -1338,7 +1286,6 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         )
         self._run_started           = False
         self._run_finished          = False
-        self._stt_started           = False
         self._ha_ended_early        = False
         self._ha_never_started      = False
         self._tts_started           = False
