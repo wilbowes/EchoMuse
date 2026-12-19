@@ -157,3 +157,31 @@ def test_display_name_matches_openwakeword_own_names():
         assert owm.display_name(stem) == name.replace("_", " "), (
             f"display_name({stem!r}) disagrees with openwakeword's own name "
             f"for the model, {name!r}")
+
+
+def test_verifier_requires_regular_files_in_managed_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv('DB_PATH', str(tmp_path / 'db'))
+    directory = owm.models_dir()
+    directory.mkdir()
+    model = directory / 'clara.onnx'
+    model.touch()
+    (directory / 'other.verifier.pkl').touch()
+    assert owm.verifier_file(str(model)) is None
+    sidecar = directory / 'clara.verifier.pkl'
+    sidecar.mkdir()
+    assert owm.verifier_file(str(model)) is None
+    sidecar.rmdir()
+    external = tmp_path / model.name
+    external.touch()
+    outside = tmp_path / sidecar.name
+    outside.touch()
+    sidecar.symlink_to(outside)
+    assert owm.verifier_file(str(model)) is None
+    sidecar.unlink()
+    sidecar.touch()
+    assert owm.verifier_file('clara') is None
+    assert owm.verifier_file(str(external)) is None
+    assert owm.verifier_file(str(model)).path == str(sidecar)
+    model.unlink()
+    model.symlink_to(external)
+    assert owm.verifier_file(str(model)) is None

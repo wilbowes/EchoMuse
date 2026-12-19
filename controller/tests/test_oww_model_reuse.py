@@ -7,15 +7,21 @@ MB, per reconnect, none freed. On a flaky link that leaked ~1 GB in 2.8 days
 (34 reconnects → 34 models). The fix caches models module-side, keyed by
 device_id, reused across reconnects.
 
-The caches themselves are in em_state and tested directly. The helpers that
-fill them construct an OWWModel, which needs openwakeword, so those are shape
-guards on the shipped source, matching test_wake_watchdog.py's approach.
+The wake cache tests use a fake constructor so they need no trained models.
 """
 
+import collections
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 
 import _sources
 import em_state
+import em_oww_models
+import em_wake_model
 import em_listen
 
 CONTROLLER = Path(__file__).resolve().parents[1]
@@ -185,3 +191,95 @@ def test_the_live_count_holds_nothing_alive():
     del m
     gc.collect()
     assert len(em_state.live_oww_models) == before - 1
+
+
+class WakeVerifierTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, DB_PATH=str(directory / 'db')))
+        os.environ.pop('OWW_VERIFIER_THRESHOLD', None)
+        self.enterContext(patch.object(em_state, 'oww_models', {}))
+        self.device = SimpleNamespace(device_id='echo')
+        model = em_oww_models.models_dir() / 'hey.clara.onnx'
+        model.parent.mkdir()
+        model.touch()
+        self.name = str(model)
+        self.sidecar = model.with_suffix('.verifier.pkl')
+        self.calls = []
+        calls = self.calls
+
+        class FakeModel:
+            def __init__(self, **kwargs):
+                calls.append(kwargs)
+                for path in kwargs.get('custom_verifier_models', {}).values():
+                    if Path(path).read_bytes() == b'bad':
+                        raise ValueError('broken verifier')
+                self.resets = 0
+                self.preprocessor = SimpleNamespace(raw_data_buffer=collections.deque())
+
+            def reset(self):
+                self.resets += 1
+                self.preprocessor.raw_data_buffer = collections.deque()
+
+        self.enterContext(patch.object(em_oww_models, 'model_class', return_value=FakeModel))
+
+    async def acquire(self):
+        return await em_wake_model.acquire_wake_model(self.device, self.name, True)
+
+    async def test_install_replace_remove(self):
+        for name in ('hey_jarvis', self.name):
+            plain = await em_wake_model.acquire_wake_model(self.device, name, True)
+            base = dict(wakeword_models=[name], enable_speex_noise_suppression=True)
+            assert self.calls[-1] == base
+        self.sidecar.touch()
+        verified = await self.acquire()
+        assert verified is not plain and verified.resets == 0
+        assert verified in em_state.live_oww_models
+        assert self.calls[-1] == dict(base, custom_verifier_models={'hey.clara': str(self.sidecar)},
+                                      custom_verifier_threshold=0.3)
+        assert await self.acquire() is verified and verified.resets == 1
+        assert verified.preprocessor.raw_data_buffer.maxlen == em_wake_model._OWW_RAW_BUFFER_KEEP
+        replacement = self.sidecar.with_suffix('.new')
+        replacement.touch()
+        stamp = self.sidecar.stat().st_mtime_ns
+        os.utime(replacement, ns=(stamp, stamp))
+        replacement.replace(self.sidecar)
+        updated = await self.acquire()
+        assert updated is not verified
+        self.sidecar.unlink()
+        assert await self.acquire() is not updated
+        assert self.calls[-1] == base
+        assert list(em_state.oww_models) == ['echo']
+
+    async def test_threshold_changes(self):
+        self.sidecar.touch()
+        for value in ('0', '0.65', '1'):
+            os.environ['OWW_VERIFIER_THRESHOLD'] = value
+            await self.acquire()
+            assert self.calls[-1]['custom_verifier_threshold'] == float(value)
+        for invalid in ('nan', 'inf', '-0.1', '1.1', 'invalid'):
+            os.environ['OWW_VERIFIER_THRESHOLD'] = invalid
+            with self.assertLogs('echomuse', 'WARNING'):
+                await self.acquire()
+            assert self.calls[-1]['custom_verifier_threshold'] == 0.3
+        assert len(self.calls) == 4
+
+    async def test_failed_verifier_cached_until_replaced(self):
+        self.sidecar.write_bytes(b'bad')
+        with self.assertLogs('echomuse', 'WARNING') as logs:
+            fallback = await self.acquire()
+        assert str(self.sidecar) in logs.output[0]
+        assert self.calls[-1] == dict(wakeword_models=[self.name], enable_speex_noise_suppression=True)
+        assert await self.acquire() is fallback and len(self.calls) == 2
+        self.sidecar.write_bytes(b'fixed')
+        assert await self.acquire() is not fallback
+        assert 'custom_verifier_models' in self.calls[-1]
+
+    async def test_base_failure_propagates(self):
+        self.sidecar.touch()
+        with patch.object(em_oww_models, 'model_class') as factory:
+            factory.return_value.side_effect = ValueError('broken wake model')
+            with self.assertLogs('echomuse', 'WARNING'), self.assertRaisesRegex(ValueError, 'broken wake model'):
+                await self.acquire()
+            assert factory.return_value.call_count == 2
+            assert not em_state.oww_models
