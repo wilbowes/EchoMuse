@@ -25,6 +25,7 @@ import em_arbiter
 
 if TYPE_CHECKING:
     from em_controller import Device
+    from em_oww_models import VerifierFile
     from openwakeword.model import Model as OWWModel
 
 
@@ -70,7 +71,7 @@ shell_dashboard: dict[str, Any]            = {}
 # The wake listener and the barge watcher get SEPARATE slots: they build the
 # model differently (the wake listener with enable_speex_noise_suppression, the
 # barge watcher without) and can be live at once, so they must not share one.
-oww_models:       dict[str, tuple[str, bool, "OWWModel"]] = {}   # id -> (name, speex, model)
+oww_models: dict[str, tuple[str, bool, OWWModel, VerifierFile | None, float | None]] = {}
 oww_barge_models: dict[str, tuple[str, "OWWModel"]]       = {}   # id -> (name, model)
 
 

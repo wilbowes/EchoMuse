@@ -19,8 +19,10 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import stat
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 MODELS_SUBDIR = "oww_models"
 
@@ -90,6 +92,33 @@ def models_dir(db_path: str | None = None) -> Path:
     if db_path is None:
         db_path = os.environ.get("DB_PATH", "echomuse.db")
     return (Path(db_path).resolve().parent / MODELS_SUBDIR)
+
+
+class VerifierFile(NamedTuple):
+    path: str
+    mtime_ns: int
+    size: int
+    inode: int
+
+
+def verifier_file(name: str) -> VerifierFile | None:
+    """Fingerprint a local verifier without following links or reading pickle data."""
+    model = Path(name)
+    if model.suffix != ".onnx":
+        return None
+    directory = models_dir()
+    if model.parent != directory:
+        return None
+    sidecar = model.with_suffix(".verifier.pkl")
+    try:
+        if not stat.S_ISDIR(directory.lstat().st_mode) or not stat.S_ISREG(model.lstat().st_mode):
+            return None
+        info = sidecar.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return VerifierFile(str(sidecar), info.st_mtime_ns, info.st_size, info.st_ino)
 
 
 def safe_model_filename(filename: str) -> str | None:

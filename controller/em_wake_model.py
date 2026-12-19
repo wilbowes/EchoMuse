@@ -9,6 +9,7 @@ Moved out of em_controller (2026-11) with no change to the bodies.
 import asyncio
 import collections
 import logging
+import os
 
 import em_device
 import em_oww_models
@@ -53,9 +54,21 @@ def trim_raw_buffer(model):
     return model
 
 
+def _verifier_threshold() -> float:
+    raw = os.environ.get("OWW_VERIFIER_THRESHOLD", "0.3")
+    try:
+        value = float(raw)
+        if 0 <= value <= 1:  # Also excludes NaN and infinities.
+            return value
+    except ValueError:
+        pass
+    log.warning("Invalid OWW_VERIFIER_THRESHOLD %r (expected 0 to 1), using 0.3", raw)
+    return 0.3
+
+
 async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool):
     """Return the device's wake model, reusing the cached one when the wake word
-    and speex setting are unchanged, else building a fresh one and replacing any
+    and speex and verifier settings are unchanged, else building a fresh one and replacing any
     previous entry for this device (#512).
 
     A cache hit is reset() so a reused model is indistinguishable from a fresh
@@ -63,20 +76,32 @@ async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool)
     is NOT reset. Either way the caller's WarmupGate stays un-warmed, which is
     correct for both."""
     loop = asyncio.get_event_loop()
+    verifier = await loop.run_in_executor(None, em_oww_models.verifier_file, name)
+    threshold = _verifier_threshold() if verifier else None
     cached = em_state.oww_models.get(device.device_id)
-    if cached is not None and cached[0] == name and cached[1] == speex:
+    if cached and cached[:2] == (name, speex) and cached[3:] == (verifier, threshold):
         model = cached[2]
         await reset_model(model)
         trim_raw_buffer(model)
         return model
-    model = await loop.run_in_executor(
-        None,
-        lambda: trim_raw_buffer(em_oww_models.model_class()(
-            wakeword_models=[name],
-            enable_speex_noise_suppression=speex,
-        )),
-    )
-    em_state.oww_models[device.device_id] = (name, speex, model)
+
+    def build():
+        kwargs = dict(wakeword_models=[name], enable_speex_noise_suppression=speex)
+        if verifier:
+            try:
+                return em_oww_models.model_class()(
+                    **kwargs,
+                    custom_verifier_models={em_oww_models.prediction_key(name): verifier.path},
+                    custom_verifier_threshold=threshold,
+                )
+            except Exception as exc:
+                log.warning("Wake model failed with verifier %s (%s). Retrying without it. "
+                            "Replace or remove the verifier and reconnect.", verifier.path, exc)
+        return em_oww_models.model_class()(**kwargs)
+
+    model = await loop.run_in_executor(None, lambda: trim_raw_buffer(build()))
+    # Remember failed sidecars too, so reconnects don't keep loading a broken file.
+    em_state.oww_models[device.device_id] = (name, speex, model, verifier, threshold)
     em_state.live_oww_models.add(model)
     return model
 
