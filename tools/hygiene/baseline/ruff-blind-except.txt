@@ -5,7 +5,6 @@
 1	controller/em_auth.py	BLE001
 1	controller/em_ble_gatt.py	BLE001
 2	controller/em_ble_proxy.py	BLE001
-1	controller/em_broadcast.py	BLE001
 7	controller/em_controller.py	BLE001
 1	controller/em_credentials.py	BLE001
 2	controller/em_db.py	BLE001

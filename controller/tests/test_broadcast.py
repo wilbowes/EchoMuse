@@ -107,3 +107,9 @@ def test_a_failed_send_is_not_aborted_only_removed():
     aborted = []
     asyncio.run(em_broadcast.broadcast(clients, "x", on_stuck=aborted.append))
     assert clients == set() and aborted == []
+
+
+def test_no_clients_sends_nothing():
+    clients = set()
+    asyncio.run(em_broadcast.broadcast(clients, "x"))
+    assert clients == set()
