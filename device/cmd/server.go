@@ -265,6 +265,10 @@ func main() {
 					if !s.IsMuted() {
 						dataClient.StartMic(false)
 					}
+				} else {
+					// The data plane is down: the turn must not come back
+					// with it.
+					dataClient.DropTurnIntent()
 				}
 				return
 			}
@@ -484,6 +488,9 @@ func main() {
 	go pcmSpeaker.WatchJackRouting(ctx)
 
 	controlClient.OnDisconnected(func() {
+		// A turn stream belongs to the controller that started it; the next
+		// data connection restores the wake stream, never the turn.
+		dataClient.DropTurnIntent()
 		// A Bluetooth link's results have nowhere to go now, and a
 		// controller that comes back starts from no links.
 		bleBridge.DropAll()

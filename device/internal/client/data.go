@@ -219,6 +219,11 @@ type DataClient struct {
 	// before it ever reaches StartMic.
 	micWanted     bool
 	micWantedLock bool
+	// micActiveLock is the RUNNING stream's mode, which micWantedLock is
+	// not: a bare mic_start landing on a running turn stream records an
+	// unlocked intent but leaves the stream locked, and reading the intent
+	// as the mode made that stream unstoppable by the private mic_stop.
+	micActiveLock bool
 
 	// onTurnEnded is told when a bounded (lockMic) turn stream ENDS ITSELF —
 	// the no-speech timeout — rather than being stopped. See turnEndedItself.
@@ -807,7 +812,7 @@ func (d *DataClient) advertsYieldToTurn() bool {
 	defer d.micMu.Unlock()
 	// micActive alone is NOT the question: the always-on wake stream keeps it
 	// true permanently on any device scoring controller-side.
-	return d.micActive && d.micWantedLock
+	return d.micActive && d.micActiveLock
 }
 
 func (d *DataClient) SendBleAdverts(payload []byte) bool {
@@ -883,6 +888,7 @@ func (d *DataClient) StartMic(lockMic bool) {
 		return
 	}
 	d.micActive = true
+	d.micActiveLock = lockMic
 	d.micStopCh = make(chan struct{})
 	d.micConn = conn
 	go d.streamMic(conn, d.micStopCh, lockMic)
@@ -917,11 +923,23 @@ func (d *DataClient) StopMic() {
 	d.CloseAnyListen(listen.ReasonStopped)
 }
 
+// DropTurnIntent forgets that a bounded (lockMic) turn was wanted, keeping
+// whether a stream is wanted at all. A turn belongs to the controller that
+// started it: once that controller or its mic_stop is gone, restoring the turn
+// stream on the next connection streamed speech with nothing left to stop it
+// (persona review 2026-12-19). Called when the control link drops and when a
+// private-mode mic_stop finds no turn stream running.
+func (d *DataClient) DropTurnIntent() {
+	d.micMu.Lock()
+	d.micWantedLock = false
+	d.micMu.Unlock()
+}
+
 // TurnStreamActive reports whether a bounded (lockMic) turn is streaming.
 func (d *DataClient) TurnStreamActive() bool {
 	d.micMu.Lock()
 	defer d.micMu.Unlock()
-	return d.micActive && d.micWantedLock
+	return d.micActive && d.micActiveLock
 }
 
 func (d *DataClient) stopMic() {
