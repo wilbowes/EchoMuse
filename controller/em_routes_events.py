@@ -39,6 +39,7 @@ async def _ws_events(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(heartbeat=30)
     await ws.prepare(request)
     em_events.clients.add(ws)
+    em_events.transports[ws] = request.transport
     log.debug(f"[api] Events client connected ({user['username']}) "
               f"— {len(em_events.clients)} total")
 
@@ -59,6 +60,7 @@ async def _ws_events(request: web.Request) -> web.WebSocketResponse:
 
     finally:
         em_events.clients.discard(ws)
+        em_events.transports.pop(ws, None)
         log.debug(f"[api] Events client disconnected — "
                   f"{len(em_events.clients)} remaining")
 
