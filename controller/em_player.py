@@ -257,7 +257,32 @@ def reported_state(device_id: str) -> str:
     return s.state
 
 
+# Media URLs come from Home Assistant's play_media and go straight to ffmpeg,
+# whose build accepts many more schemes than music needs. Only http(s) is
+# played, and ffmpeg is given a protocol whitelist too, so a playlist cannot
+# pull in another scheme (2026-12-19).
+MEDIA_SCHEMES = ("http", "https")
+FFMPEG_PROTOCOLS = "http,https,tcp,tls,crypto,hls"
+
+
+def media_url_problem(url) -> str | None:
+    """Why `url` may not be played, or None."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return "not a URL"
+    if parts.scheme.lower() not in MEDIA_SCHEMES:
+        return f"scheme {parts.scheme or '(none)'!r} is not http or https"
+    if not parts.netloc:
+        return "no host"
+    return None
+
+
 async def play(device_id: str, url: str) -> None:
+    problem = media_url_problem(url)
+    if problem:
+        log.warning(f"[{device_id}] refusing media URL: {problem}")
+        return
     s = _session(device_id)
     async with s._command_lock:
         if s.owned_by_turn:
@@ -532,6 +557,7 @@ class MediaSession:
             args += ["-tls_verify", "1"]
         if position_s > 0.5:
             args += ["-ss", f"{position_s:.2f}"]
+        args += ["-protocol_whitelist", FFMPEG_PROTOCOLS]
         args += ["-i", url, "-f", "s16le", "-acodec", "pcm_s16le",
                  "-ac", "1", "-ar", str(SPEAKER_RATE), "-"]
         return await asyncio.create_subprocess_exec(
