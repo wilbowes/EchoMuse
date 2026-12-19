@@ -398,6 +398,10 @@ def test_mark_verdicts():
     assert up.mark_verdict(mark, None) == "rolled_back"
     # A mark with no build line cannot confirm anything.
     assert up.mark_verdict({"id": SHARED_ID}, None) == "rolled_back"
+    # The partition holds the marked image: written, not yet booted.
+    assert up.mark_verdict(mark, "oldbuild", SHARED_ID) == "pending"
+    assert up.mark_verdict(mark, "oldbuild", "cd" * 20) == "rolled_back"
+    assert up.mark_verdict(mark, "newbuild", SHARED_ID) == "confirm"
 
 
 # ── The device's answers ─────────────────────────────────────────────────────

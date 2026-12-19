@@ -545,6 +545,28 @@ def test_a_controller_that_restarted_still_confirms_on_connect(tmp_path, old):
     assert dev.statef.read_text().strip() == "0"
 
 
+def test_a_mark_for_a_written_but_unbooted_image_is_left_for_init(tmp_path, old):
+    """The link dropped (or the controller restarted) between the write and
+    the reboot. The partition holds the new image and the mark names it, but
+    the Echo still runs the old build. Settling this as "rolled back" deleted
+    the mark, so the new image booted with no trial and was promoted to
+    known-good (persona review 2026-12-19). The mark must survive the connect,
+    and the next boot must run on trial."""
+    dev = Device(tmp_path, old)
+    new = eb.build_emos_image(old, new_init(), "emos-v0.10")["image"]
+    osr = up.ramdisk_os_release(new)
+    part = bytearray(dev.boot.read_bytes()); part[:len(new)] = new
+    dev.boot.write_bytes(bytes(part))
+    dev.mark.write_text(up.trial_mark(up.stored_id(new), osr["BUILD_ID"], "emos-v0.10"))
+
+    st, verdict = asyncio.run(up.settle_on_connect(IO(dev).sh))
+    assert verdict == "pending" and st["version"] == "emos-v0.9"
+    assert dev.mark.exists(), "the trial mark was deleted before init could use it"
+
+    dev.reboot()
+    assert dev.trial, "the new image booted without a trial"
+
+
 def test_a_leftover_mark_on_the_old_image_reads_as_a_rollback(tmp_path, old):
     dev = Device(tmp_path, old)
     dev.mark.write_text(up.trial_mark("ab" * 20, "0123456789abcdef", "emos-v0.10"))
