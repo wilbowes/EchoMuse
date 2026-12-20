@@ -50,9 +50,13 @@ func privacyDir() string {
 // findPrivacy takes gpio-privacy only if its state reads as 0 or 1: following
 // a value we cannot interpret would leave the button unable to unmute.
 func findPrivacy(root string) (dir string, gpio bool) {
-	matches, _ := filepath.Glob(filepath.Join(root, "soc/*/amz_privacy/privacy_state"))
-	if len(matches) > 0 {
-		return filepath.Dir(matches[0]), false
+	// The Echo Spot's FireOS 5 kernel has the same three attributes on the
+	// keypad device itself, with no amz_privacy directory (02ET, 2026-12-20).
+	for _, pattern := range []string{"soc/*/amz_privacy/privacy_state", "soc/*/privacy_state"} {
+		matches, _ := filepath.Glob(filepath.Join(root, pattern))
+		if len(matches) > 0 {
+			return filepath.Dir(matches[0]), false
+		}
 	}
 	dir = filepath.Join(root, "platform/gpio-privacy")
 	if _, err := readLatch(dir); err != nil {

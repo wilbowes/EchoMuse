@@ -132,6 +132,48 @@ func TestDonutResolvesByNameOnly(t *testing.T) {
 	}
 }
 
+// testdata/rook-fireos5 is 02ET (FireOS 5.5.6.9) on 2026-12-20.
+const rookFOS5 = "testdata/rook-fireos5"
+
+// The Echo Spot: biscuit's codecs and PCMs, its volume keys on another event
+// number, no ring and no mute LED for us to drive.
+func TestRookResolvesByNameOnly(t *testing.T) {
+	b := Detect(rookFOS5)
+	if b != Rook {
+		t.Fatalf("fixture detected as %v", IDOf(b))
+	}
+	l := Resolve(rookFOS5, b)
+	// event2 is biscuit's number for "keys" and a motion sensor here.
+	if want := []string{"/dev/input/event1", "/dev/input/event4"}; !reflect.DeepEqual(l.Keys, want) {
+		t.Errorf("keys %q, want %q", l.Keys, want)
+	}
+	if l.LEDRing != "" {
+		t.Errorf("led ring %q on a board with a screen and no ring", l.LEDRing)
+	}
+	if l.MuteLEDGPIO != "" {
+		t.Errorf("mute LED gpio %q: 444 is the kernel's own input on this board", l.MuteLEDGPIO)
+	}
+	if l.Capture == nil || *l.Capture != (PCMAddr{0, 24}) || l.Playback == nil || *l.Playback != (PCMAddr{0, 23}) {
+		t.Errorf("capture %+v, playback %+v, want card 0 devices 24 and 23", l.Capture, l.Playback)
+	}
+	// The missing ring is said once, and it is the only thing missing.
+	if len(l.Problems) != 1 || !strings.HasPrefix(l.Problems[0], "led ring:") {
+		t.Errorf("problems %q, want the ring alone", l.Problems)
+	}
+	if l.Mics.Channels != 6 || l.Mics.NumMics() != 4 || l.Mics.EchoRef != 5 || len(l.MicMutes) != 4 {
+		t.Errorf("mics %+v, mutes %q: four microphones and a loopback in six channels", l.Mics, l.MicMutes)
+	}
+	if got := strings.Join(l.MicADCs(), ""); got != "AB" {
+		t.Errorf("mic ADCs %q, want AB", got)
+	}
+	if l.HCI != "" {
+		t.Errorf("hci %q: the Spot's Broadcom radio is on a UART, which the proxy does not drive", l.HCI)
+	}
+	if b.Hardware.KeyCodes[116] != 113 {
+		t.Errorf("key codes %v: the mute button sends KEY_POWER and must be read as KEY_MUTE", b.Hardware.KeyCodes)
+	}
+}
+
 // Opening the Dot 3's microphones before its loopback costs it the amplifier
 // until reboot, so a loopback the board states and the kernel does not list
 // leaves it with no microphones, and says so.

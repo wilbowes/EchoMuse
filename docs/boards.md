@@ -4,9 +4,9 @@ The firmware is one binary. At start-up it works out which board it is on,
 looks up where that board's parts are **by name**, and opens what it found.
 Adding a board means describing it in one file; the drivers stay as they are.
 
-Three boards are described: the Echo Dot 2nd gen (`biscuit`), the Echo 2nd
-gen (`radar`) and the Echo Dot 3rd gen (`donut`). This page is for anyone
-trying the firmware on something else.
+Four boards are described: the Echo Dot 2nd gen (`biscuit`), the Echo 2nd
+gen (`radar`), the Echo Dot 3rd gen (`donut`) and the Echo Spot 1st gen
+(`rook`). This page is for anyone trying the firmware on something else.
 
 Related reading: [`porting/README.md`](../porting/README.md) for the scripts
 that profile an unsupported Echo, and
@@ -40,7 +40,7 @@ protocol a board has to speak.
 
 | Part | Named by | Looked up in |
 |---|---|---|
-| Buttons | input device names, a list; a key means what its code says, whichever device carried it | `/proc/bus/input/devices` |
+| Buttons | input device names, a list; a key means what its code says, whichever device carried it, unless the board states another code for it (`KeyCodes`) | `/proc/bus/input/devices` |
 | LED ring | i2c driver name | `/sys/bus/i2c/devices/*/name` |
 | Microphone and speaker PCMs | ALSA stream name | `/proc/asound/pcm` |
 | Ambient light sensor | driver name on the i2c or IIO bus, plus the attribute that reads lux | `/sys/bus/i2c/devices/*/name`, `/sys/bus/iio/devices/*/name` |
@@ -216,6 +216,8 @@ put the firmware on their own hardware and wrote down what they found:
   jack's filter swap, and that the Dot 2's bass guard removed its bass),
   @colin715 (test runs).
 - **Echo Show 5:** @imduffy15.
+- **Echo Spot 1st gen:** @wilbowes (the first profile, #991), @pjacobs-eu
+  (the board description, and the firmware and emOS running on it).
 
 ## Where the Dot 2's values came from
 
@@ -300,3 +302,50 @@ An MT8167 board with its own layout; no input device or PCM shares the Dot
   into the chip at the start of every Bluetooth session; without it every
   Dot 2 shares one default address. A new board gets this if its idme has
   the address.
+
+## The Echo Spot 1st gen (`rook`)
+
+Read from one unit (02ET, stock FireOS 5.5.6.9) on 2026-12-20 and run on the
+same unit under emOS with its own FireOS 5 kernel. A second unit (05EU) was
+profiled in #991 and agrees on everything both measured. An MT8163 board
+with the Dot 2's codecs: every PCM is the Dot 2's by name and by number, and
+so is every mixer control the description uses. The fixture is
+`device/pkg/board/testdata/rook-fireos5/`.
+
+- **Buttons.** Volume arrives on `keys`, which is `event4` here and `event2`
+  on the Dot 2; `event2` is a motion sensor. The mute button arrives on
+  `mtk-kpd` as `KEY_POWER`, so the board states `KeyCodes` to have it read
+  as `KEY_MUTE`. There is no action button.
+- **Mute.** The kernel has Amazon's privacy driver with its three attributes
+  (`privacy_state`, `privacy_trigger`, `privacy_timer_on`) on the keypad
+  device itself, where the FireOS 6 kernels have them under `amz_privacy`.
+  The firmware finds either. The driver lights the button's LED, so the
+  board states no `MuteLEDGPIO`: gpio 444 is the kernel's own input here.
+- **Microphones.** `TLV320AIC3101 Capture`, 6 channels of S24_3LE at 16kHz:
+  four microphones on ch0 to ch3 from two tlv320aic3101 (ADC_A and ADC_B)
+  and the stereo playback loopback on ch4 and ch5. The firmware confirmed
+  the loopback at start-up (silent when idle, audio when playing) and uses
+  it as the echo canceller's reference. **The microphones' angles are not
+  measured**: the description states them a quarter turn apart, and the
+  direction worked out for a talker is not to be relied on until someone
+  runs a tap test.
+- **Speaker.** The Dot 2's amp switch, volume and jack table, and the Dot
+  2's bass band, because the Spot's own `MBCL.cfg` has not been read.
+- **No LED ring.** The Spot has a round 480x480 screen (`mtkfb`), a
+  touchscreen and a camera, none of which the firmware drives. What the ring
+  states should look like on a screen is open in #991.
+- **Bluetooth.** A Broadcom BCM43569 whose Bluetooth half is on a UART, not
+  `/dev/stpbt`. The board states no HCI device, so there is no BLE proxy.
+- **WiFi.** The same BCM43569, on USB, driven by the stock `bcmdhd.ko`.
+  emOS needs its own changes to bring it up; they are not in the tree yet.
+
+Run on 02ET under emOS (2026-12-20): wake word on the device, a voice turn
+through Home Assistant with speech from the speaker, volume and mute from
+the buttons. Not measured: echo cancellation depth, barge-in, the jack,
+and anything under stock FireOS beyond `server board`.
+
+**The partition layout is not the Dot 2's.** On the Spot `boot` is
+`mmcblk0p9` and `recovery` is `mmcblk0p10`; on the Dot 2 `boot` is
+`mmcblk0p10`. The setup wizard and the emOS update write the Dot 2's
+numbers, so **do not run either against a Spot**: they would write a boot
+image over its recovery.

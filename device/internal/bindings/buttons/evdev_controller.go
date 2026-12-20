@@ -55,6 +55,10 @@ func (e *EvDevController) SubscribeToButton(callback buttons.ButtonClickCallback
 	// The input devices are found by name (pkg/board): eventN is enumeration
 	// order, and the wrong device opens without error and reads nothing.
 	keys := board.CurrentLayout().Keys
+	var codes map[uint16]uint16
+	if b := board.Current(); b != nil && b.Hardware != nil {
+		codes = b.Hardware.KeyCodes
+	}
 	if len(keys) == 0 {
 		return nil, errors.New("buttons: input devices not found on this board")
 	}
@@ -75,7 +79,7 @@ func (e *EvDevController) SubscribeToButton(callback buttons.ButtonClickCallback
 
 	read := func(dev *evdev.InputDevice) {
 		defer dev.Release()
-		state := newKeyState()
+		state := newKeyState(codes)
 		for ctx.Err() == nil {
 			ev, err := dev.ReadOne()
 			if err != nil {

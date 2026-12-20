@@ -11,7 +11,7 @@ import (
 // sequences a held key produces.
 
 func TestAHeldKeyIsOnePressAndOneRelease(t *testing.T) {
-	k := newKeyState()
+	k := newKeyState(nil)
 	t0 := time.Unix(0, 0)
 	var got []keyEvent
 	for i, v := range []int32{keyPress, keyRepeat, keyRepeat, keyRepeat, keyRelease} {
@@ -27,7 +27,7 @@ func TestAHeldKeyIsOnePressAndOneRelease(t *testing.T) {
 // One device carries two buttons; holding one while tapping the other must
 // leave the first held, with its own hold time.
 func TestKeysOnOneDeviceAreTrackedApart(t *testing.T) {
-	k := newKeyState()
+	k := newKeyState(nil)
 	t0 := time.Unix(0, 0)
 	steps := []struct {
 		code  buttons.ClickType
@@ -54,7 +54,7 @@ func TestKeysOnOneDeviceAreTrackedApart(t *testing.T) {
 // A release with no press (a key already down when we opened the device), a
 // second press, code 0, and values evdev does not define are not events.
 func TestNothingButATransitionIsAnEvent(t *testing.T) {
-	k := newKeyState()
+	k := newKeyState(nil)
 	now := time.Unix(0, 0)
 	for _, c := range []struct {
 		code  uint16
@@ -86,5 +86,23 @@ func TestOnlyTheVolumePairIsVolume(t *testing.T) {
 		if isVolume(c) != want {
 			t.Errorf("isVolume(%d) = %v", c, !want)
 		}
+	}
+}
+
+// The Spot's mute button sends KEY_POWER, which its board states is to be
+// read as KEY_MUTE; a code the board does not list is left as it is.
+func TestBoardKeyCodesAreRewrittenBeforeAnythingReadsThem(t *testing.T) {
+	k := newKeyState(map[uint16]uint16{116: 113})
+	now := time.Now()
+	down, ok := k.handle(116, keyPress, now)
+	if !ok || down.Code != buttons.MuteClick || !down.Down {
+		t.Fatalf("press of 116: %+v, %v; want a mute press", down, ok)
+	}
+	up, ok := k.handle(116, keyRelease, now.Add(150*time.Millisecond))
+	if !ok || up.Code != buttons.MuteClick || up.Down || up.HeldMs != 150 {
+		t.Fatalf("release of 116: %+v, %v; want a mute release after 150ms", up, ok)
+	}
+	if e, ok := k.handle(115, keyPress, now); !ok || e.Code != buttons.VolumeUpClick {
+		t.Fatalf("press of 115: %+v, %v; want volume up, unchanged", e, ok)
 	}
 }

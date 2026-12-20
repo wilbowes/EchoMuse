@@ -23,6 +23,11 @@ type Hardware struct {
 	// the device it came from: biscuit splits action+mute from volume, the
 	// Dot 3 splits action+volume from mute.
 	Keys []Input
+	// KeyCodes rewrites a key's code as it is read, old to new, for a board
+	// whose button sends a code that names no button here: the Spot's mute
+	// button sends KEY_POWER. nil on a board whose buttons send the usual
+	// codes.
+	KeyCodes map[uint16]uint16
 	// LEDRing is the ring driver's i2c client, by its sysfs `name`.
 	LEDRing I2C
 	// RingLED0 is where the ring's LED 0 sits, in degrees clockwise from
@@ -447,6 +452,70 @@ var donutHardware = &Hardware{
 		// -50dB: always working, it pumped.
 		BassGuard: BassBand{CrossoverHz: 70, ThresholdDb: -24},
 		Voicing:   donutVoicing,
+	},
+}
+
+// The Echo Spot's capture frame (02ET, 2026-12-20; 05EU in #991): six
+// channels of S24_3LE at 16kHz, four microphones on ch0-3 from two
+// tlv320aic3101 (ADC_A, ADC_B) and the stereo playback loopback on ch4 and
+// ch5, bit-exact zero while nothing plays.
+//
+// The angles are NOT measured: the four are stated a quarter turn apart so
+// the array is usable, and which microphone sits where on the face is still
+// to be found with a tap test. Until then the direction the firmware works
+// out for a talker is not to be trusted on this board.
+var rookMics = MicArray{
+	Channels: 6,
+	Perimeter: []Mic{
+		{Ch: 0, Angle: 0}, {Ch: 1, Angle: 90}, {Ch: 2, Angle: 180}, {Ch: 3, Angle: 270},
+	},
+	Centre:      -1,
+	EchoRef:     5,
+	EchoRefSide: 1,
+}
+
+// rookHardware is the Echo Spot 1st gen, read off 02ET on stock FireOS
+// 5.5.6.9 and run on emOS with the same kernel (2026-12-20). The codecs, the
+// PCM names and numbers and the mixer control names are biscuit's; the
+// fixture is testdata/rook-fireos5.
+var rookHardware = &Hardware{
+	// Volume arrives on "keys" (event4 here, event2 on biscuit) and the mute
+	// button on mtk-kpd.
+	Keys: []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
+	// The mute button sends KEY_POWER (116). Read as KEY_MUTE, or it would
+	// reach the controller as a button this board does not have.
+	KeyCodes: map[uint16]uint16{116: 113},
+	// No LEDRing: the Spot has a screen. Ring states on it are #991's open
+	// design question, so the firmware drives no ring here.
+	// No MuteLEDGPIO: gpio 444 is the kernel's own input on this board
+	// (amz_mute_pin, #991), and the mute LED is lit by the keypad driver.
+	Capture:  PCM{Name: "TLV320AIC3101 Capture"},
+	Playback: PCM{Name: "TLV320AIC3204 Playback"},
+	Mics:     rookMics,
+	MicMutes: []string{
+		"ADC_A Left Mute", "ADC_A Right Mute",
+		"ADC_B Left Mute", "ADC_B Right Mute",
+	},
+	Routes: []Ctl{
+		{"ADC_B Right Ip Select ADC_B DIF1_R switch", []string{"1"}},
+		{"ADC_B Left Ip Select ADC_B DIF1_L switch", []string{"1"}},
+		{"ADC_A Right Ip Select ADC_A DIF1_R switch", []string{"1"}},
+		{"ADC_A Left Ip Select ADC_A DIF1_L switch", []string{"1"}},
+		{"HPR Output Mixer R_DAC Switch", []string{"1"}},
+		{"HPL Output Mixer L_DAC Switch", []string{"1"}},
+	},
+	InputGains: []Ctl{
+		{"ADC_A DIF1_L Input Gain", []string{"0"}},
+		{"ADC_A DIF1_R Input Gain", []string{"0"}},
+		{"ADC_B DIF1_L Input Gain", []string{"0"}},
+		{"ADC_B DIF1_R Input Gain", []string{"0"}},
+	},
+	Speaker: Speaker{
+		AmpSwitch: tlvAmp,
+		Volume:    tlvVolume,
+		Jack:      tlvJack,
+		// Biscuit's band, not the Spot's own: its MBCL.cfg has not been read.
+		BassGuard: BassBand{CrossoverHz: 115, ThresholdDb: -50},
 	},
 }
 
