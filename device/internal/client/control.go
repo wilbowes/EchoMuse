@@ -579,9 +579,13 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	// restart.
 	creds := loadLinkCreds()
 	pairing := c.Pairing()
-	plan := dialPlan(creds.tlsConf != nil, server.TLSPort, pairing)
+	plan := dialPlan(creds.holdsCA(), creds.tlsPortFor(server.TLSPort), pairing)
 	if len(plan) == 0 {
-		// A CA and no TLS listener: plain would be a downgrade (pairing.go).
+		// A CA and no wss to dial: plain would be a downgrade (pairing.go).
+		// Say which cause, as this line is what a support bundle shows.
+		if creds.tlsConf == nil {
+			return false, fmt.Errorf("CA file unusable — not dialling plain; hold the action button 7s to pair")
+		}
 		return false, fmt.Errorf("CA installed but %s advertises no tls_port — not dialling plain; hold the action button 7s to pair", server.Addr)
 	}
 
