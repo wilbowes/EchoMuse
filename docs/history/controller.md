@@ -323,6 +323,14 @@ Note this makes turns end in **milliseconds**, so the ring needs an explicit
 `ack_anim` cue or it flashes and reads as a glitch; it previously stayed lit
 only because the turn was hung.
 
+- **2026-12-20, HA sends `RUN_END` with the TTS URL, before playback.** On
+  HA 2026.12.2 (dev add-on, 15LE) every run ended at TTS start (`type=2` in
+  the same millisecond as `TTS starting`), so a barge or a `start_conversation`
+  during playback has no live run to race: a stale-`RUN_END` race needs a
+  cancel and a new run within milliseconds while HA is still before TTS. Why
+  #1393 (any `RUN_END` after `RUN_START` ends the turn) could not be benched
+  and was held (Wil 2026-12-20).
+
 **A `RUN_END` after `STT_END` and before `INTENT_END` is HA cancelling its own
 run, and it ends the turn (#506, 2026-10-12).** `ask_question`, `announce` and
 `start_conversation` all open with `_cancel_running_pipeline()` (read in HA
@@ -1897,6 +1905,12 @@ pushed image and no mark is still reported, as "did not complete".
 connection is a rollback only if the kernel has NOT been up since before the
 restart was asked for; otherwise it never restarted, and the mark is left so
 the trial still applies when it does.
+
+- **2026-12-20, the boot-header read `settle_on_connect` makes (#1395) works on
+  both bases:** `busybox dd if=/dev/block/mmcblk0p10 bs=2048 count=1 | busybox
+  base64` returned the full block on 15LE (emOS 32-bit) and C95 (64-bit). C95
+  has no `/data/emos/boot-good.img`, so a failed trial there has nothing to
+  restore (init then stays up, by design).
 
 **Run on hardware 2026-10-02**, C95 (amonet 1, 64-bit) and 15LE (amonet 2,
 32-bit): 0.9 to a test build on both, partition md5 equal to the image sent
