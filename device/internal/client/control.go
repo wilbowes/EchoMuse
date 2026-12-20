@@ -1378,11 +1378,20 @@ func capabilities() []string {
 	// this side knows: the first period written to ALSA is the instant the
 	// barge-in threshold keys off and the level tap the meter ring renders is
 	// read. Old controllers ignore the message and keep estimating.
-	caps := []string{"speaker", "leds", "led_anim", "buttons",
+	caps := []string{"speaker", "buttons",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "ble_connect"}
+		"wake_word_off", "sendspin", "playback_start"}
+	// A board with no LED ring (rook: a screen) offers no ring controls, and
+	// one with no HCI node the firmware drives offers no BLE proxy. Every
+	// board before rook states both, so they announce exactly as before.
+	if l := board.CurrentLayout(); l.Ring {
+		caps = append(caps, "leds", "led_anim", "identify_ring")
+	}
+	if board.CurrentLayout().HCI != "" {
+		caps = append(caps, "ble_connect")
+	}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}
