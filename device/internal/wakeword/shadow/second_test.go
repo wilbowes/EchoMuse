@@ -26,8 +26,8 @@ func (f *twoWords) ClassifySecond([]float32) (float32, error) {
 func (f *twoWords) set2(s float32) { f.mu2.Lock(); f.score2 = s; f.mu2.Unlock() }
 
 type crossing struct {
-	word         int
-	score, bar   float32
+	word       int
+	score, bar float32
 }
 
 func twoWordScorer(t *testing.T, inf *twoWords, bar1, bar2 float32) (*Scorer, chan crossing) {

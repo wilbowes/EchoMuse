@@ -1,8 +1,6 @@
 """The second wake word (#112), controller side: keys, bar, install, naming."""
 from types import SimpleNamespace
 
-import pytest
-
 import em_db
 import em_device
 import em_listen

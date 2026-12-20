@@ -67,7 +67,7 @@ func TestLocalModeSendsOnlyTheOpenSessionsAudio(t *testing.T) {
 	var s sent
 	now := time.Now()
 	at := pushFrames(d, &s, ListenLocal, now, 10)
-	id, ok := d.OpenListen(at.Add(-80 * time.Millisecond), 0)
+	id, ok := d.OpenListen(at.Add(-80*time.Millisecond), 0)
 	if !ok || id == 0 {
 		t.Fatalf("OpenListen in private listening = (%d, %v); want a session", id, ok)
 	}
