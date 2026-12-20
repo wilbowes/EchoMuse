@@ -224,10 +224,11 @@ def test_the_unarmed_run_end_path_is_still_there():
     setup dialog for the life of the feature. The barrier is armed only by an
     abort, so this path must survive untouched.
     """
-    assert re.search(r"if not self\._run_started:", ESPHOME_SRC), (
-        "the RUN_END-without-RUN_START discriminator is gone"
-    )
-    assert "self._ha_never_started = True" in ESPHOME_SRC
+    from test_run_end_after_stt import ET, satellite, send
+    s = satellite()
+    send(s, ET.VOICE_ASSISTANT_RUN_END)
+    assert s._ha_never_started and s._run_finished
+    assert s._ha_vad_end.is_set() and s._tts_event.is_set()
 
 
 def _turn_body() -> str:
@@ -327,13 +328,15 @@ def test_a_genuinely_finished_run_is_not_aborted():
     or every ordinary turn ends by aborting a pipeline that already
     completed and arming a barrier the next turn does not need.
     """
-    assert ESPHOME_SRC.count("self._run_finished = True") >= 3, (
-        "expected the flag set by end_ha_run plus both terminal RUN_END "
-        "branches"
-    )
-    never_started = ESPHOME_SRC[ESPHOME_SRC.index("self._ha_never_started = True"):][:200]
-    assert "self._run_finished = True" in never_started, \
-        "a run HA ended without starting is finished, not live"
+    from test_run_end_after_stt import ET, satellite, send, up_to_stt_end
+    s = satellite()
+    up_to_stt_end(s)
+    send(s, ET.VOICE_ASSISTANT_INTENT_END)
+    send(s, ET.VOICE_ASSISTANT_RUN_END)
+    assert s._run_finished, "an ordinary turn would abort a completed run"
+    s = satellite()
+    send(s, ET.VOICE_ASSISTANT_RUN_END)
+    assert s._run_finished, "a run HA ended without starting is finished, not live"
 
 
 def test_the_flag_resets_per_turn():

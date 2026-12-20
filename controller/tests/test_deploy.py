@@ -1497,9 +1497,8 @@ def test_a_run_ha_never_started_ends_the_turn():
     The discriminator is RUN_START, not timing. Measured on hardware, a
     genuine run is RUN_START (2ms before STT_START) … RUN_END (last, after
     TTS_END); an interception is RUN_END alone. So a RUN_END with no
-    RUN_START cannot be the premature/duplicate RUN_END the other branch
-    exists for, because that one arrives MID-turn and a mid-turn RUN_END
-    follows the RUN_START that opened it.
+    RUN_START is the interception, and one after it is that run ending
+    (em_runend; tests/test_runend.py).
 
     Also: the outcome is `pipeline_refused`, not `no_speech`. The audio was
     captured and streamed into a run that had already closed, and the outcome
@@ -1519,18 +1518,9 @@ def test_a_run_ha_never_started_ends_the_turn():
     handler = re.search(
         r"VOICE_ASSISTANT_RUN_END:(.*?)elif event_type", src, re.S)
     assert handler, "RUN_END handler not found"
-    body = handler.group(1)
-
-    assert "if not self._run_started:" in body, (
-        "RUN_END must check whether a RUN_START was ever seen before "
-        "treating itself as terminal")
-
-    # The premature/duplicate branch must stay gated on INTENT_END — acting
-    # on a mid-turn RUN_END would cut genuine turns short.
-    premature = body.split("if not self._run_started:")[1]
-    assert "self._intent_ended or self._turn_cancelled" in premature, (
-        "a RUN_END that DID follow a RUN_START must stay non-terminal until "
-        "INTENT_END — this is the guard against cutting genuine turns")
+    assert "em_runend.decide(" in handler.group(1), (
+        "the RUN_END handler must classify through em_runend, whose every "
+        "sequence is tested as a table in tests/test_runend.py")
 
 
 def test_entity_names_do_not_repeat_the_device_label():
