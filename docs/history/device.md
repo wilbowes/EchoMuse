@@ -816,6 +816,25 @@ push and every connect.
   clean (so possibly HA's STT). +120 ms would have cleaned all seven without
   losing a first word, but the offline set says shifting does not help:
   decide on a real-voice set judged with HA's own STT.
+- **2026-12-20, real voice: the stock Hey Mycroft templates end the word
+  ~260 ms early; snap-to-pause decided (Wil).** Wil, Yeti Nano at ~1 m, 10x
+  "Hey Mycroft, (command)" + 10x "Hey Verona, (command)", truth = start of the comma
+  pause; the Echo's pipeline offline (oWW crossing 0.5, 2 s ring, reference
+  DTW). Mycroft with the shipped Piper x32 templates: median -260 ms, 8/10
+  more than 150 ms early (fixed lead: -295 ms, so not a regression); Verona
+  (forge-stamped) +35 ms, 8/9 within 80 ms. Not the window: extending the
+  ring 80-240 ms past the crossing changed nothing. Not the -35 dB trim (it
+  removes 0 ms from the real takes). Templates from Kokoro run-on clips were
+  worse (-375 ms); leave-one-out templates from Wil's own takes -75 ms (test
+  only, not shippable). So synthetic "-croft" is shorter than a real one.
+  Snap: wait 300 ms after the crossing and start at a >= 200 ms pause (every
+  10 ms frame below the ring's p98 - 25 dB) found after the DTW end, else the
+  DTW end: paused Mycroft -260 -> +25 ms (9/10 within 80); Kokoro run-on
+  unchanged (66/87, none late; 150 ms pauses gave one late snap that would cut
+  the first command word). This revives 12-10's silence-first WITH lookahead
+  (it added nothing decided at the crossing). Next: per-Echo offset learned
+  from wake scraps in transcripts. One speaker; run-on set synthetic.
+  Data: em-diag/wake-end-mycroft-2026-12-17/yeti/RESULTS.md.
 
 - **A crossing inside an open session is words, not a wake** — `Gate.Open`
   refuses and `onWakeCrossing` drops it.
@@ -878,6 +897,11 @@ push and every connect.
   Ruled out the same night: cutting the reply's 175Hz voicing peak by 6dB
   (same story text, no gain), and the centre mic is the wrong one to score:
   offline the edge mic facing the talker scored about twice its recall.
+- **2026-12-20, voice barge over a long LLM reply missed (15LE, dev add-on,
+  house HA 2026.12.2).** Reply-window wake peak 0.16 under the 0.25 bar for
+  950 frames (76 s); radar-TTS barges 0/2, a person 1 of several. Same
+  weakness as the 11-06 barge record (centre mic 9-35%); not attributed to
+  that bench firmware (no A/B run).
 
 ## On-device wake word (shadow mode)
 
