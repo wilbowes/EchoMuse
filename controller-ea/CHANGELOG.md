@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.29.0-ea.3 (Early Access)
+
+**Festive mode turns the idle ring into a slow, dim red and green chase.** It's off by default: switch it on under Ring, for the whole fleet or one Echo. This release also fixes an Echo that could stop hearing its wake word after a long time up, and a voice turn that could hang when Home Assistant cancelled it. Pair with firmware v2.21.0-ea.3, which this controller offers, and emOS emos-v0.12.
+
+**No database changes since 2.28.0.**
+
+### Improved
+
+- **Festive mode** (Ring section): while the Echo is idle the ring shows a slow chase of dim red and green. Mute, volume and link rings still show over it. It works with any firmware (#1381).
+
+### Fixed
+
+- **An Echo could stop hearing its wake word for good** after enough microphone read errors, while still showing as listening. It now reopens the microphone (#1396).
+- **A voice turn hung for up to 30 s when Home Assistant cancelled it mid-command**, for example to play an announcement. It now ends straight away (#1390).
+- **One dashboard tab left open on a sleeping phone could freeze voice turns on every Echo.** A tab that stops reading is now dropped after 2 s (#1392).
+- **After the controller restarted or the link dropped mid-turn, a button or follow-up turn could keep streaming** on an Echo set to listen privately. The Echo now stops it (#1397).
+- **Deploy all could flash an older release over an Echo running newer firmware**, although the dialog said it would leave it alone. A downgrade now needs to be forced (#1394).
+- **An emOS update could make an untested image the known-good one** if the link dropped between writing it and the restart. The update now stays on trial until the Echo restarts into it (#1395).
+- **An Echo with a certificate file it cannot read now refuses to connect, rather than connecting without encryption.** Hold the action button for 7 s to pair it again (#1399).
+- The media player plays only http and https URLs (#1398).
+
+### Known issues
+
+- With Hey Mycroft, the end of the wake word can still reach speech-to-text in front of the command (#1173).
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+- Both 3.5 mm jack channels can be silent on emOS (#999).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track.
+- A Sendspin stream that Music Assistant starts within a moment of the Echo connecting can lose its first two seconds.
+- A turn is occasionally logged as empty although its recording holds clear speech (#815).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Thanks
+
+@MikeFez (#1390); @DaSonOfPoseidon (#1205, #1372, #1384, #1385, #1387, #1388) and @Seyamalam (#1364) for the code checks and tests behind this release.
+
 ## 2.29.0-ea.2 (Early Access)
 
 **Sendspin music no longer turns to noise 15–30 seconds into a track.** With firmware v2.21.0-ea.1 the Echo misread Music Assistant's Opus audio once it was sent more than about 17 seconds ahead, which Music Assistant does on most tracks (#1376). Pair with firmware v2.21.0-ea.2, which this controller offers, and emOS emos-v0.12. Nothing else has changed since 2.29.0-ea.1.
