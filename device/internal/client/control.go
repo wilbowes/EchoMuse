@@ -1381,8 +1381,8 @@ func capabilities() []string {
 	//
 	// "wake_word_2": this firmware scores a second wake word (owwModel2,
 	// owwThreshold2) on the same features and names the model that fired on
-	// oww_wake (#112). Without it the controller sends one word and the
-	// dashboard disables the second picker with the reason.
+	// oww_wake (#112). Without it the dashboard offers no second word (unless
+	// the controller scores the wake word) and says the firmware needs updating.
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
