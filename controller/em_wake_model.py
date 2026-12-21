@@ -53,7 +53,8 @@ def trim_raw_buffer(model):
     return model
 
 
-async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool):
+async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool,
+                             name2: str = ""):
     """Return the device's wake model, reusing the cached one when the wake word
     and speex setting are unchanged, else building a fresh one and replacing any
     previous entry for this device (#512).
@@ -61,10 +62,14 @@ async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool)
     A cache hit is reset() so a reused model is indistinguishable from a fresh
     build; a miss is a freshly constructed model (already noise-seeded), so it
     is NOT reset. Either way the caller's WarmupGate stays un-warmed, which is
-    correct for both."""
+    correct for both.
+
+    `name2` is a second wake word (#112), scored by the same openwakeword
+    Model over the same features; "" (or the same model) is one word."""
     loop = asyncio.get_event_loop()
+    names = [name] + ([name2] if name2 and name2 != name else [])
     cached = em_state.oww_models.get(device.device_id)
-    if cached is not None and cached[0] == name and cached[1] == speex:
+    if cached is not None and cached[0] == "|".join(names) and cached[1] == speex:
         model = cached[2]
         await reset_model(model)
         trim_raw_buffer(model)
@@ -72,11 +77,11 @@ async def acquire_wake_model(device: "em_device.Device", name: str, speex: bool)
     model = await loop.run_in_executor(
         None,
         lambda: trim_raw_buffer(em_oww_models.model_class()(
-            wakeword_models=[name],
+            wakeword_models=names,
             enable_speex_noise_suppression=speex,
         )),
     )
-    em_state.oww_models[device.device_id] = (name, speex, model)
+    em_state.oww_models[device.device_id] = ("|".join(names), speex, model)
     em_state.live_oww_models.add(model)
     return model
 
@@ -96,3 +101,16 @@ async def acquire_barge_model(device: "em_device.Device", name: str):
     em_state.oww_barge_models[device.device_id] = (name, model)
     em_state.live_oww_models.add(model)
     return model
+
+
+def pick_word(prediction: dict, key1: str, key2: str, score1: float, bar1: float,
+              bar2: float) -> tuple[float, float, str]:
+    """(score, bar, key) of the wake word to act on this chunk (#112): the
+    second when it clears its own bar and is further over it than the first
+    is over its; else the first. key2 "" is one word."""
+    if not key2 or key2 == key1:
+        return score1, bar1, key1
+    score = em_oww_models.scalar_score(prediction.get(key2, 0.0))
+    if score >= bar2 and (score1 < bar1 or score - bar2 > score1 - bar1):
+        return score, bar2, key2
+    return score1, bar1, key1

@@ -1378,7 +1378,12 @@ func capabilities() []string {
 	// this side knows: the first period written to ALSA is the instant the
 	// barge-in threshold keys off and the level tap the meter ring renders is
 	// read. Old controllers ignore the message and keep estimating.
-	caps := []string{"speaker", "leds", "led_anim", "buttons",
+	//
+	// "wake_word_2": this firmware scores a second wake word (owwModel2,
+	// owwThreshold2) on the same features and names the model that fired on
+	// oww_wake (#112). Without it the dashboard offers no second word (unless
+	// the controller scores the wake word) and says the firmware needs updating.
+	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing",
@@ -1585,7 +1590,7 @@ func (c *ControlClient) SendOwwShadowCross(score float32, ageMs int64) {
 //
 // level is how loud the wake word was here (wakelevel.go), nil if its frames
 // had already left the ring; the controller logs it with the capture time.
-func (c *ControlClient) SendOwwWake(score, threshold float32, capturedAt time.Time,
+func (c *ControlClient) SendOwwWake(model string, score, threshold float32, capturedAt time.Time,
 	session uint32, floor float64, barge bool, level *WakeLevel) {
 	msg := map[string]interface{}{
 		"type":         "oww_wake",
@@ -1593,6 +1598,11 @@ func (c *ControlClient) SendOwwWake(score, threshold float32, capturedAt time.Ti
 		"threshold":    threshold,
 		"ageMs":        time.Since(capturedAt).Milliseconds(),
 		"capturedMono": MonoMs(capturedAt),
+	}
+	// Which wake word fired (#112, capability wake_word_2): the model as the
+	// config named it, so the controller sends HA that word's phrase.
+	if model != "" {
+		msg["model"] = model
 	}
 	if session != 0 {
 		msg["session"] = session

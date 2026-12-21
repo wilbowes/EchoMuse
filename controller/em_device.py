@@ -182,6 +182,8 @@ class Device:
         # without requiring a device reconnect.
         self.oww_threshold: float = OWW_THRESHOLD
         self.oww_model:     str   = f"{OWW_MODEL}_v0.1"
+        self.oww_model2: str = ""                  # second wake word (#112); "" = one
+        self.oww_threshold2: float = OWW_THRESHOLD
         # Multi-device wake arbitration window (ms, 0 = off). Only
         # consulted when 2+ devices are connected — a solo fleet never
         # pays the latency.
@@ -978,6 +980,22 @@ class Device:
     async def identify(self):
         """Ask the Echo to take its whole ring for 30s (identify_ring, #860)."""
         await self.send_control({"type": "identify"})
+
+    def wake_model(self, reported: str | None) -> str:
+        """The model a wake was for: the one the Echo named (`oww_wake.model`,
+        firmware with wake_word_2) when it is the second word, else the first.
+        Old firmware names none, and has only the first."""
+        if reported and self.oww_model2 and reported == self.oww_model2:
+            return self.oww_model2
+        return self.oww_model
+
+    def mirror_wake_words(self, config: dict) -> None:
+        """The controller-side copies of the wake words the Echo was sent:
+        what the controller-side wake path scores, and what a wake names."""
+        self.oww_threshold  = float(config.get("owwThreshold", OWW_THRESHOLD))
+        self.oww_model      = config.get("owwModel", f"{OWW_MODEL}_v0.1")
+        self.oww_model2     = (config.get("owwModel2") or "").strip()
+        self.oww_threshold2 = float(config.get("owwThreshold2", self.oww_threshold))
 
     async def push_config(self, **kwargs):
         await self.send_control({"type": "config", **kwargs})

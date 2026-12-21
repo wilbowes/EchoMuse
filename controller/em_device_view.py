@@ -294,14 +294,13 @@ def merge_device(row, boot: dict | None = None) -> dict:
         "androidUserspace": getattr(live, "android_userspace", True) if live else True,
         # Gates the tap-as-event toggle — see em_button.decide.
         "buttonHoldCapable": getattr(live, "button_hold_capable", False) if live else False,
-        # Whether the device found its ambient light sensor. Reported so the
-        # dashboard can tell "no sensor" apart from "sensor present, no reading
-        # yet" — which is the question #90 had to be answered by hand, because
-        # nothing on screen showed the lux value at all and the only way to
-        # check was a support bundle.
+        # Whether the device found its ambient light sensor, so "no sensor" and
+        # "no reading yet" differ (#90: nothing on screen showed the lux value
+        # and the only way to check was a support bundle).
         "ambientLightCapable":
             "ambient_light" in (getattr(live, "capabilities", []) or []) if live else False,
         "sshCapable": "ssh" in (getattr(live, "capabilities", []) or []) if live else False,
+        "wakeWord2Capable": "wake_word_2" in (getattr(live, "capabilities", []) or []) if live else False,
         # WiFi change state (survives the reconnect a change causes)
         "wifi":             wifi_state(device_id),
         # The emOS image it runs (schema v30), and whether the newest release

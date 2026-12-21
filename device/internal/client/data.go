@@ -264,6 +264,8 @@ type DataClient struct {
 	// there instead of the fixed listen.WakeLead; nil without templates for
 	// the model. Swapped by SetWakeEnd from the config goroutine.
 	wakeEnd atomic.Pointer[wakeend.Finder]
+	// wakeEnd2 is the second wake word's (#112): its templates are its own.
+	wakeEnd2 atomic.Pointer[wakeend.Finder]
 	// wakeLevels holds the wake stream's recent frame levels, for the level
 	// sent on oww_wake (wakelevel.go).
 	wakeLevels  levelRing
@@ -631,12 +633,16 @@ func (d *DataClient) OnListenEnd(cb func(listen.End)) { d.onListenEnd = cb }
 // search runs here, on the scorer's goroutine and outside the gate's lock,
 // before the session exists. Without one, or when it has no answer, the fixed
 // WakeLead.
-func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool) {
+func (d *DataClient) OpenListen(crossAt time.Time, word int) (session uint32, ok bool) {
 	if d.ListenState() != ListenLocal {
 		return 0, false
 	}
 	lead, how := listen.WakeLead, "fixed"
-	if f := d.wakeEnd.Load(); f != nil {
+	finder := d.wakeEnd.Load()
+	if word == 1 {
+		finder = d.wakeEnd2.Load()
+	}
+	if f := finder; f != nil {
 		l, cost, found := f.Lead(d.listenGate.Recent(crossAt))
 		if found {
 			lead, how = l, "found"
@@ -658,6 +664,13 @@ func (d *DataClient) OpenListen(crossAt time.Time) (session uint32, ok bool) {
 // current wake word model, closing the one it replaces.
 func (d *DataClient) SetWakeEnd(f *wakeend.Finder) {
 	if old := d.wakeEnd.Swap(f); old != nil && old != f {
+		old.Close()
+	}
+}
+
+// SetWakeEnd2 is SetWakeEnd for the second wake word (#112).
+func (d *DataClient) SetWakeEnd2(f *wakeend.Finder) {
+	if old := d.wakeEnd2.Swap(f); old != nil && old != f {
 		old.Close()
 	}
 }

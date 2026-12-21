@@ -193,22 +193,46 @@ async def wake_word_listener(device: em_device.Device):
             await _stream_listen(device)
 
 
+def _wake_key(device, dev_wake, source: str, model_key: str) -> str:
+    """The prediction key of the word that woke: the Echo's own wake names its
+    word (#112); a controller-scored wake is the model it scored."""
+    if source == "device" and dev_wake is not None:
+        return em_oww_models.prediction_key(device.wake_model(dev_wake.get("model")))
+    return model_key
+
+
+def _keys(name: str, name2: str) -> tuple[str, str]:
+    """Prediction keys of the two wake words; "" for no second (#112)."""
+    return em_oww_models.prediction_key(name), (em_oww_models.prediction_key(name2) if name2 else "")
+
+
+def _bars(device, ringing: bool) -> tuple[float, float]:
+    """Each word's bar for this chunk: lowered to bargeInThreshold while our
+    own speaker plays (a reply, or a ringing alarm) and barge-in is on."""
+    lowered = device.barge_in_enabled and (em_player.is_playing(device.device_id) or ringing)
+    if not lowered:
+        return device.oww_threshold, device.oww_threshold2
+    return (min(device.oww_threshold, device.barge_threshold),
+            min(device.oww_threshold2, device.barge_threshold))
+
+
 async def _stream_listen(device: em_device.Device):
     loop = asyncio.get_event_loop()
 
     current_model_name = device.oww_model
+    current_model2     = device.oww_model2  # second wake word (#112), "" = one
     current_speex_ns    = device.oww_speex_ns
     log.info(
-        f"[{device.device_id}] OWW: loading model {current_model_name} "
-        f"(speex_ns={current_speex_ns})"
+        f"[{device.device_id}] OWW: loading model {current_model_name}"
+        f"{' + ' + current_model2 if current_model2 else ''} (speex_ns={current_speex_ns})"
     )
     # Reused across reconnects via the module cache (#512): a fresh Device is
     # created per connection, so building on the Device leaked a model per
     # reconnect. A cache hit is reset() to match a fresh build.
-    model = await em_wake_model.acquire_wake_model(device, current_model_name, current_speex_ns)
+    model = await em_wake_model.acquire_wake_model(device, current_model_name, current_speex_ns, current_model2)
     # NB: for custom models owwModel is a file path but openwakeword keys
     # the prediction dict by the filename stem — never score by the raw name.
-    model_key = em_oww_models.prediction_key(current_model_name)
+    model_key, model_key2 = _keys(current_model_name, current_model2)
 
     # The Echo may have gone private, or still be waiting to report, while the
     # model loaded: never send mic_start into that (em_listen.awaiting_report).
@@ -244,8 +268,9 @@ async def _stream_listen(device: em_device.Device):
             if device.private_listening:
                 # The Echo now listens privately; wake_word_listener switches.
                 return
-            if device.oww_model != current_model_name or device.oww_speex_ns != current_speex_ns:
-                new_name  = device.oww_model
+            if (device.oww_model != current_model_name or device.oww_speex_ns != current_speex_ns
+                    or device.oww_model2 != current_model2):
+                new_name, new_name2 = device.oww_model, device.oww_model2
                 new_speex = device.oww_speex_ns
                 log.info(
                     f"[{device.device_id}] OWW: reloading model "
@@ -256,11 +281,11 @@ async def _stream_listen(device: em_device.Device):
                     # Replaces this device's cached model (dropping the old
                     # one), so a changed wake word does not accumulate models.
                     new_model = await em_wake_model.acquire_wake_model(
-                        device, new_name, new_speex
+                        device, new_name, new_speex, new_name2
                     )
                     model             = new_model
-                    model_key         = em_oww_models.prediction_key(new_name)
-                    current_model_name = new_name
+                    model_key, model_key2 = _keys(new_name, new_name2)
+                    current_model_name, current_model2 = new_name, new_name2
                     current_speex_ns  = new_speex
                     buf.clear()
                     # A new model is noise-seeded exactly like a reset one.
@@ -272,7 +297,7 @@ async def _stream_listen(device: em_device.Device):
                         f"(speex_ns={new_speex}): {e} "
                         f"— reverting to {current_model_name} (speex_ns={current_speex_ns})"
                     )
-                    device.oww_model     = current_model_name
+                    device.oww_model, device.oww_model2 = current_model_name, current_model2
                     device.oww_speex_ns  = current_speex_ns
             try:
                 payload = await asyncio.wait_for(
@@ -501,16 +526,14 @@ async def _stream_listen(device: em_device.Device):
                 # against the (lower) barge threshold while a media
                 # session plays, but only when barge-in is enabled: that's
                 # the user's opt-in to trusting AEC not to self-trigger.
-                eff_threshold = device.oww_threshold
-                if device.barge_in_enabled and em_player.is_playing(device.device_id):
-                    eff_threshold = min(eff_threshold, device.barge_threshold)
                 # A ringing alarm is our own speaker output too, and louder at
                 # the mic than the person trying to dismiss it. Same opt-in as
                 # above: bargeInEnabled is the user's statement that they trust
                 # AEC here. Without it the ring stays dismissable by button and
                 # by HA — old behaviour, not a wrong answer.
-                if device.barge_in_enabled and ringing:
-                    eff_threshold = min(eff_threshold, device.barge_threshold)
+                eff_threshold, eff2 = _bars(device, ringing)
+                score, eff_threshold, fired_key = em_wake_model.pick_word(  # second word (#112)
+                    prediction, model_key, model_key2, score, eff_threshold, eff2)
 
                 if trusted and 0.05 < score < eff_threshold:
                     device.oww_near_misses += 1
@@ -610,7 +633,7 @@ async def _stream_listen(device: em_device.Device):
                             eff_threshold = dev_wake["threshold"]
                     log.info(
                         f"[{device.device_id}] Wake word detected "
-                        f"(source={source}, score={score:.3f}, "
+                        f"(source={source}, word={_wake_key(device, dev_wake, source, fired_key)}, score={score:.3f}, "
                         f"threshold={eff_threshold:.3f}, "
                         f"rms={rms:.4f}, floor={device.noise_floor:.4f}"
                         + (f", scored {(loop.time() - arrived) * 1000:.0f}ms "
@@ -620,7 +643,7 @@ async def _stream_listen(device: em_device.Device):
                     )
                     em_dbwriter.submit(db.log_device,
                         device.device_id, "info", "device",
-                        f"Wake word detected (score={score:.3f}, {source})"
+                        f"Wake word detected ({_wake_key(device, dev_wake, source, fired_key)}, score={score:.3f}, {source})"
                     )
                     if em_alarm.ringing_devices():
                         # Silence the ring now rather than at turn start: the
@@ -676,7 +699,7 @@ async def _stream_listen(device: em_device.Device):
                             dev_wake["at"] if source == "device" else em_shadow.now()
                         )
                         device.last_wake = {
-                            "model":       model_key,
+                            "model":       _wake_key(device, dev_wake, source, fired_key),
                             "score":       round(float(score), 4),
                             # The EFFECTIVE threshold this wake actually cleared,
                             # not the nominal one. During playback with barge-in

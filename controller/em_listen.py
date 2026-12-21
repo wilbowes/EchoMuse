@@ -572,5 +572,7 @@ def parse_wake(msg: dict, arrived: float) -> dict | None:
         "level":     _num("level"),
         "peak":      _num("peak"),
         "barge":     bool(msg.get("barge")),
+        # Which wake word fired (#112, wake_word_2); "" from older firmware.
+        "model":     str(msg.get("model") or ""),
         "arrived":   arrived,
     }

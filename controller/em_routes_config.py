@@ -77,6 +77,8 @@ async def _post_global_config(request: web.Request) -> web.Response:
         return em_http.error("bad_console_timeout", err, 400)
     if (bad := em_config_types.problems(config, stored)):
         return em_http.error("bad_config_value", "; ".join(bad), 400)
+    if (err := em_device_config.validate_wake_words(config, stored)):
+        return em_http.error("bad_wake_words", err, 400)
     endpoints_before = stored.get("controllerEndpoints") or []
     if "controllerEndpoints" in config:
         eps, err = em_endpoints.normalise(

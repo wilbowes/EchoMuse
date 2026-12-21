@@ -158,7 +158,7 @@ func TestCrossingFiresOncePerUtterance(t *testing.T) {
 		crosses []float32
 	)
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(score, _ float32, at time.Time) {
+	s := NewScorer(inf, 0.5, func(_ int, score, _ float32, at time.Time) {
 		mu.Lock()
 		crosses = append(crosses, score)
 		mu.Unlock()
@@ -200,7 +200,7 @@ func TestBelowThresholdDoesNotCross(t *testing.T) {
 	var fired int
 	var mu sync.Mutex
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		fired++
 		mu.Unlock()
@@ -323,7 +323,7 @@ func TestBargeThresholdAppliesOnlyWhileSpeaking(t *testing.T) {
 	var crosses int
 
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -371,7 +371,7 @@ func TestBargeThresholdIgnoredWhenUnset(t *testing.T) {
 	inf := &fakeInferer{}
 	var fired int
 	var mu sync.Mutex
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		fired++
 		mu.Unlock()
@@ -395,7 +395,7 @@ func TestBargeThresholdNeverRaisesTheBar(t *testing.T) {
 	inf := &fakeInferer{}
 	var fired int
 	var mu sync.Mutex
-	s := NewScorer(inf, 0.3, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.3, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		fired++
 		mu.Unlock()
@@ -479,7 +479,7 @@ func TestCrossingReportsTheThresholdItCleared(t *testing.T) {
 	var got []float32
 
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(_, threshold float32, _ time.Time) {
+	s := NewScorer(inf, 0.5, func(_ int, _, threshold float32, _ time.Time) {
 		mu.Lock()
 		got = append(got, threshold)
 		mu.Unlock()
@@ -537,7 +537,7 @@ func TestCrossingReportsTheThresholdItCleared(t *testing.T) {
 // on-device scoring active AND the model changed.
 func TestCloseDuringPushDoesNotPanic(t *testing.T) {
 	for i := 0; i < 50; i++ {
-		s := NewScorer(&fakeInferer{score: 0.1}, 0.5, func(float32, float32, time.Time) {})
+		s := NewScorer(&fakeInferer{score: 0.1}, 0.5, func(int, float32, float32, time.Time) {})
 
 		var wg sync.WaitGroup
 		wg.Add(1)
@@ -563,7 +563,7 @@ func TestBargeBarNeedsTwoConsecutiveFrames(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -601,7 +601,7 @@ func TestBargeBarNeedsTwoConsecutiveFrames(t *testing.T) {
 func TestBargeBarFiresOnOneFrameAtTheWakeBar(t *testing.T) {
 	got := make(chan time.Time, 4)
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	s := NewScorer(inf, 0.5, func(_ int, _, _ float32, at time.Time) { got <- at })
 	defer s.Close()
 	s.SetBargeThreshold(0.25, func() bool { return true })
 	inf.set(0.0, 0)
@@ -643,7 +643,7 @@ func TestLowWakeThresholdKeepsThePairRuleDuringAReply(t *testing.T) {
 	speaker, reply := true, true
 	inf := &fakeInferer{}
 	open := func(wake float32) *Scorer {
-		s := NewScorer(inf, wake, func(float32, float32, time.Time) {
+		s := NewScorer(inf, wake, func(int, float32, float32, time.Time) {
 			mu.Lock()
 			crosses++
 			mu.Unlock()
@@ -723,7 +723,7 @@ func TestMinFramesKeepsTheBargeBarAtTwoFrames(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -759,7 +759,7 @@ func TestNormalBarStillFiresOnOneFrame(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -783,7 +783,7 @@ func TestNormalBarMinFramesNeedsConsecutiveFrames(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -817,7 +817,7 @@ func TestNormalBarMinFramesCountsToN(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -846,7 +846,7 @@ func TestNormalBarMinFramesCountsToN(t *testing.T) {
 func TestNormalBarMinFramesDatesFromTheFirstFrame(t *testing.T) {
 	got := make(chan time.Time, 1)
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	s := NewScorer(inf, 0.5, func(_ int, _, _ float32, at time.Time) { got <- at })
 	defer s.Close()
 	s.SetMinFrames(2)
 	inf.set(0.0, 0)
@@ -872,7 +872,7 @@ func TestMinFramesIsCapped(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -897,7 +897,7 @@ func TestMinFramesDoesNotChangeTheBargeBar(t *testing.T) {
 	var mu sync.Mutex
 	var crosses int
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(float32, float32, time.Time) {
+	s := NewScorer(inf, 0.5, func(int, float32, float32, time.Time) {
 		mu.Lock()
 		crosses++
 		mu.Unlock()
@@ -924,7 +924,7 @@ func TestMinFramesDoesNotChangeTheBargeBar(t *testing.T) {
 func TestCrossingReportsCaptureTime(t *testing.T) {
 	got := make(chan time.Time, 1)
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	s := NewScorer(inf, 0.5, func(_ int, _, _ float32, at time.Time) { got <- at })
 	defer s.Close()
 	inf.set(0.0, 0)
 	pushAll(t, s, wakeword.FeatWindow+1)
@@ -948,7 +948,7 @@ func TestCrossingReportsCaptureTime(t *testing.T) {
 func TestBargeCrossingIsDatedFromItsFirstFrame(t *testing.T) {
 	got := make(chan time.Time, 1)
 	inf := &fakeInferer{}
-	s := NewScorer(inf, 0.5, func(_, _ float32, at time.Time) { got <- at })
+	s := NewScorer(inf, 0.5, func(_ int, _, _ float32, at time.Time) { got <- at })
 	defer s.Close()
 	s.SetBargeThreshold(0.25, func() bool { return true })
 	inf.set(0.0, 0)

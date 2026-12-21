@@ -47,6 +47,8 @@ KINDS: dict[str, str] = {
     "vadSilenceMs": INT,
     "owwThreshold": FLOAT,
     "owwModel": STR,
+    "owwModel2": STR,
+    "owwThreshold2": FLOAT,
     "owwOnDevice": STR,
     "owwMinFrames": INT,
     "sshEnabled": BOOL,

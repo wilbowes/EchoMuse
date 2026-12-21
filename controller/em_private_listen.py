@@ -125,20 +125,21 @@ async def _private_wake_turn(device: em_device.Device, ev: dict) -> None:
         # The controller cannot measure the floor from a stream it does not
         # get; the Echo tracks it the same way and sends it with the wake.
         device.noise_floor = float(ev["floor"])
+    word = em_oww_models.prediction_key(device.wake_model(ev.get("model")))  # which of two (#112)
     log.info(
-        f"[{device.device_id}] Wake word detected (source=device, private, "
+        f"[{device.device_id}] Wake word detected (source=device, private, word={word}, "
         f"session={session}, score={score:.3f}, threshold={threshold:.3f}, "
         f"floor={device.noise_floor:.4f})"
     )
     em_dbwriter.submit(db.log_device, device.device_id, "info", "device",
-                  f"Wake word detected (score={score:.3f}, device)")
+                  f"Wake word detected ({word}, score={score:.3f}, device)")
     device.cancel_event.clear()
     if em_alarm.ringing_devices():
         # After the clear: the hold sets this event to cut the burst short.
         await em_alarm.hold_alarms()
     device.last_wake_mono = em_shadow.now() - age_s
     device.last_wake = {
-        "model":       em_oww_models.prediction_key(device.oww_model),
+        "model":       word,
         "score":       round(float(score), 4),
         "threshold":   round(float(threshold), 4),
         "noise_floor": round(device.noise_floor, 5),
@@ -244,7 +245,7 @@ async def _private_barge(device: em_device.Device, ev: dict) -> None:
     if ev["floor"] is not None:
         device.noise_floor = float(ev["floor"])
     device.last_wake = {
-        "model":       em_oww_models.prediction_key(device.oww_model),
+        "model":       em_oww_models.prediction_key(device.wake_model(ev.get("model"))),
         "score":       round(float(score), 4),
         "threshold":   float(threshold),
         "noise_floor": round(device.noise_floor, 5),

@@ -112,6 +112,7 @@ import em_wake_listen
 import em_button_events
 import em_planes
 import em_control_handlers
+import em_wake_bar
 
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s — %(message)s"
 
@@ -480,9 +481,9 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         config = await loop.run_in_executor(
             None, db.get_effective_device_config, device_id
         )
-        # A stored value of the wrong type fails the device's whole decode and
-        # the conversions below; dropped, it reads as absent at both ends.
-        config, bad_keys = em_config_types.drop_invalid(config)
+        # A wrong-typed stored value fails the device's whole decode and the
+        # conversions below, so it is dropped. The wake bar is em_wake_bar's.
+        config, bad_keys = em_config_types.drop_invalid(em_wake_bar.apply(config))
         if bad_keys:
             log.warning(f"[control] {device_id}: stored config has values of "
                         f"the wrong type, not sent: {', '.join(bad_keys)}")
@@ -493,8 +494,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         if device.sendspin_capable and row["label"]:
             config = {**config, "sendspinName": row["label"]}
         await device.send_control({"type": "config", **config})
-        device.oww_threshold = float(config.get("owwThreshold", em_device.OWW_THRESHOLD))
-        device.oww_model     = config.get("owwModel", f"{em_device.OWW_MODEL}_v0.1")
+        device.mirror_wake_words(config)
         device.wake_arb_ms   = int(config.get("wakeArbitrationMs", 300))
         device.mic_gain_db   = float(config.get("micGainDb", 24))
         device.adc_gains     = (int(config.get("adcMicpga", 40)),

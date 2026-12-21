@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 import em_db
 import em_health
+import em_wake_bar
 
 FACT = "fact"
 SUGGESTS = "suggests"
@@ -201,14 +202,14 @@ def _turns(d: dict, ctx: dict) -> list[dict]:
         if empty / len(wakes) >= NO_SPEECH_RATE:
             out.append(_finding(d["name"], "false_wakes", SUGGESTS,
                                 f"{empty} of {len(wakes)} wakes heard no command",
-                                threshold=(d.get("config") or {}).get("owwThreshold")))
+                                threshold=_wake_bar(d)))
     counters = ctx["counters"].get(d.get("device_id"), [])
     near = sum(c.get("near_misses") or 0 for c in counters)
     if near >= NEAR_MISSES:
         out.append(_finding(d["name"], "near_misses", SUGGESTS,
                             f"{near} wake scores came close without crossing",
                             highest=max((c.get("near_miss_max") or 0) for c in counters),
-                            threshold=(d.get("config") or {}).get("owwThreshold")))
+                            threshold=_wake_bar(d)))
     return out
 
 
@@ -262,3 +263,12 @@ def check(bundle: dict) -> list[dict]:
         for rule in DEVICE_RULES:
             found += rule(d, ctx)
     return sorted(found, key=lambda f: f["level"] != FACT)
+
+
+def _wake_bar(d: dict):
+    """The bar the Echo was sent (em_wake_bar), not the stored owwThreshold:
+    a model's own recommendation can stand in for the seeded 0.5."""
+    config = d.get("config") or {}
+    if "owwThreshold" not in config and "owwModel" not in config:
+        return None
+    return em_wake_bar.effective(config)[0]

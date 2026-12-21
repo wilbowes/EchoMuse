@@ -2708,7 +2708,7 @@ async def trigger_voice_turn(
     # configured, because a model is always configured; what varies is whether
     # it fired. Covers "wakeword(0.522)" and the on-device "wakeword-dev(…)".
     wake_word_phrase = (
-        satellite.oww_model_info.name
+        await asyncio.to_thread(em_oww_metadata.fired_phrase, wake_info, device, satellite.oww_model_info.name)
         if trigger_label.startswith("wakeword") else ""
     )
 

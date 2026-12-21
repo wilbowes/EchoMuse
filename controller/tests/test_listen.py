@@ -154,7 +154,7 @@ def test_parse_wake():
     ev = L.parse_wake({"session": 3, "score": 0.8, "threshold": 0.5,
                        "ageMs": 120, "floor": 0.002, "barge": True}, 5.0)
     assert ev == {"session": 3, "score": 0.8, "threshold": 0.5, "age_ms": 120,
-                  "floor": 0.002, "barge": True, "arrived": 5.0,
+                  "floor": 0.002, "barge": True, "model": "", "arrived": 5.0,
                   "captured_mono": None, "level": None, "peak": None}
 
 

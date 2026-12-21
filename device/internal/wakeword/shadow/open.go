@@ -57,7 +57,8 @@ func ModelStem(owwModel string) string {
 // device: shadow mode is off until someone installs them, the caller logs it
 // once and carries on with controller-side wake word. That is the whole reason
 // the runtime is dlopen'd rather than linked.
-func Open(owwModel string, threshold float32, onCross func(score, threshold float32, at time.Time)) (*Scorer, error) {
+func Open(owwModel, owwModel2 string, threshold float32,
+	onCross func(word int, score, threshold float32, at time.Time)) (*Scorer, error) {
 	dir := Dir()
 	stem := ModelStem(owwModel)
 	if stem == "" {
@@ -68,6 +69,12 @@ func Open(owwModel string, threshold float32, onCross func(score, threshold floa
 		Melspec:    filepath.Join(dir, "melspectrogram.onnx"),
 		Embedding:  filepath.Join(dir, "embedding_model.onnx"),
 		Classifier: filepath.Join(dir, stem+".onnx"),
+	}
+	// A second wake word (#112) shares the melspectrogram and embedding; its
+	// classifier is one more small head. Same stem rules as the first; the
+	// same word twice is one word.
+	if stem2 := ModelStem(owwModel2); stem2 != "" && stem2 != stem {
+		models.Classifier2 = filepath.Join(dir, stem2+".onnx")
 	}
 	// Checked up front so the log names the missing file. ORT's own error for a
 	// bad path mentions neither which of the three it was nor what was expected
@@ -80,6 +87,15 @@ func Open(owwModel string, threshold float32, onCross func(score, threshold floa
 		if _, err := os.Stat(p); err != nil {
 			return nil, fmt.Errorf("shadow: %s not installed at %s", what, p)
 		}
+	}
+
+	// A missing second word never costs the first: the Echo scores the one it
+	// has and the info line says why (the controller installs before it
+	// switches, so this is the hand-installed or half-synced case).
+	second := ""
+	if models.Classifier2 != "" && !fileExists(models.Classifier2) {
+		second = " (second word not installed at " + models.Classifier2 + ")"
+		models.Classifier2 = ""
 	}
 
 	// The streaming embedding is optional (#893): without the file, or with
@@ -112,8 +128,12 @@ func Open(owwModel string, threshold float32, onCross func(score, threshold floa
 
 	s := NewScorer(scoring, threshold, onCross)
 	s.closer = closer
-	s.info = fmt.Sprintf("onnxruntime %s, model %s, xnnpack=%v, streaming embedding: %s, melspectrogram: %s",
-		rt.Version(), stem, inf.XNNPACKActive(), inf.StreamStatus(), mel)
+	words := stem
+	if models.Classifier2 != "" {
+		words += " + " + strings.TrimSuffix(filepath.Base(models.Classifier2), ".onnx")
+	}
+	s.info = fmt.Sprintf("onnxruntime %s, model %s%s, xnnpack=%v, streaming embedding: %s, melspectrogram: %s",
+		rt.Version(), words, second, inf.XNNPACKActive(), inf.StreamStatus(), mel)
 	return s, nil
 }
 

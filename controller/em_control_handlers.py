@@ -486,7 +486,8 @@ async def on_oww_wake(device: em_device.Device, msg: dict) -> None:
             f"{device.oww_on_device!r}, not 'on'"
         )
     elif device.pending_wake.offer(
-        msg.get("score"), msg.get("threshold"), msg.get("ageMs")
+        msg.get("score"), msg.get("threshold"), msg.get("ageMs"),
+        model=msg.get("model"),
     ):
         log.info(
             f"[{device_id}] on-device wake: "

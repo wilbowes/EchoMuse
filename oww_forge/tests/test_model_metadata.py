@@ -34,12 +34,12 @@ def test_export_preserves_inference_and_overrides_filename(tmp_path):
     assert values["recommended_threshold"] == "0.6"
     assert values["trained_by"] == "oww_forge"
     assert "training_date" in values
-    assert em_oww_metadata.resolve(str(destination)) == em_oww_metadata.WakeWord("Hallo Clara", ("de",))
+    assert em_oww_metadata.resolve(str(destination)) == em_oww_metadata.WakeWord("Hallo Clara", ("de",), 0.6)
     assert em_oww_metadata.resolve(str(source)).name == "source"
     config["target_phrase"] = ["Bonjour Clara"]
     config["language"] = "fr"
     publish_model(source, destination, config)
-    assert em_oww_metadata.resolve(str(destination)) == em_oww_metadata.WakeWord("Bonjour Clara", ("fr",))
+    assert em_oww_metadata.resolve(str(destination)) == em_oww_metadata.WakeWord("Bonjour Clara", ("fr",), 0.6)
 
 
 @pytest.mark.parametrize("change", [{"target_phrase": []}, {"target_phrase": [1]}, {"target_phrase": "hello"}, {"language": []}, {"recommended_threshold": float("nan")}, {"recommended_threshold": True}, {"recommended_threshold": 2}])
