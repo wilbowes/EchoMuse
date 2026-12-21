@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.29.0-ea.4 (Early Access)
+
+**An Echo can now wake to two words.** On its Config tab under Wake word, tap 2 on a second word's tile; both words go to your main Home Assistant assistant. Pair with firmware v2.21.0-ea.4, which this controller offers, and emOS emos-v0.12. An Echo on older firmware keeps to one word unless the controller listens for its wake word.
+
+**No database changes since 2.28.0.**
+
+### Improved
+
+- **A second wake word per Echo**, with its own sensitivity. The Activity tab shows which word woke each turn. The same word, or two models that say the same phrase, can't be picked for both. Home Assistant's wake word picker still shows the first word only (#112).
+- **A custom wake model can bring its own sensitivity.** A model trained with a recommended setting uses it until you move the slider (#112).
+
+### Known issues
+
+- Two wake words that sound alike can be confused: the Echo wakes once, but the Activity tab may name the other word.
+- With Hey Mycroft, the end of the wake word can still reach speech-to-text in front of the command (#1173).
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+
 ## 2.29.0-ea.3 (Early Access)
 
 **Festive mode turns the idle ring into a slow, dim red and green chase.** It's off by default: switch it on under Ring, for the whole fleet or one Echo. This release also fixes an Echo that could stop hearing its wake word after a long time up, and a voice turn that could hang when Home Assistant cancelled it. Pair with firmware v2.21.0-ea.3, which this controller offers, and emOS emos-v0.12.
