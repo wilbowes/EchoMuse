@@ -223,8 +223,8 @@ async def _stream_listen(device: em_device.Device):
     current_model2     = device.oww_model2  # second wake word (#112), "" = one
     current_speex_ns    = device.oww_speex_ns
     log.info(
-        f"[{device.device_id}] OWW: loading model {current_model_name} "
-        f"(speex_ns={current_speex_ns})"
+        f"[{device.device_id}] OWW: loading model {current_model_name}"
+        f"{' + ' + current_model2 if current_model2 else ''} (speex_ns={current_speex_ns})"
     )
     # Reused across reconnects via the module cache (#512): a fresh Device is
     # created per connection, so building on the Device leaked a model per

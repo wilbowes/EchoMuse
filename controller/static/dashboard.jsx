@@ -226,6 +226,29 @@ function wwModelLabel(v) {
     .replace(/\b[a-z]/g, c => c.toUpperCase());
 }
 
+// The two wake word slots (#112) as one decision: the keys to write when a
+// tile is asked to take slot 1 or 2, or null when it cannot. A word already in
+// the other slot swaps with it (each slot's sensitivity moves with its word);
+// asking slot 2 for its own word clears it; a word that says the same phrase
+// as the other slot is refused, as the controller refuses the pair
+// (em_device_config.validate_wake_words). Word 1 is never left empty.
+function wakePhrase(v) { return wwModelLabel(v).toLowerCase(); }
+function assignWakeSlot(config, value, slot) {
+  const one = config.owwModel || '', two = config.owwModel2 || '';
+  const swap = { owwModel: two, owwModel2: one,
+                 owwThreshold: config.owwThreshold2 ?? 0.5, owwThreshold2: config.owwThreshold ?? 0.5 };
+  if (slot === 1) {
+    if (value === one) return {};
+    if (value === two) return swap;
+    if (two && wakePhrase(value) === wakePhrase(two)) return null;
+    return { owwModel: value };
+  }
+  if (value === two) return { owwModel2: '' };
+  if (value === one) return two ? swap : null;
+  if (wakePhrase(value) === wakePhrase(one)) return null;
+  return { owwModel2: value };
+}
+
 // The wake bar an Echo is sent: em_wake_bar.effective, mirrored. A stored
 // owwThreshold other than the seed 0.5 is someone's choice and wins; else the
 // model's recommended_threshold (forge metadata, from /api/oww_models); else 0.5.
@@ -10351,11 +10374,55 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   // the Echo; scored on the controller it works anywhere.
   const word2Ok = wakeWord2Capable || onDeviceMode(config) === 'off';
   const bar2 = wakeBar(config, customModels, 1);
-  const word2Options = [...WW_MODELS,
-    ...customModels.map(m => ({ value: m.path, label: wwModelLabel(m.path) }))]
-    .filter(o => o.value !== config.owwModel);
-  if (config.owwModel2 && !word2Options.some(o => o.value === config.owwModel2))
-    word2Options.push({ value: config.owwModel2, label: `${wwModelLabel(config.owwModel2)} (missing)` });
+
+  // A tile takes slot 1 when clicked; its "2" badge takes slot 2 (#112).
+  // Slot 2's badge is hidden where this Echo cannot hear a second word.
+  const takeSlot = (value, slot) => {
+    const patch = assignWakeSlot(config, value, slot);
+    if (patch) Object.entries(patch).forEach(([k, v]) => set(k, v));
+  };
+  const wakeTile = ({ value, label, sub, subTitle, missing, onDelete }) => {
+    const slot = config.owwModel === value ? 1 : (word2Ok && config.owwModel2 && config.owwModel2 === value ? 2 : 0);
+    const can1 = assignWakeSlot(config, value, 1) !== null;
+    const can2 = assignWakeSlot(config, value, 2) !== null;
+    const same = 'says the same as the other wake word';
+    const badge = (n, can, title) => (
+      <div {...asButton(e => { e.stopPropagation(); if (can) takeSlot(value, n); },
+                        { pressed: slot === n, disabled: disabled || !can })}
+        title={can ? title : same} aria-label={title}
+        style={{ width: 20, height: 20, borderRadius: 'var(--radius-xl)', display: 'grid', placeItems: 'center',
+          fontFamily: mono, fontSize: 'var(--fs-2xs)', fontWeight: 700,
+          border: `1px solid ${slot === n ? 'var(--accent)' : 'var(--border-hard)'}`,
+          background: slot === n ? 'var(--accent)' : 'transparent',
+          color: slot === n ? 'var(--bg)' : 'var(--muted)',
+          opacity: can ? 1 : 0.35, cursor: disabled || !can ? 'default' : 'pointer' }}>{n}</div>
+    );
+    return (
+      <div key={value} {...asButton(() => { if (can1) takeSlot(value, 1); }, { pressed: slot === 1, disabled: disabled || !can1 })}
+        title={can1 ? undefined : same} style={{
+        background: slot
+          ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
+          : 'linear-gradient(160deg,var(--raised),var(--surface))',
+        border: `1px solid ${slot ? 'var(--accent)' : 'var(--border-soft)'}`,
+        borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) 52px var(--space-4) var(--space-5)', position: 'relative', minWidth: 0,
+        cursor: disabled || !can1 ? 'default' : 'pointer',
+        transition: 'border-color 0.15s, background 0.15s',
+      }}>
+        <div title={label} style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{label}</div>
+        <div title={subTitle || sub} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: missing ? 'var(--error)' : 'var(--text2)', marginTop: 'var(--space-1)', ..._ROW_TEXT, display: 'block' }}>{sub}</div>
+        <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 'var(--space-1)' }}>
+          {badge(1, can1, 'Wake word')}
+          {word2Ok && badge(2, can2, slot === 2 ? 'Remove as second wake word' : 'Second wake word')}
+        </div>
+        {!disabled && onDelete && !slot && (
+          <div {...asButton(e => { e.stopPropagation(); onDelete(); })}
+            title="Delete model" aria-label="Delete model"
+            style={{ position: 'absolute', bottom: 4, right: 9, fontFamily: mono, fontSize: 'var(--fs-md)',
+              color: 'var(--muted)', cursor: 'pointer' }}>×</div>
+        )}
+      </div>
+    );
+  };
 
   const bands = config.eqBands ?? [0,0,0,0,0,0,0,0];
   const RING_SCENES = [
@@ -10518,46 +10585,15 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="openwakeword scores the continuous mic stream on the controller. Sensitivity sets the detection threshold — attempts that score close but miss are counted as near-misses (Activity tab)."
+        desc="The words this Echo wakes to. It listens for them itself unless Wake word detection below says the controller does. Sensitivity sets how sure it must be; when the controller listens, near-misses are counted on the Activity tab."
         scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
-            {WW_MODELS.map(m => (
-              <div key={m.value} {...asButton(() => set('owwModel', m.value), { pressed: config.owwModel === m.value })} style={{
-                background: config.owwModel === m.value
-                  ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
-                  : 'linear-gradient(160deg,var(--raised),var(--surface))',
-                border: `1px solid ${config.owwModel === m.value ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) var(--space-5)',
-                cursor: disabled ? 'default' : 'pointer',
-                transition: 'border-color 0.15s, background 0.15s',
-              }}>
-                <div title={m.label} style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{m.label}</div>
-                <div title={m.value} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--text2)', marginTop: 'var(--space-1)', ..._ROW_TEXT, display: 'block' }}>{m.value}</div>
-              </div>
-            ))}
-            {[...customModels, ...(orphanModel ? [orphanModel] : [])].map(m => (
-              <div key={m.path} {...asButton(() => set('owwModel', m.path), { pressed: config.owwModel === m.path })} style={{
-                background: config.owwModel === m.path
-                  ? 'linear-gradient(160deg,var(--accent-tint),var(--accent-line))'
-                  : 'linear-gradient(160deg,var(--raised),var(--surface))',
-                border: `1px solid ${config.owwModel === m.path ? 'var(--accent)' : 'var(--border-soft)'}`,
-                borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) 22px var(--space-4) var(--space-5)', position: 'relative', minWidth: 0,
-                cursor: disabled ? 'default' : 'pointer',
-                transition: 'border-color 0.15s, background 0.15s',
-              }}>
-                <div title={wwModelLabel(m.path)} style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', ..._ROW_TEXT, display: 'block' }}>{wwModelLabel(m.path)}</div>
-                <div title={m.file} style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: m.missing ? 'var(--error)' : 'var(--muted)', marginTop: 'var(--space-1)', ..._ROW_TEXT, display: 'block' }}>
-                  {m.missing ? 'missing file' : `custom · ${m.file}`}
-                </div>
-                {!disabled && !m.missing && config.owwModel !== m.path && (
-                  <div {...asButton(e => { e.stopPropagation(); deleteWakeModel(m); })}
-                    title="Delete model" aria-label="Delete model"
-                    style={{ position: 'absolute', top: 4, right: 7, fontFamily: mono, fontSize: 'var(--fs-md)',
-                      color: 'var(--muted)', cursor: 'pointer' }}>×</div>
-                )}
-              </div>
-            ))}
+            {WW_MODELS.map(m => wakeTile({ value: m.value, label: m.label, sub: m.value }))}
+            {[...customModels, ...(orphanModel ? [orphanModel] : [])].map(m => wakeTile({
+              value: m.path, label: wwModelLabel(m.path), subTitle: m.file, missing: m.missing,
+              sub: m.missing ? 'missing file' : `custom · ${m.file}`,
+              onDelete: m.missing ? null : () => deleteWakeModel(m) }))}
             <div {...asButton(() => { if (!disabled) wwFileRef.current?.click(); }, { disabled })} style={{
               background: 'linear-gradient(160deg,var(--raised),var(--surface))',
               border: '1px dashed var(--border-hard)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-4) var(--space-5)',
@@ -10590,15 +10626,18 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
               )}
             </div>
             <div className="em-field" style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
-              <label htmlFor="em-oww-model2" className="em-field__label">Second wake word</label>
-              <select id="em-oww-model2" className="em-inset em-input" disabled={disabled || !word2Ok}
-                value={config.owwModel2 || ''} onChange={e => set('owwModel2', e.target.value)}
-                style={{ width: '100%', marginTop: 'var(--space-3)' }}>
-                <option value="">None</option>
-                {word2Options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-              <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-4)' }}>
-                {word2Ok ? 'also wakes this Echo; both go to your main assistant' : 'needs newer firmware on this Echo'}
+              <div className="em-field__label">Second wake word</div>
+              <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600, color: 'var(--text)', marginTop: 'var(--space-3)' }}>
+                {config.owwModel2 ? wwModelLabel(config.owwModel2) : 'None'}
+              </div>
+              <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)', marginTop: 'var(--space-2)' }}>
+                {!word2Ok
+                  ? (config.owwModel2
+                      ? "saved, but this Echo's firmware hears one word — update it to use both"
+                      : "this Echo's firmware hears one word — update it to add a second")
+                  : (config.owwModel2
+                      ? 'also wakes this Echo; both go to your main assistant'
+                      : 'tap 2 on a wake word to add a second')}
               </div>
               {word2Ok && config.owwModel2 && (<div style={{ marginTop: 'var(--space-6)' }}>
                 <Slider label="Second word sensitivity" sub={bar2.source === 'model' ? "the model's own setting" : 'wake confidence needed for the second word'}

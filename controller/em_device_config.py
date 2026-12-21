@@ -9,11 +9,13 @@ config routes.
 from __future__ import annotations
 
 import logging
+import re
 
 import em_config_types
 import em_console_pw
 import em_esphome
 import em_leds
+import em_oww_metadata
 import em_oww_sync
 import em_scenes
 import em_shadow
@@ -209,6 +211,35 @@ def validate_console_timeout(config: dict) -> str | None:
     if v < 0 or v > _CONSOLE_TMOUT_MAX:
         return (f"{_CONSOLE_TMOUT_KEY} must be 0 (no timeout) or 1-"
                 f"{_CONSOLE_TMOUT_MAX} minutes, got {v}")
+    return None
+
+
+def _phrase(model: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", em_oww_metadata.resolve(model).name.casefold()))
+
+
+def validate_wake_words(config: dict, stored: dict) -> str | None:
+    """
+    Why the two wake words (#112) cannot be this pair, or None.
+
+    Refused: owwModel2 the same model as owwModel, or a different model that
+    says the same phrase (Hey_Verona.onnx and Hey_Verona_v7.onnx both declare
+    "Hey Verona"). The scorer would treat the first as one word and the second
+    as two that always fire together, and the dashboard could not show which
+    woke the Echo. Phrase is the model's declared name (em_oww_metadata), the
+    same string HA is offered. A pair the write does not change is never
+    judged, so a pair stored before this check cannot block every later save.
+    """
+    def pair(c):
+        return ((c.get("owwModel") or "").strip(), (c.get("owwModel2") or "").strip())
+    one, two = pair({**stored, **config})
+    if not two or (one, two) == pair(stored):
+        return None
+    if one == two:
+        return "owwModel2 is the same model as owwModel: choose another second wake word, or none"
+    if _phrase(one) == _phrase(two):
+        return (f"owwModel and owwModel2 both say '{em_oww_metadata.resolve(two).name}': "
+                f"choose a second wake word with a different phrase, or none")
     return None
 
 

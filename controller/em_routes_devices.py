@@ -395,6 +395,9 @@ async def _post_device_config(request: web.Request) -> web.Response:
     if (bad := em_config_types.problems(
             {k: v for k, v in body.items() if k in in_scope}, before)):
         return em_http.error("bad_config_value", "; ".join(bad), 400)
+    if (err := em_device_config.validate_wake_words(
+            {k: v for k, v in body.items() if k in in_scope}, before)):
+        return em_http.error("bad_wake_words", err, 400)
 
     # Apply scoping first: set_device_config_sections prunes the values of
     # any section no longer overridden, so what follows writes into an

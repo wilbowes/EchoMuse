@@ -161,3 +161,44 @@ def test_both_bars_lower_while_our_speaker_plays(monkeypatch):
     assert em_wake_listen._bars(d, False) == (0.25, 0.25)
     d.barge_in_enabled = False
     assert em_wake_listen._bars(d, False) == (0.5, 0.7)
+
+
+# ── the pair itself (#112): never one model twice, never one phrase twice ──
+
+import _sources
+import em_device_config as dc
+
+_V = "/nonexistent/oww_models/Hey_Verona.onnx"      # no file: resolve() falls
+_V7 = "/nonexistent/oww_models/Hey_Verona_v7.onnx"  # back to the stem's name
+
+
+def test_one_model_in_both_slots_is_refused():
+    assert "same model" in dc.validate_wake_words(
+        {"owwModel": "hey_mycroft_v0.1", "owwModel2": "hey_mycroft_v0.1"}, {})
+
+
+def test_two_models_saying_one_phrase_are_refused():
+    err = dc.validate_wake_words({"owwModel": _V, "owwModel2": _V7}, {})
+    assert err and "Hey Verona" in err
+
+
+def test_word_one_moved_onto_word_two_is_refused():
+    stored = {"owwModel": _V, "owwModel2": "hey_mycroft_v0.1"}
+    assert dc.validate_wake_words({"owwModel": "hey_mycroft_v0.1"}, stored)
+
+
+def test_a_different_phrase_or_no_second_word_is_fine():
+    assert dc.validate_wake_words({"owwModel": _V, "owwModel2": "hey_mycroft_v0.1"}, {}) is None
+    assert dc.validate_wake_words({"owwModel": _V, "owwModel2": ""}, {}) is None
+    assert dc.validate_wake_words({"owwThreshold": 0.4}, {"owwModel": _V}) is None
+
+
+def test_a_stored_pair_the_write_leaves_alone_is_not_judged():
+    stored = {"owwModel": _V, "owwModel2": _V7}
+    assert dc.validate_wake_words({**stored, "owwThreshold": 0.4}, stored) is None
+
+
+def test_both_write_paths_check_the_pair():
+    for handler in ("_post_global_config", "_post_device_config"):
+        body = _sources.code_only(_sources.def_source(handler))
+        assert "validate_wake_words(" in body, handler
