@@ -742,7 +742,7 @@ def pack_kernel_of(parts: dict) -> bytes:
 
 
 def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64,
-                         board: str = None) -> list:
+                         board: str | None = None) -> list:
     """Everything wrong with a candidate init, as sentences, or an empty list.
 
     Both properties are silent when wrong and fatal on the device: there is no

@@ -773,3 +773,20 @@ def test_preflight_checks_init_help_before_boot_info(tmp_path):
     pre = up.parse_preflight(dev.run(up.preflight_cmd()))
     assert not (tmp_path / "rebooted").exists()
     assert up.preflight_problems(pre) != []
+
+
+def test_nand_reconnect_before_reboot_preserves_pending_mark(tmp_path):
+    """#1395 pending-mark protection also works on SLC NAND via /init --boot-read."""
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    dev.ignore_reboot = True
+    nand_init = new_init("arm") + b"--boot-write\0--bcb-success\0"
+    io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
+    io.board = "crumpet"
+    with pytest.raises(up.Refused, match="did not restart"):
+        asyncio.run(up.run_update(io))
+    # Reconnect before reboot: status_cmd reads the new header via /init --boot-read.
+    st, verdict = asyncio.run(up.settle_on_connect(io.sh))
+    assert verdict == "pending"
+    assert st["boot_id"] == up.stored_id(dev.image())
+    assert dev.mark.exists()

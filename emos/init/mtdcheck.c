@@ -34,12 +34,62 @@ struct fake_mtd {
     unsigned bad_mask;
     unsigned erase_fail_mask;
     int erase_count;
+    int page_write_count;
+    int last_page[32];
     int ecc_failed;
     int ecc_bump_on_call;
     int info_err;
 };
 
 static struct fake_mtd g_mtd = { .fd = -1 };
+
+/* Enforces real SLC NAND page-programming constraints on the fake MTD fd:
+ * page-aligned writes only, no writes to bad blocks, strictly ascending page
+ * order within each eraseblock since its last MEMERASE, and target page must
+ * currently be erased (0xFF). */
+static ssize_t fake_mtd_pwrite(int fd, const void *buf, size_t len, off_t off)
+{
+    if (fd < 0 || fd != g_mtd.fd)
+        return pwrite(fd, buf, len, off);
+    if (g_mtd.erasesize == 0 || g_mtd.writesize == 0 || off < 0
+        || (uint64_t)off + len > g_mtd.size
+        || ((uint64_t)off % g_mtd.writesize) != 0
+        || len != g_mtd.writesize) {
+        errno = EINVAL;
+        return -1;
+    }
+    unsigned blk = (unsigned)((uint64_t)off / g_mtd.erasesize);
+    int page = (int)(((uint64_t)off % g_mtd.erasesize) / g_mtd.writesize);
+    if (blk >= 32 || ((g_mtd.bad_mask >> blk) & 1u)) {
+        errno = EIO;
+        return -1;
+    }
+    if (page <= g_mtd.last_page[blk]) {
+        errno = EIO;
+        return -1;
+    }
+    unsigned char *cur = malloc(len);
+    if (!cur) {
+        errno = ENOMEM;
+        return -1;
+    }
+    ssize_t r = pread(fd, cur, len, off);
+    int erased = (r == (ssize_t)len);
+    for (size_t i = 0; erased && i < len; i++)
+        if (cur[i] != 0xff)
+            erased = 0;
+    free(cur);
+    if (!erased) {
+        errno = EIO;
+        return -1;
+    }
+    ssize_t w = pwrite(fd, buf, len, off);
+    if (w == (ssize_t)len) {
+        g_mtd.last_page[blk] = page;
+        g_mtd.page_write_count++;
+    }
+    return w;
+}
 
 static int fake_mtd_ioctl(int fd, unsigned long req, ...)
 {
@@ -93,6 +143,8 @@ static int fake_mtd_ioctl(int fd, unsigned long req, ...)
             errno = EIO;
             return -1;
         }
+        if (blk < 32)
+            g_mtd.last_page[blk] = -1;
         g_mtd.erase_count++;
         return 0;
     }
@@ -109,6 +161,7 @@ static int fake_mtd_ioctl(int fd, unsigned long req, ...)
 }
 
 #define MTD_IOCTL   fake_mtd_ioctl
+#define MTD_PWRITE  fake_mtd_pwrite
 #define LEDDIR      "/tmp/emos-mtdcheck"
 #define BOOTDEV     "/tmp/emos-mtdcheck.boot"
 #define GOODIMG     "/tmp/emos-mtdcheck.good"
@@ -155,19 +208,37 @@ static void write_synthetic_boot(const char *path, unsigned char fill,
     fclose(f);
 }
 
+static void must_pwrite(int fd, const void *buf, size_t len, off_t off)
+{
+    if (pwrite(fd, buf, len, off) != (ssize_t)len) {
+        fprintf(stderr, "mtdcheck: pwrite failed\n");
+        exit(1);
+    }
+}
+
+static void must_pread(int fd, void *buf, size_t len, off_t off)
+{
+    if (pread(fd, buf, len, off) != (ssize_t)len) {
+        fprintf(stderr, "mtdcheck: pread failed\n");
+        exit(1);
+    }
+}
+
 static int make_fake_mtd_file(const char *path, uint32_t size,
                               uint32_t erasesize, uint32_t writesize)
 {
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
     unsigned char *ff = malloc(size);
     memset(ff, 0xff, size);
-    (void)pwrite(fd, ff, size, 0);
+    must_pwrite(fd, ff, size, 0);
     free(ff);
     memset(&g_mtd, 0, sizeof g_mtd);
     g_mtd.fd = fd;
     g_mtd.size = size;
     g_mtd.erasesize = erasesize;
     g_mtd.writesize = writesize;
+    for (int i = 0; i < 32; i++)
+        g_mtd.last_page[i] = -1;
     return fd;
 }
 
@@ -333,7 +404,7 @@ int main(void)
 
         /* Verify block 1 was never touched (still all 0xFF). */
         unsigned char blk1[16384];
-        (void)pread(mfd, blk1, sizeof blk1, esz);
+        must_pread(mfd, blk1, sizeof blk1, esz);
         int blk1_untouched = 1;
         for (size_t i = 0; i < sizeof blk1; i++)
             if (blk1[i] != 0xff) { blk1_untouched = 0; break; }
@@ -429,29 +500,82 @@ int main(void)
         memcpy(rec + 0x360, "\0ABB\1", 5);
         rec[0x365] = 0x8e;
         rec[0x366] = 0x7f;
-        (void)pwrite(mfd, rec, mesz, 7 * mesz);
+        must_pwrite(mfd, rec, mesz, 7 * mesz);
+
+        /* Prove fake_mtd_pwrite rejects out-of-order SLC NAND programming. */
+        {
+            unsigned char pg[4096];
+            memset(pg, 0x00, sizeof pg);
+            check("fake_mtd_pwrite rejects page 0 after page 1 (out-of-order NAND)",
+                  fake_mtd_pwrite(mfd, pg, sizeof pg, 4096) == (ssize_t)sizeof pg
+                  && fake_mtd_pwrite(mfd, pg, sizeof pg, 0) == -1);
+            struct erase_info_user ei_rst = { .start = 0, .length = mesz };
+            (void)fake_mtd_ioctl(mfd, MEMERASE, &ei_rst);
+        }
 
         int vmask[8] = {0, 0, 0, 0, 0, 0, 0, 1};
         bcb_apply_success(rec, 1); /* 0x7f -> 0x8f */
         struct mtd_info_user mi;
         (void)fd_is_mtd(mfd, &mi);
+        g_mtd.page_write_count = 0;
         int crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
         unsigned char b0[4096], b7[4096];
-        (void)pread(mfd, b0, sizeof b0, 0);
-        (void)pread(mfd, b7, sizeof b7, 7 * mesz);
-        check("bcb_commit_fd wraps block 7 -> block 0 cleanly and retires block 7",
-              crc == 0 && memcmp(b0 + 0x360, "\0ABB\1", 5) == 0
+        must_pread(mfd, b0, sizeof b0, 0);
+        must_pread(mfd, b7, sizeof b7, 7 * mesz);
+        check("bcb_commit_fd wraps block 7 -> block 0 (1-page preloader BCB)",
+              crc == 0 && g_mtd.page_write_count == 1
+              && memcmp(b0 + 0x360, "\0ABB\1", 5) == 0
               && b0[0x366] == 0x8f && bcb_page_is_ff(b7, sizeof b7));
+
+        /* Full 64-page zero-filled stock Crumpet misc record (256 KiB):
+         * must program pages 0..63 in strict ascending order, never page 0 last. */
+        {
+            const char *stock_path = "/tmp/emos-mtdcheck.stockmisc";
+            const uint32_t sesz = 262144, swsz = 4096;
+            int sfd = make_fake_mtd_file(stock_path, 8 * sesz, sesz, swsz);
+            unsigned char *srec = calloc(1, sesz);
+            unsigned char *sver = malloc(sesz);
+            memcpy(srec + 0x360, "\0ABB\1", 5);
+            srec[0x365] = 0x8e;
+            srec[0x366] = 0x8f;
+            must_pwrite(sfd, srec, sesz, sesz); /* block 1 holds stock BCB */
+
+            bcb_apply_activate(srec, 0); /* activate slot A -> 7f / 8e */
+            struct mtd_info_user smi;
+            (void)fd_is_mtd(sfd, &smi);
+            int svmask[8] = {0, 1, 0, 0, 0, 0, 0, 0};
+            g_mtd.page_write_count = 0;
+            int scrc = bcb_commit_fd(sfd, &smi, srec, 2, svmask, sver);
+            unsigned char *got2 = malloc(sesz);
+            unsigned char p1[4096];
+            must_pread(sfd, got2, sesz, 2 * sesz);
+            must_pread(sfd, p1, sizeof p1, sesz);
+            check("bcb_commit_fd commits 64-page stock Crumpet BCB sequentially",
+                  scrc == 0 && g_mtd.page_write_count == 64
+                  && memcmp(got2, srec, sesz) == 0
+                  && got2[0x365] == 0x7f && got2[0x366] == 0x8e
+                  && bcb_page_is_ff(p1, sizeof p1));
+            close(sfd);
+            g_mtd.fd = mfd;
+            g_mtd.size = 8 * mesz;
+            g_mtd.erasesize = mesz;
+            g_mtd.writesize = mwsz;
+            for (int i = 0; i < 32; i++) g_mtd.last_page[i] = -1;
+            free(srec);
+            free(sver);
+            free(got2);
+            unlink(stock_path);
+        }
 
         /* Wraparound failure (ECC error on verify) must erase spare block 0
          * so it never shadows block 7. */
-        (void)pwrite(mfd, rec, mesz, 7 * mesz);
+        must_pwrite(mfd, rec, mesz, 7 * mesz);
         struct erase_info_user ei0 = { .start = 0, .length = mesz };
         (void)fake_mtd_ioctl(mfd, MEMERASE, &ei0);
         g_mtd.ecc_bump_on_call = 2; /* 1st = ecc_before, 2nd = ecc_after */
         crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
-        (void)pread(mfd, b0, sizeof b0, 0);
-        (void)pread(mfd, b7, sizeof b7, 7 * mesz);
+        must_pread(mfd, b0, sizeof b0, 0);
+        must_pread(mfd, b7, sizeof b7, 7 * mesz);
         check("bcb_commit_fd cleans up block 0 and keeps block 7 on verify failure",
               crc == -1 && bcb_page_is_ff(b0, sizeof b0)
               && memcmp(b7 + 0x360, "\0ABB\1", 5) == 0);

@@ -48,6 +48,9 @@
 #ifndef MTD_IOCTL
 #define MTD_IOCTL ioctl
 #endif
+#ifndef MTD_PWRITE
+#define MTD_PWRITE pwrite
+#endif
 #ifndef UBI_IOCVOLCRBLK
 struct ubi_blkcreate_req { int8_t padding[128]; } __attribute__((packed));
 #define UBI_IOCVOLCRBLK _IOW('O', 7, struct ubi_blkcreate_req)
@@ -1397,8 +1400,8 @@ static int boot_write_from_fd(int out_fd, int in_fd, long len)
         if (MTD_IOCTL(out_fd, MEMERASE, &ei) != 0) { rc = -1; break; }
 
         for (size_t off = 0; off < wlen; off += mi.writesize) {
-            if (pwrite(out_fd, wbuf + off, mi.writesize,
-                       (off_t)(phys + off)) != (ssize_t)mi.writesize) {
+            if (MTD_PWRITE(out_fd, wbuf + off, mi.writesize,
+                           (off_t)(phys + off)) != (ssize_t)mi.writesize) {
                 rc = -1;
                 break;
             }
@@ -3772,41 +3775,72 @@ static int bcb_page_is_ff(const unsigned char *p, size_t len)
     return 1;
 }
 
+static char bcb_last_err[128];
+
 /* Atomically commit an updated BCB eraseblock `rec` to `spare`, verify the
  * full eraseblock + ECC, and only then retire `valid[]` block(s).
- * Writes pages 1..N first and page 0 (carrying "\0ABB\1") LAST — and skips
- * all-0xff pages — so on standard Amazon BCB records (page 0 only) the magic
- * lands in a single atomic 4 KiB NAND page write. On any write/verify failure,
- * erases `spare` so a partial wraparound write in block 0 can never shadow an
- * older valid block at a higher index. */
+ * Programs pages 0..last_non_ff in strictly ascending page order as required
+ * by SLC NAND (writing pages 1..63 before page 0 violates sequential page
+ * programming on stock zero-filled misc records, while preloader-written
+ * records have pages 1..63 all-0xff and still write only page 0). On any
+ * write/verify failure, erases `spare` so a partial wraparound write in
+ * block 0 can never shadow an older valid block at a higher index. */
 static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
                          const unsigned char *rec, int spare,
                          const int *valid, unsigned char *verify)
 {
+    bcb_last_err[0] = '\0';
     uint32_t spare_off = (uint32_t)spare * mi->erasesize;
     struct erase_info_user ei = { .start = spare_off, .length = mi->erasesize };
     int rc = MTD_IOCTL(fd, MEMERASE, &ei);
+    if (rc != 0)
+        snprintf(bcb_last_err, sizeof bcb_last_err,
+                 "erase off=0x%x errno=%d", spare_off, errno);
 
-    /* Non-0xff pages > 0 first, then page 0 (magic) last. */
-    for (size_t off = mi->writesize; rc == 0 && off < mi->erasesize; off += mi->writesize) {
-        if (bcb_page_is_ff(rec + off, mi->writesize))
-            continue;
-        if (pwrite(fd, rec + off, mi->writesize,
-                   (off_t)(spare_off + off)) != (ssize_t)mi->writesize)
-            rc = -1;
+    /* Find the highest non-0xff page and write strictly sequentially from 0. */
+    size_t write_end = 0;
+    for (size_t off = mi->erasesize; off >= mi->writesize; off -= mi->writesize) {
+        if (!bcb_page_is_ff(rec + off - mi->writesize, mi->writesize)) {
+            write_end = off;
+            break;
+        }
     }
-    if (rc == 0 && !bcb_page_is_ff(rec, mi->writesize)) {
-        if (pwrite(fd, rec, mi->writesize, (off_t)spare_off) != (ssize_t)mi->writesize)
+    for (size_t off = 0; rc == 0 && off < write_end; off += mi->writesize) {
+        if (MTD_PWRITE(fd, rec + off, mi->writesize,
+                       (off_t)(spare_off + off)) != (ssize_t)mi->writesize) {
             rc = -1;
+            snprintf(bcb_last_err, sizeof bcb_last_err,
+                     "write off=0x%zx errno=%d", off, errno);
+        }
     }
 
-    struct mtd_ecc_stats ecc_before, ecc_after;
+    struct mtd_ecc_stats ecc_before = {0}, ecc_after = {0};
     int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
-    if (rc == 0 && (mtd_read_exact(fd, (off_t)spare_off, verify, mi->erasesize) != 0
-                    || memcmp(verify, rec, mi->erasesize) != 0
-                    || (have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
-                                     || ecc_after.failed > ecc_before.failed))))
-        rc = -1;
+    if (rc == 0) {
+        if (mtd_read_exact(fd, (off_t)spare_off, verify, mi->erasesize) != 0) {
+            rc = -1;
+            snprintf(bcb_last_err, sizeof bcb_last_err,
+                     "readback errno=%d", errno);
+        } else if (memcmp(verify, rec, mi->erasesize) != 0) {
+            size_t bad = 0;
+            while (bad < mi->erasesize && verify[bad] == rec[bad])
+                bad++;
+            rc = -1;
+            snprintf(bcb_last_err, sizeof bcb_last_err,
+                     "verify mismatch off=0x%zx got=0x%02x want=0x%02x",
+                     bad, verify[bad], rec[bad]);
+        } else if (have_ecc) {
+            if (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0) {
+                rc = -1;
+                snprintf(bcb_last_err, sizeof bcb_last_err,
+                         "ecc ioctl errno=%d", errno);
+            } else if (ecc_after.failed > ecc_before.failed) {
+                rc = -1;
+                snprintf(bcb_last_err, sizeof bcb_last_err,
+                         "ecc failed=%u->%u", ecc_before.failed, ecc_after.failed);
+            }
+        }
+    }
 
     if (rc != 0) {
         /* Clean up partial spare write (vital on wraparound when spare < chosen). */
@@ -3958,8 +3992,9 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
     }
     int crc = bcb_commit_fd(fd, &mi, rec, spare, valid, verify);
     if (crc == -1) {
-        if (!quiet) dprintf(2, "bcb: failed to write/verify new record on block %d; old retained\n",
-                            spare);
+        if (!quiet)
+            dprintf(2, "bcb: failed to write/verify new record on block %d (%s); old retained\n",
+                    spare, bcb_last_err[0] ? bcb_last_err : "unknown");
         free(blocks);
         free(verify);
         close(fd);
