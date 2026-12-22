@@ -545,7 +545,7 @@ async def _post_provision_emos_image(request: web.Request) -> web.Response:
                     f"Nothing has been built. Re-run the escrow step.", 400)
 
         version = parts.get("version") or "0.1"
-        # A hand-picked init carries no WiFi tools, matching emos/build.sh.
+        # A hand-picked init carries no WiFi tools on FireOS 5; NAND boards fetch them below.
         sbin = {}
 
         # Which FireOS userspace this reference was read beside, stamped onto

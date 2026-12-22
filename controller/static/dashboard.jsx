@@ -5692,10 +5692,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     const booted = suffix.trim() === '_b' ? 'b' : 'a';
     const target = booted === 'a' ? 'b' : 'a';
-    if (!slots[booted] || slots[booted].state === 'unreadable') {
+    if (!slots[booted] || slots[booted].state !== 'stock' || !slots[booted].dev) {
       return { ok: false, reason:
-        `Running Mode-3 fallback slot boot_${booted} could not be read `
-        + '(I/O or ECC error). Refusing to erase the other slot without a readable fallback.' };
+        `Running Mode-3 fallback slot boot_${booted} is not a readable FireOS boot image `
+        + `(${slots[booted]?.state || 'absent'}). Refusing to erase the other slot without a usable fallback.` };
     }
     if (!slots[target] || !slots[target].dev) {
       return { ok: false, reason:
@@ -8062,9 +8062,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       const expectedBytes = Number(((rd.match(/\bbytes=(\d+)\b/) || [])[1]) || 0);
       const ref = await c.pull('/data/local/tmp/emos_ref.img');
       await c.shell('rm -f /data/local/tmp/emos_ref.img');
-      if (expectedBytes && ref.length !== expectedBytes) {
+      if (!expectedBytes || ref.length !== expectedBytes) {
         throw new Error(
-          `Pulled ${ref.length} bytes from ${plan.donorPart}, expected ${expectedBytes} bytes. `
+          `Pulled ${ref.length} bytes from ${plan.donorPart}, expected ${expectedBytes || 'valid'} bytes. `
           + 'Nothing has been written.');
       }
 
@@ -8887,6 +8887,13 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         `${err}\n\nDO NOT REBOOT — the device is still in TWRP and recoverable from `
         + 'here. Use "Restore escrowed boot image" below to put it back; '
         + 'it takes about ten seconds and leaves /data untouched.');
+    }
+    if (emosPlan?.mtd) {
+      // Clear stale rollback metadata on /data/emos before activating a fresh
+      // Crumpet install so a prior installation's exhausted boot.state cannot
+      // trigger an unwanted rollback on first boot.
+      await c.shell(
+        'rm -f /data/emos/boot.state /data/emos/update.pending /data/emos/rollback.last 2>/dev/null || true');
     }
     // Writing a slot does not select it. Amazon's bootloader picks from the
     // BCB in `misc`, so a verified write can still boot the other slot — which

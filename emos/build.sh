@@ -140,7 +140,15 @@ fi
 # UBIFS on /data and have a 4 MiB ramdisk ceiling, so skip it.
 E2FSCK=${E2FSCK:-$HERE/prebuilt/e2fsck}
 case "${EMOS_BOARD:-}" in
-    crumpet) E2FSCK="" ;;
+    crumpet)
+        E2FSCK=""
+        for req in "$WORK/root/sbin/wpa_supplicant" "$WORK/root/sbin/busybox"; do
+            if [ ! -f "$req" ]; then
+                echo "error: EMOS_BOARD=crumpet requires $req (build prebuilt/wpa_supplicant and prebuilt/busybox first)" >&2
+                exit 1
+            fi
+        done
+        ;;
 esac
 if [ -n "$E2FSCK" ] && [ -f "$E2FSCK" ]; then
     install -m 0755 "$E2FSCK" "$WORK/root/sbin/e2fsck"
@@ -210,7 +218,13 @@ EOF
 fi
 
 echo
-echo "built $OUT — flash with:"
-echo "  dd if=$OUT of=/dev/block/mmcblk0p10   (boot_a_x on biscuit)"
-echo "recover with:"
-echo "  dd if=$REF of=/dev/block/mmcblk0p10"
+if [ "${EMOS_BOARD:-}" = "crumpet" ]; then
+    echo "built $OUT — flash to inactive slot over Mode-3 ADB with:"
+    echo "  /data/local/tmp/em_mtd --mtd-write boot_<a|b> $OUT"
+    echo "recover by switching BCB back or restoring $REF with --mtd-write"
+else
+    echo "built $OUT — flash with:"
+    echo "  dd if=$OUT of=/dev/block/mmcblk0p10   (boot_a_x on biscuit)"
+    echo "recover with:"
+    echo "  dd if=$REF of=/dev/block/mmcblk0p10"
+fi

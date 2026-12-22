@@ -3391,6 +3391,7 @@ static void net_main(void)
     pid_t wpa = -1;
     pid_t dhc = -1, ntp = -1;
     int nudges = 0, dry = 0, netup = 0, confirmed = 0, nosusp_done = 0;
+    int bcb_tries = 0, was_trial = 0;
     /* Loop turns spent with a conf in place but no carrier. The ring goes red
      * after WIFI_FAIL_TURNS of them, because at that point the credentials
      * exist and are not working, which is a fault worth showing. Waiting with
@@ -3424,8 +3425,13 @@ static void net_main(void)
                 promote_good();
                 if (bcb_mark_running_slot_successful() == 0) {
                     confirmed = 1;
-                    netlog("trial: confirmed by the controller\n");
+                    if (was_trial)
+                        netlog("trial: confirmed by the controller\n");
                     write_state(0);
+                } else if (++bcb_tries >= 3) {
+                    confirmed = 1;
+                    netlog("bcb: giving up on slot confirmation after %d tries this boot\n",
+                           bcb_tries);
                 }
             }
         }
@@ -3568,9 +3574,10 @@ static void net_main(void)
                      * is the property that makes it fixable without hands.
                      * An image on trial waits for the controller instead —
                      * see the end of this loop. */
-                    if (trial_pending())
+                    if (trial_pending()) {
+                        was_trial = 1;
                         netlog("trial: network up, waiting for the controller\n");
-                    else if (restore_failed) {
+                    } else if (restore_failed) {
                         confirmed = 1;
                         netlog("rollback: refusing boot confirmation after failed restore\n");
                     } else {
@@ -3578,6 +3585,10 @@ static void net_main(void)
                         if (bcb_mark_running_slot_successful() == 0) {
                             confirmed = 1;
                             write_state(0);
+                        } else if (++bcb_tries >= 3) {
+                            confirmed = 1;
+                            netlog("bcb: giving up on slot confirmation after %d tries this boot\n",
+                                   bcb_tries);
                         }
                     }
                     update_resolv();
@@ -3958,8 +3969,17 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         return 1;
     }
     /* Serialize concurrent mutating BCB writers (e.g. net_main vs OTA shell). */
-    if (mutating)
-        (void)flock(fd, LOCK_EX);
+    if (mutating) {
+        int lrc;
+        do {
+            lrc = flock(fd, LOCK_EX);
+        } while (lrc != 0 && errno == EINTR);
+        if (lrc != 0 && errno != ENOSYS && errno != EOPNOTSUPP) {
+            if (!quiet) dprintf(2, "bcb: lock %s: %s\n", dev, strerror(errno));
+            close(fd);
+            return 1;
+        }
+    }
     struct mtd_info_user mi;
     if (fd_is_mtd(fd, &mi) != 1 || mi.size != 2097152u
         || mi.erasesize != 262144u || mi.writesize != 4096u) {
@@ -3975,14 +3995,21 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         close(fd);
         return 1;
     }
-    /* Scan each block independently: an ECC failure on one torn spare block
-     * marks that block unusable rather than aborting the whole scan. */
-    int is_bad[8] = {0}, valid[8] = {0}, chosen = -1, spare = -1;
+    /* Scan each block independently, distinguishing confirmed factory/runtime
+     * bad blocks from unreadable/ECC-error blocks: a torn spare above `chosen`
+     * can be skipped, while an unreadable block BELOW `chosen` could hide an
+     * authoritative earlier BCB record and must block mutations. */
+    int is_bad[8] = {0}, unreadable[8] = {0}, valid[8] = {0}, chosen = -1, spare = -1;
     for (int i = 0; i < 8; i++) {
         loff_t bb = (loff_t)i * mi.erasesize;
         int bad = MTD_IOCTL(fd, MEMGETBADBLOCK, &bb);
-        if (bad != 0) {
+        if (bad > 0) {
             is_bad[i] = 1;
+            continue;
+        }
+        if (bad < 0) {
+            is_bad[i] = 1;
+            unreadable[i] = 1;
             continue;
         }
         struct mtd_ecc_stats ecc_before = {0}, ecc_after = {0};
@@ -3992,6 +4019,7 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
             || (have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
                              || ecc_after.failed > ecc_before.failed))) {
             is_bad[i] = 1;
+            unreadable[i] = 1;
         }
     }
     if (bcb_rr_scan_buf(blocks, mi.erasesize, is_bad, 8,
@@ -4001,6 +4029,20 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         free(verify);
         close(fd);
         return 1;
+    }
+    if (mutating) {
+        for (int i = 0; i < chosen; i++) {
+            if (unreadable[i]) {
+                snprintf(bcb_last_err, sizeof bcb_last_err,
+                         "unreadable block %d below chosen block %d", i, chosen);
+                if (!quiet)
+                    dprintf(2, "bcb: refusing mutation (%s)\n", bcb_last_err);
+                free(blocks);
+                free(verify);
+                close(fd);
+                return 1;
+            }
+        }
     }
     int valid_count = 0;
     for (int i = 0; i < 8; i++)

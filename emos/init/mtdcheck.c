@@ -624,7 +624,7 @@ int main(void)
             unlink(stock_path);
         }
 
-        /* bcb_exec self-heals when 2 valid blocks exist or a spare block has ECC error. */
+        /* bcb_commit_fd retires duplicate valid blocks from highest index down. */
         {
             const uint32_t sesz = 262144, swsz = 4096;
             const char *heal_path = "/tmp/emos-mtdcheck.heal";
@@ -636,8 +636,6 @@ int main(void)
             /* Duplicate valid records on blocks 1 and 2 -> valid_count == 2. */
             must_pwrite(hfd, hrec, sesz, 1 * sesz);
             must_pwrite(hfd, hrec, sesz, 2 * sesz);
-            /* Point bcb_exec at our fake misc via PROCMTD + symlink? We already
-             * test bcb_commit_fd directly with valid_count == 2 retiring both! */
             int hvalid[8] = {0, 1, 1, 0, 0, 0, 0, 0};
             unsigned char *hver = malloc(sesz);
             struct mtd_info_user hmi;

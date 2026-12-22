@@ -172,3 +172,25 @@ def test_the_build_takes_what_the_chunks_carried(monkeypatch):
     assert status == 200 and body == b"IMG"
     assert seen == {"reference": reference, "init": init}
     assert reused == 400  # taken once; a second build cannot reuse it
+
+
+def test_fetch_nand_sbin_returns_tools_or_refuses_missing(monkeypatch):
+    """A hand-picked init32 on Crumpet must still receive ARM32 WiFi/DHCP tools."""
+    import em_routes_provision as rp
+
+    monkeypatch.setattr(rp.em_emos_build, "reference_kernel_arch", lambda ref: "arm")
+
+    async def ok_payload(arch, board):
+        assert (arch, board) == ("arm", "crumpet")
+        return b"init", {"busybox": b"bb", "wpa_supplicant": b"ws"}, "v1", None
+
+    monkeypatch.setattr(rp.em_emos_ota, "fetch_payload", ok_payload)
+    sbin, err = asyncio.run(rp._fetch_nand_sbin(b"ref", "crumpet"))
+    assert err is None and set(sbin) == {"busybox", "wpa_supplicant"}
+
+    async def missing_payload(arch, board):
+        return b"init", {"busybox": b"bb"}, "v1", None
+
+    monkeypatch.setattr(rp.em_emos_ota, "fetch_payload", missing_payload)
+    sbin, err = asyncio.run(rp._fetch_nand_sbin(b"ref", "crumpet"))
+    assert sbin == {} and err is not None and err.status == 502
