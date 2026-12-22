@@ -4030,18 +4030,16 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         close(fd);
         return 1;
     }
-    if (mutating) {
-        for (int i = 0; i < chosen; i++) {
-            if (unreadable[i]) {
-                snprintf(bcb_last_err, sizeof bcb_last_err,
-                         "unreadable block %d below chosen block %d", i, chosen);
-                if (!quiet)
-                    dprintf(2, "bcb: refusing mutation (%s)\n", bcb_last_err);
-                free(blocks);
-                free(verify);
-                close(fd);
-                return 1;
-            }
+    for (int i = 0; i < chosen; i++) {
+        if (unreadable[i]) {
+            snprintf(bcb_last_err, sizeof bcb_last_err,
+                     "unreadable block %d below chosen block %d", i, chosen);
+            if (!quiet)
+                dprintf(2, "bcb: ambiguous misc state (%s)\n", bcb_last_err);
+            free(blocks);
+            free(verify);
+            close(fd);
+            return 1;
         }
     }
     int valid_count = 0;

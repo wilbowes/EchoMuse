@@ -8891,9 +8891,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     if (emosPlan?.mtd) {
       // Clear stale rollback metadata on /data/emos before activating a fresh
       // Crumpet install so a prior installation's exhausted boot.state cannot
-      // trigger an unwanted rollback on first boot.
-      await c.shell(
-        'rm -f /data/emos/boot.state /data/emos/update.pending /data/emos/rollback.last 2>/dev/null || true');
+      // trigger an unwanted rollback on first boot. Fail closed if any remains.
+      const clr = (await c.shell(
+        'rm -f /data/emos/boot.state /data/emos/update.pending /data/emos/rollback.last 2>&1; '
+        + 'if [ -e /data/emos/boot.state ] || [ -e /data/emos/update.pending ] || [ -e /data/emos/rollback.last ]; '
+        + 'then echo _CLRRC=1; else echo _CLRRC=0; fi')).trim();
+      if (!/_CLRRC=0\b/.test(clr)) {
+        throw new Error(
+          `Could not clear stale /data/emos rollback state before activating slot `
+          + `${emosPlan.target.toUpperCase()} (${clr || 'no output'}). Mode-3 FireOS in slot `
+          + `${emosPlan.booted.toUpperCase()} is still active.`);
+      }
     }
     // Writing a slot does not select it. Amazon's bootloader picks from the
     // BCB in `misc`, so a verified write can still boot the other slot — which
