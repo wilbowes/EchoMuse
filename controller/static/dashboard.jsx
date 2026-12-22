@@ -5693,6 +5693,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         `Inactive boot slot boot_${target} did not resolve to an MTD device. `
         + 'Nothing has been read or written.' };
     }
+    if (slots[target].state === 'unreadable') {
+      return { ok: false, reason:
+        `Inactive boot slot boot_${target} (${slots[target].dev}) could not be read `
+        + '(I/O or ECC error). Refusing to overwrite an unreadable slot.' };
+    }
     let donor = '';
     if (slots[target].state === 'stock') donor = target;
     else if (slots[booted] && slots[booted].state === 'stock' && slots[booted].dev) donor = booted;
@@ -8668,7 +8673,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
       addLog('Reading back from SLC NAND to confirm full-image MD5…');
       const rb = await c.shell(
-        `${EM_MTD} --mtd-read ${partName} ${vfile} >/dev/null 2>&1; rc=$?; `
+        `${EM_MTD} --mtd-read ${partName} ${vfile} ${bytes.length} >/dev/null 2>&1; rc=$?; `
         + `[ "$rc" = 0 ] && ${T.md5sum} ${vfile} 2>/dev/null; rm -f ${stage} ${vfile}; echo _RBRC=$rc`);
       const back = (rb.match(/^[0-9a-f]{32}\b/m) || [])[0] || '';
       if (!/_RBRC=0\b/.test(rb) || back !== md5) {
@@ -9959,6 +9964,24 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
               </div>
             )}
 
+            {/* Crumpet escrow fallback: if the published controller release
+                lacks the crumpet MTD/BCB helpers in init32, let the user pick
+                a local static ARM32 init right at the escrow step. */}
+            {isEmos && (provBoard === 'crumpet' || crumpetDirectRef.current)
+              && step === _E.escrow_boot && stepState[step] === 'error' && !running && (
+              <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', letterSpacing: '0.08em' }}>
+                  LOCAL CRUMPET-CAPABLE INIT32 BINARY (ARM32, STATIC)
+                </div>
+                <input
+                  type="file"
+                  onChange={e => setInitFile(e.target.files[0])}
+                  style={{ fontFamily: "'DM Mono',monospace", fontSize: 11 }}
+                />
+                {!!initFile && <Pill onClick={() => runStep(_E.escrow_boot)}>Retry Escrow with this init32</Pill>}
+              </div>
+            )}
+
             {/* emOS step 5: the init the image is built around. The release
                 is the ordinary path; the picker is for building against a
                 version that is not published yet. */}
@@ -10071,12 +10094,14 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                   <strong>one segment orbiting a full blue ring for more than a minute</strong>.
                   Anything else means emOS is still starting, so leave it to finish;
                   power cycling a recoverable Echo is what turns it into a
-                  case-opening job. For either of the two: unplug it, hold{' '}
-                  <strong>mute</strong> or <strong>+</strong> (<a href="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/" target="_blank"
-                  rel="noreferrer">which one depends on your amonet version</a>) and plug it
-                  back in to reach TWRP, reconnect here and use{' '}
-                  <strong>Restore escrowed boot image</strong>. About ten seconds, and /data
-                  is untouched.
+                  case-opening job. For either of the two:{' '}
+                  {(provBoard === 'crumpet' || crumpetDirectRef.current)
+                    ? <>power-cycle the Echo; after 7 failed starts the bootloader falls back automatically to Mode-3 FireOS on the other slot, or boot into USB RAM recovery to switch BCB back.</>
+                    : <>unplug it, hold <strong>mute</strong> or <strong>+</strong> (<a href="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/" target="_blank"
+                      rel="noreferrer">which one depends on your amonet version</a>) and plug it
+                      back in to reach TWRP, reconnect here and use{' '}
+                      <strong>Restore escrowed boot image</strong>. About ten seconds, and /data
+                      is untouched.</>}
                 </p>
               </div>
             )}

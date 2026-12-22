@@ -5,7 +5,7 @@
  * init.c is included whole, as trialcheck.c and serialcheck.c do, so this
  * drives the real functions rather than copies.
  *
- *   cc -O2 -Wall -Wextra -o mtdcheck mtdcheck.c && ./mtdcheck
+ *   cc -O2 -Wall -Wextra -Werror -o mtdcheck mtdcheck.c && ./mtdcheck
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -328,13 +328,15 @@ int main(void)
         memcpy(h, "ANDROID!", 8);
         uint32_t ps = 2048;
         memcpy(h + 36, &ps, 4);
-        /* ksz == 0 yields header-only 2048 (rejected by >=4096 write/read gates). */
+        /* ksz == 0 must be rejected even with a non-empty ramdisk. */
+        uint32_t rsz = 2048;
+        memcpy(h + 16, &rsz, 4);
         FILE *f = fopen(bad_path, "wb");
         fwrite(h, 1, sizeof h, f);
         fclose(f);
         int fd = open(bad_path, O_RDONLY);
-        check("boot_image_len returns 2048 for header-only image",
-              boot_image_len(fd) == 2048);
+        check("boot_image_len rejects ksz == 0 even with non-empty ramdisk",
+              boot_image_len(fd) == -1);
         close(fd);
 
         /* 32-bit wraparound ksz=0xfffffc00 must be rejected (64-bit check). */
@@ -518,7 +520,7 @@ int main(void)
         struct mtd_info_user mi;
         (void)fd_is_mtd(mfd, &mi);
         g_mtd.page_write_count = 0;
-        int crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
+        int crc = bcb_commit_fd(mfd, &mi, rec, 7, 0, vmask, ver);
         unsigned char b0[4096], b7[4096];
         must_pread(mfd, b0, sizeof b0, 0);
         must_pread(mfd, b7, sizeof b7, 7 * mesz);
@@ -527,8 +529,35 @@ int main(void)
               && memcmp(b0 + 0x360, "\0ABB\1", 5) == 0
               && b0[0x366] == 0x8f && bcb_page_is_ff(b7, sizeof b7));
 
+        /* Wraparound failure (ECC error on verify) must erase spare block 0
+         * so it never shadows block 7. */
+        must_pwrite(mfd, rec, mesz, 7 * mesz);
+        struct erase_info_user ei0 = { .start = 0, .length = mesz };
+        (void)fake_mtd_ioctl(mfd, MEMERASE, &ei0);
+        g_mtd.ecc_bump_on_call = 2; /* 1st = ecc_before, 2nd = ecc_after */
+        crc = bcb_commit_fd(mfd, &mi, rec, 7, 0, vmask, ver);
+        must_pread(mfd, b0, sizeof b0, 0);
+        must_pread(mfd, b7, sizeof b7, 7 * mesz);
+        check("bcb_commit_fd cleans up block 0 and keeps block 7 on verify failure",
+              crc == -1 && bcb_page_is_ff(b0, sizeof b0)
+              && memcmp(b7 + 0x360, "\0ABB\1", 5) == 0);
+
+        /* If cleanup erase ALSO fails after a verify failure, return -3 so
+         * callers never report "old retained" when spare may still hold magic. */
+        g_mtd.erase_fail_mask = (1u << 0);
+        crc = bcb_commit_fd(mfd, &mi, rec, 7, 0, vmask, ver);
+        check("bcb_commit_fd returns -3 when cleanup erase fails", crc == -3);
+        g_mtd.erase_fail_mask = 0;
+
+        close(mfd);
+        g_mtd.fd = -1;
+        free(rec);
+        free(ver);
+        unlink(misc_path);
+
         /* Full 64-page zero-filled stock Crumpet misc record (256 KiB):
-         * must program pages 0..63 in strict ascending order, never page 0 last. */
+         * all-0x00 tail pages 1..63 are normalized to 0xFF so the commit lands
+         * in one atomic 4 KiB page-0 write (matching the signed preloader). */
         {
             const char *stock_path = "/tmp/emos-mtdcheck.stockmisc";
             const uint32_t sesz = 262144, swsz = 4096;
@@ -545,46 +574,38 @@ int main(void)
             (void)fd_is_mtd(sfd, &smi);
             int svmask[8] = {0, 1, 0, 0, 0, 0, 0, 0};
             g_mtd.page_write_count = 0;
-            int scrc = bcb_commit_fd(sfd, &smi, srec, 2, svmask, sver);
+            int scrc = bcb_commit_fd(sfd, &smi, srec, 1, 2, svmask, sver);
             unsigned char *got2 = malloc(sesz);
             unsigned char p1[4096];
             must_pread(sfd, got2, sesz, 2 * sesz);
             must_pread(sfd, p1, sizeof p1, sesz);
-            check("bcb_commit_fd commits 64-page stock Crumpet BCB sequentially",
-                  scrc == 0 && g_mtd.page_write_count == 64
+            check("bcb_commit_fd trims 64-page zero-tail stock BCB to 1 atomic page",
+                  scrc == 0 && g_mtd.page_write_count == 1
                   && memcmp(got2, srec, sesz) == 0
                   && got2[0x365] == 0x7f && got2[0x366] == 0x8e
                   && bcb_page_is_ff(p1, sizeof p1));
+
+            /* Real non-zero payload in page 2: written sequentially 0..2 when
+             * advancing forward, and refused on wraparound (spare < chosen). */
+            srec[2 * swsz] = 0x42;
+            int svmask2[8] = {0, 0, 1, 0, 0, 0, 0, 0};
+            g_mtd.page_write_count = 0;
+            scrc = bcb_commit_fd(sfd, &smi, srec, 2, 3, svmask2, sver);
+            check("bcb_commit_fd writes non-zero multi-page BCB sequentially (0..2)",
+                  scrc == 0 && g_mtd.page_write_count == 3);
+
+            int erases_before = g_mtd.erase_count;
+            scrc = bcb_commit_fd(sfd, &smi, srec, 3, 0, svmask2, sver);
+            check("bcb_commit_fd refuses multi-page wraparound without erasing",
+                  scrc == -1 && g_mtd.erase_count == erases_before);
+
             close(sfd);
-            g_mtd.fd = mfd;
-            g_mtd.size = 8 * mesz;
-            g_mtd.erasesize = mesz;
-            g_mtd.writesize = mwsz;
-            for (int i = 0; i < 32; i++) g_mtd.last_page[i] = -1;
+            g_mtd.fd = -1;
             free(srec);
             free(sver);
             free(got2);
             unlink(stock_path);
         }
-
-        /* Wraparound failure (ECC error on verify) must erase spare block 0
-         * so it never shadows block 7. */
-        must_pwrite(mfd, rec, mesz, 7 * mesz);
-        struct erase_info_user ei0 = { .start = 0, .length = mesz };
-        (void)fake_mtd_ioctl(mfd, MEMERASE, &ei0);
-        g_mtd.ecc_bump_on_call = 2; /* 1st = ecc_before, 2nd = ecc_after */
-        crc = bcb_commit_fd(mfd, &mi, rec, 0, vmask, ver);
-        must_pread(mfd, b0, sizeof b0, 0);
-        must_pread(mfd, b7, sizeof b7, 7 * mesz);
-        check("bcb_commit_fd cleans up block 0 and keeps block 7 on verify failure",
-              crc == -1 && bcb_page_is_ff(b0, sizeof b0)
-              && memcmp(b7 + 0x360, "\0ABB\1", 5) == 0);
-
-        close(mfd);
-        g_mtd.fd = -1;
-        free(rec);
-        free(ver);
-        unlink(misc_path);
 
         /* No valid block -> fails closed. */
         memset(blocks, 0xff, 8 * esz);

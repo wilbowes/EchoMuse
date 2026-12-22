@@ -790,3 +790,20 @@ def test_nand_reconnect_before_reboot_preserves_pending_mark(tmp_path):
     assert verdict == "pending"
     assert st["boot_id"] == up.stored_id(dev.image())
     assert dev.mark.exists()
+
+
+def test_nand_update_refuses_when_running_init_lacks_bcb_unconfirm(tmp_path):
+    """If the running NAND init lacks --bcb-unconfirm, OTA must fail closed
+    before erasing/writing the boot partition."""
+    old = _crumpet_old()
+    dev = NandDevice(tmp_path, old)
+    # Remove --bcb-unconfirm from the shim's --help output.
+    txt = dev.init_shim.read_text().replace(" --bcb-unconfirm", "")
+    dev.init_shim.write_text(txt)
+    nand_init = new_init("arm") + b"--boot-write\0--bcb-success\0"
+    io = IO(dev, payload=(nand_init, {}, "emos-v0.13"))
+    io.board = "crumpet"
+    why = refused(io)
+    assert "BCB" in why or "unconfirm" in why.lower()
+    assert not any("/init --boot-write" in c for c in io.cmds)
+    untouched(dev, old)

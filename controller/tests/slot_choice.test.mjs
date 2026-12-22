@@ -205,6 +205,8 @@ const ALL = ["stock", "ours", "empty", "weird"];
         !chooseCrumpetBootSlots(classifyBootSlots(cp("ours", "ours")), "_a", sizes).ok);
   check("crumpet missing inactive MTD -> refuses",
         !chooseCrumpetBootSlots(classifyBootSlots("SLOT a stock /dev/mtd/mtd13\nSLOT b absent"), "_a", sizes).ok);
+  check("crumpet unreadable inactive MTD -> refuses",
+        !chooseCrumpetBootSlots(classifyBootSlots("SLOT a unreadable /dev/mtd/mtd13\nSLOT b stock /dev/mtd/mtd15"), "_b", sizes).ok);
   // Regression guards for MTD write/helper safety in dashboard.jsx.
   check("dashboard captures --mtd-write exit status before sync",
         src.includes("--mtd-write ${partName} ${stage} 2>&1; rc=$?; ${T.sync}; echo _MTDRC=$rc"));

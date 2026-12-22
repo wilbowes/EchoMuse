@@ -565,8 +565,10 @@ def test_write_verdicts():
     assert up.write_verdict(done, want) == "ok"
     assert up.write_verdict(done, "b" * 32) == "mismatch"
     assert up.write_verdict(f"DD:1\nREADBACK:\n{up.OK}", want) == "mismatch"
-    # Non-zero helper exit must never read as ok even if READBACK matches.
+    # Non-zero helper exit must never read as ok even if READBACK matches
+    # or the reply was truncated before the final OK sentinel.
     assert up.write_verdict(f"DD:1\nREADBACK:{want}  -\n{up.OK}\n", want) == "mismatch"
+    assert up.write_verdict("DD:1\n", want) == "mismatch"
     # Cut off before the end: nothing is known, which is not the same as bad.
     assert up.write_verdict(f"DD:0\nREADBACK:{want}  -\n", want) == "unknown"
     assert up.write_verdict("", want) == "unknown"

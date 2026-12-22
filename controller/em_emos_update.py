@@ -692,20 +692,24 @@ def md5_after(out: str, prefix: str) -> str:
 def bcb_unconfirm_cmd() -> str:
     """Clear the Amazon rolling-BCB successful bit on the running NAND slot
     before an in-place boot write so a power loss mid-erase falls back cleanly
-    to the preserved Mode-3 slot once preloader tries expire."""
+    to the preserved Mode-3 slot once preloader tries expire. Fails closed if
+    the running init lacks --bcb-unconfirm."""
     return (
-        f"if /init --help 2>&1 | grep -q -- '--bcb-unconfirm'; then "
+        f"if /init --help 2>&1 | busybox grep -q -- '--bcb-unconfirm'; then "
         f"/init --bcb-unconfirm 2>&1; echo \"BCBRC:$?\"; "
-        f"else echo \"BCBRC:0\"; fi; echo {OK}"
+        f"else echo \"BCBRC:127\"; fi; echo {OK}"
     )
 
 
 def write_verdict(out: str, want_md5: str) -> str:
     """"ok", "mismatch" (the partition holds something else now) or
     "unknown" (the command did not finish, so nothing is known)."""
+    dd_rc = _line(out, "DD:")
+    if dd_rc and dd_rc != "0":
+        return "mismatch"
     if OK not in (out or ""):
         return "unknown"
-    if _line(out, "DD:") != "0":
+    if dd_rc != "0":
         return "mismatch"
     return "ok" if md5_after(out, "READBACK:") == want_md5 else "mismatch"
 
@@ -726,7 +730,7 @@ def status_cmd() -> str:
             f"echo HDR_BEGIN; "
             f"if [ -e {BOOT_DEV} ]; then "
             f"busybox dd if={BOOT_DEV} bs={BLOCK} count=1 2>/dev/null; "
-            f"elif /init --help 2>&1 | grep -q -- '--boot-read'; then "
+            f"elif /init --help 2>&1 | busybox grep -q -- '--boot-read'; then "
             f"/init --boot-read 0 1 2>/dev/null; fi | busybox base64; "
             f"echo HDR_END; "
             f"echo \"STATE:$(cat {BOOT_STATE} 2>/dev/null)\"; "

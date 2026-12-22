@@ -1296,7 +1296,7 @@ static long boot_image_len(int fd)
     memcpy(&rsz, h + 16, 4);
     memcpy(&ssz, h + 24, 4);
     memcpy(&ps,  h + 36, 4);
-    if (ps != 2048u)
+    if (ps != 2048u || ksz == 0)
         return -1;
     uint64_t total = (uint64_t)ps + pad2048_64(ksz)
                    + pad2048_64(rsz) + pad2048_64(ssz);
@@ -3392,10 +3392,14 @@ static void net_main(void)
          * the branches below `continue`, and this must run every turn. */
         if (netup && !confirmed && !trial_pending()) {
             confirmed = 1;
-            netlog("trial: confirmed by the controller\n");
-            write_state(0);
-            promote_good();
-            bcb_mark_running_slot_successful();
+            if (restore_failed) {
+                netlog("rollback: refusing boot confirmation after failed restore\n");
+            } else {
+                netlog("trial: confirmed by the controller\n");
+                write_state(0);
+                promote_good();
+                bcb_mark_running_slot_successful();
+            }
         }
 
         /* No credentials yet: hold here rather than failing.
@@ -3538,7 +3542,10 @@ static void net_main(void)
                      * see the end of this loop. */
                     if (trial_pending())
                         netlog("trial: network up, waiting for the controller\n");
-                    else {
+                    else if (restore_failed) {
+                        confirmed = 1;
+                        netlog("rollback: refusing boot confirmation after failed restore\n");
+                    } else {
                         confirmed = 1;
                         write_state(0);
                         promote_good();
@@ -3775,27 +3782,41 @@ static int bcb_page_is_ff(const unsigned char *p, size_t len)
     return 1;
 }
 
+static int bcb_page_is_zero_or_ff(const unsigned char *p, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+        if (p[i] != 0x00 && p[i] != 0xff)
+            return 0;
+    return 1;
+}
+
 static char bcb_last_err[128];
 
-/* Atomically commit an updated BCB eraseblock `rec` to `spare`, verify the
- * full eraseblock + ECC, and only then retire `valid[]` block(s).
- * Programs pages 0..last_non_ff in strictly ascending page order as required
- * by SLC NAND (writing pages 1..63 before page 0 violates sequential page
- * programming on stock zero-filled misc records, while preloader-written
- * records have pages 1..63 all-0xff and still write only page 0). On any
- * write/verify failure, erases `spare` so a partial wraparound write in
- * block 0 can never shadow an older valid block at a higher index. */
+/* Commit an updated BCB eraseblock `rec` to `spare`, verify the full
+ * eraseblock + ECC, and only then retire `valid[]` block(s).
+ *
+ * If pages 1..N contain only 0x00/0xFF padding (standard stock Crumpet misc
+ * blocks zero-fill pages 1..63, while the signed preloader leaves them 0xFF),
+ * normalize them to 0xFF so the entire BCB lands in a single atomic 4 KiB
+ * page-0 NAND write. If real non-zero payload exists past page 0, program
+ * pages 0..last_non_ff in strictly ascending SLC NAND order and refuse
+ * wraparound (`spare < chosen`) so a partial multi-page write in block 0 can
+ * never shadow a valid record at a higher block index.
+ *
+ * Returns 0 on success, -1 if write/verify failed and `spare` was cleanly
+ * erased, -2 if new block verified but retiring an old block failed, or -3 if
+ * write/verify failed AND cleaning up `spare` also failed. */
 static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
-                         const unsigned char *rec, int spare,
+                         unsigned char *rec, int chosen, int spare,
                          const int *valid, unsigned char *verify)
 {
     bcb_last_err[0] = '\0';
-    uint32_t spare_off = (uint32_t)spare * mi->erasesize;
-    struct erase_info_user ei = { .start = spare_off, .length = mi->erasesize };
-    int rc = MTD_IOCTL(fd, MEMERASE, &ei);
-    if (rc != 0)
-        snprintf(bcb_last_err, sizeof bcb_last_err,
-                 "erase off=0x%x errno=%d", spare_off, errno);
+
+    /* Trim all-0x00/0xFF tail pages past page 0 to 0xFF (matches preloader). */
+    if (mi->erasesize > mi->writesize
+        && bcb_page_is_zero_or_ff(rec + mi->writesize,
+                                  mi->erasesize - mi->writesize))
+        memset(rec + mi->writesize, 0xff, mi->erasesize - mi->writesize);
 
     /* Find the highest non-0xff page and write strictly sequentially from 0. */
     size_t write_end = 0;
@@ -3805,18 +3826,36 @@ static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
             break;
         }
     }
+    if (chosen >= 0 && spare < chosen && write_end > mi->writesize) {
+        snprintf(bcb_last_err, sizeof bcb_last_err,
+                 "refusing multi-page wraparound (%zu bytes)", write_end);
+        return -1;
+    }
+
+    uint32_t spare_off = (uint32_t)spare * mi->erasesize;
+    struct erase_info_user ei = { .start = spare_off, .length = mi->erasesize };
+    errno = 0;
+    int rc = MTD_IOCTL(fd, MEMERASE, &ei);
+    if (rc != 0)
+        snprintf(bcb_last_err, sizeof bcb_last_err,
+                 "erase off=0x%x errno=%d", spare_off, errno);
+
     for (size_t off = 0; rc == 0 && off < write_end; off += mi->writesize) {
-        if (MTD_PWRITE(fd, rec + off, mi->writesize,
-                       (off_t)(spare_off + off)) != (ssize_t)mi->writesize) {
+        errno = 0;
+        ssize_t w = MTD_PWRITE(fd, rec + off, mi->writesize,
+                               (off_t)(spare_off + off));
+        if (w != (ssize_t)mi->writesize) {
             rc = -1;
             snprintf(bcb_last_err, sizeof bcb_last_err,
-                     "write off=0x%zx errno=%d", off, errno);
+                     "write off=0x%zx wrote=%zd/%u errno=%d",
+                     off, w, mi->writesize, errno);
         }
     }
 
     struct mtd_ecc_stats ecc_before = {0}, ecc_after = {0};
     int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
     if (rc == 0) {
+        errno = 0;
         if (mtd_read_exact(fd, (off_t)spare_off, verify, mi->erasesize) != 0) {
             rc = -1;
             snprintf(bcb_last_err, sizeof bcb_last_err,
@@ -3830,6 +3869,7 @@ static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
                      "verify mismatch off=0x%zx got=0x%02x want=0x%02x",
                      bad, verify[bad], rec[bad]);
         } else if (have_ecc) {
+            errno = 0;
             if (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0) {
                 rc = -1;
                 snprintf(bcb_last_err, sizeof bcb_last_err,
@@ -3843,8 +3883,12 @@ static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
     }
 
     if (rc != 0) {
-        /* Clean up partial spare write (vital on wraparound when spare < chosen). */
-        (void)MTD_IOCTL(fd, MEMERASE, &ei);
+        /* Clean up partial spare write and verify page 0 is erased again. */
+        unsigned char p0[4096];
+        if (MTD_IOCTL(fd, MEMERASE, &ei) != 0
+            || mtd_read_exact(fd, (off_t)spare_off, p0, sizeof p0) != 0
+            || !bcb_page_is_ff(p0, sizeof p0))
+            return -3;
         return -1;
     }
 
@@ -3868,6 +3912,7 @@ enum bcb_op { BCB_STATUS, BCB_ACTIVATE, BCB_SUCCESS, BCB_UNCONFIRM };
 
 static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
 {
+    bcb_last_err[0] = '\0';
     char dev[32] = {0};
     if (mtd_find_by_name(PROCMTD, "misc", dev, sizeof dev, NULL, NULL) != 0) {
         if (!quiet) dprintf(2, "bcb: misc not found in %s\n", PROCMTD);
@@ -3990,10 +4035,13 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         close(fd);
         return 1;
     }
-    int crc = bcb_commit_fd(fd, &mi, rec, spare, valid, verify);
-    if (crc == -1) {
+    int crc = bcb_commit_fd(fd, &mi, rec, chosen, spare, valid, verify);
+    if (crc == -1 || crc == -3) {
         if (!quiet)
-            dprintf(2, "bcb: failed to write/verify new record on block %d (%s); old retained\n",
+            dprintf(2,
+                    crc == -3
+                    ? "bcb: failed on block %d (%s) AND cleanup erase failed; spare may hold a valid record\n"
+                    : "bcb: failed to write/verify new record on block %d (%s); old retained\n",
                     spare, bcb_last_err[0] ? bcb_last_err : "unknown");
         free(blocks);
         free(verify);
@@ -4029,10 +4077,15 @@ static void bcb_mark_running_slot_successful(void)
         return;
     }
     int rc = bcb_exec(BCB_SUCCESS, slot, 1);
-    netlog("bcb: mark slot %c successful rc=%d\n", slot ? 'b' : 'a', rc);
+    if (rc != 0 && bcb_last_err[0])
+        netlog("bcb: mark slot %c successful rc=%d (%s)\n",
+               slot ? 'b' : 'a', rc, bcb_last_err);
+    else
+        netlog("bcb: mark slot %c successful rc=%d\n", slot ? 'b' : 'a', rc);
 }
 
-static int tool_mtd_read(const char *part_name, const char *out_path)
+static int tool_mtd_read(const char *part_name, const char *out_path,
+                         const char *exact_len_s)
 {
     if (strcmp(part_name, "boot_a") != 0 && strcmp(part_name, "boot_b") != 0) {
         dprintf(2, "mtd-read: only boot_a or boot_b allowed\n");
@@ -4054,12 +4107,34 @@ static int tool_mtd_read(const char *part_name, const char *out_path)
         close(in);
         return 1;
     }
-    long len = boot_image_len(in);
-    if (len < 4096) {
+    long img_len = boot_image_len(in);
+    if (img_len < 4096) {
         dprintf(2, "mtd-read: %s (%s) does not hold an Android boot image\n",
                 part_name, dev);
         close(in);
         return 1;
+    }
+    long len = img_len;
+    if (exact_len_s) {
+        char *end = NULL;
+        errno = 0;
+        long req = strtol(exact_len_s, &end, 10);
+        if (errno != 0 || !*exact_len_s || *end
+            || req < img_len || req > img_len + 4096) {
+            dprintf(2, "mtd-read: invalid exact length %s (image %ld)\n",
+                    exact_len_s, img_len);
+            close(in);
+            return 1;
+        }
+        len = req;
+    } else {
+        /* Preserve an appended Amazon/AVB DER signature block (<= 4096 bytes)
+         * when escrowing a stock signed boot image. */
+        unsigned char sig[2];
+        if ((unsigned long long)img_len + 4096ULL <= mi.size
+            && boot_pread_fd(in, (off_t)img_len, sig, sizeof sig) == (ssize_t)sizeof sig
+            && sig[0] == 0x30 && sig[1] == 0x82)
+            len = img_len + 4096;
     }
     int out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out < 0) {
@@ -4163,19 +4238,22 @@ static int tool_mtd_slot_info(void)
         dprintf(1, "MTD_SIZE %c %lu\n", slots[i], sz);
         int fd = open(dev, O_RDONLY);
         if (fd < 0) {
-            dprintf(1, "SLOT %c empty %s\n", slots[i], dev);
+            dprintf(1, "SLOT %c unreadable %s\n", slots[i], dev);
             continue;
         }
         struct mtd_info_user mi;
         unsigned char hdr[576];
         if (fd_is_mtd(fd, &mi) != 1
-            || boot_pread_fd(fd, 0, hdr, sizeof hdr) != (ssize_t)sizeof hdr
-            || memcmp(hdr, "ANDROID!", 8) != 0) {
+            || boot_pread_fd(fd, 0, hdr, sizeof hdr) != (ssize_t)sizeof hdr) {
             close(fd);
-            dprintf(1, "SLOT %c empty %s\n", slots[i], dev);
+            dprintf(1, "SLOT %c unreadable %s\n", slots[i], dev);
             continue;
         }
         close(fd);
+        if (memcmp(hdr, "ANDROID!", 8) != 0) {
+            dprintf(1, "SLOT %c empty %s\n", slots[i], dev);
+            continue;
+        }
         char cmd[513];
         memcpy(cmd, hdr + 64, 512);
         cmd[512] = 0;
@@ -4457,7 +4535,7 @@ static int tool_main(int argc, char **argv)
                    "       %s --boot-info\n"
                    "       %s --boot-read <skip_2k> <count_2k>\n"
                    "       %s --boot-write <boot.img>\n"
-                   "       %s --mtd-read <boot_a|boot_b> <out.img>\n"
+                   "       %s --mtd-read <boot_a|boot_b> <out.img> [bytes]\n"
                    "       %s --mtd-write <boot_a|boot_b> <in.img>\n"
                    "       %s --mtd-slot-info\n"
                    "       %s --check-system <a|b> [relpath...]\n"
@@ -4477,8 +4555,8 @@ static int tool_main(int argc, char **argv)
         return tool_boot_read(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "--boot-write"))
         return tool_boot_write(argv[2]);
-    if (argc == 4 && !strcmp(argv[1], "--mtd-read"))
-        return tool_mtd_read(argv[2], argv[3]);
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--mtd-read"))
+        return tool_mtd_read(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     if (argc == 4 && !strcmp(argv[1], "--mtd-write"))
         return tool_mtd_write(argv[2], argv[3]);
     if (argc == 2 && !strcmp(argv[1], "--mtd-slot-info"))
