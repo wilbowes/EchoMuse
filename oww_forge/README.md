@@ -365,9 +365,9 @@ recordings (`real_*`) are never used for this. A build that cannot make them
 logs a warning and publishes without; that Echo starts each command at a fixed
 260 ms before the detection instead.
 
-This exporter publishes ONNX only. Converting it separately to TFLite does not
-preserve these ONNX fields; metadata must be carried by that converter if a
-future consumer needs it.
+The `.tflite` copy carries none of these fields. What Linux Voice Assistant
+needs from them (the wake word, the language and the cutoff) is written to its
+`.json` instead.
 
 The real export/read/inference regression runs in the separate CI job:
 `python -m pytest oww_forge/tests/` (pytest, numpy, pyyaml, onnx and onnxruntime).
