@@ -1,5 +1,6 @@
 # Pins follow openWakeWord's automatic_model_training notebook (minus
-# tensorflow/onnx_tf — we only export ONNX; the controller runs onnxruntime).
+# tensorflow/onnx_tf — the controller runs onnxruntime; the TFLite copy for
+# other assistants is made in its own venv, see the Dockerfile and tflite_export.py).
 # numpy must stay <2 for this dependency generation.
 numpy==1.26.4
 scipy==1.11.4

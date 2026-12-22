@@ -33,6 +33,10 @@ WAKEWORDS = DATA / "wakewords"
 MODELS = DATA / "models"
 FORGE_DIR = Path(__file__).parent
 TRAIN_PY = "/opt/openwakeword/openwakeword/train.py"
+# TensorFlow's own venv (Dockerfile): tflite_export.py runs there, never here.
+TFLITE_PYTHON = os.environ.get("FORGE_TFLITE_PYTHON", "/opt/tflite/bin/python")
+# What a model carries beside its .onnx; renamed and deleted with it.
+MODEL_SIDECARS = (".tflite", ".json")
 
 PIPER_CKPT = ASSETS / "piper" / "en_US-libritts_r-medium.pt"
 PIPER_CKPT_URL = (
@@ -130,6 +134,58 @@ def rename_wakeword(old: str, new: str) -> None:
     src.rename(dest)
     if (MODELS / f"{old}.onnx").exists():
         (MODELS / f"{old}.onnx").rename(MODELS / f"{new}.onnx")
+    rename_tflite(old, new)
+
+
+def rename_tflite(old: str, new: str) -> None:
+    """The .tflite moves with its model; the .json names that file inside, so
+    it is rewritten rather than renamed (Linux Voice Assistant resolves
+    `model` beside the .json)."""
+    tfl, desc = MODELS / f"{old}.tflite", MODELS / f"{old}.json"
+    if tfl.exists():
+        tfl.rename(MODELS / f"{new}.tflite")
+    if desc.exists():
+        try:
+            d = json.loads(desc.read_text())
+            d["model"] = f"{new}.tflite"
+            (MODELS / f"{new}.json").write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+        finally:
+            desc.unlink()
+
+
+def export_tflite(name: str, config: dict) -> bool:
+    """Write <name>.tflite + <name>.json beside the model (#1298). Best effort:
+    the ONNX model is what EchoMuse uses, so a failure here is reported and
+    the build still succeeds. Returns whether the files were written."""
+    from model_metadata import training_metadata
+
+    model = MODELS / f"{name}.onnx"
+    if not model.exists():
+        log(f"no model to convert: {model} (run forge.py build first)")
+        return False
+    try:
+        meta = training_metadata(config)
+    except ValueError as e:
+        log(f"WARNING: TFLite export skipped: {e}")
+        return False
+    # A pair from an earlier model must never sit beside a newer one.
+    for ext in MODEL_SIDECARS:
+        (MODELS / f"{name}{ext}").unlink(missing_ok=True)
+    if not Path(TFLITE_PYTHON).exists():
+        log("TFLite export is not in this install (no TensorFlow venv); the ONNX model is unaffected")
+        return False
+    cmd = [TFLITE_PYTHON, "-I", str(FORGE_DIR / "tflite_export.py"), str(model),
+           "--wake-word", meta["wake_word"], "--language", meta["language"]]
+    if config.get("recommended_threshold") is not None:
+        cmd += ["--cutoff", str(config["recommended_threshold"])]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-8:])
+        log(f"WARNING: TFLite export failed; the ONNX model is unaffected\n{tail}")
+        return False
+    ready = [line for line in r.stdout.splitlines() if line.startswith("tflite ready")]
+    log(ready[-1] if ready else f"tflite ready: {MODELS / name}.tflite")
+    return True
 
 
 def download(url: str, dest: Path) -> None:
@@ -513,6 +569,7 @@ def cmd_build(args) -> None:
             sys.exit("training config changed during the build; refusing to publish mismatched metadata")
         publish_model(src, dest, config, wakeend_metadata(work))
         log(f"model ready: {dest} ({dest.stat().st_size / 1e3:.0f} kB)")
+        export_tflite(name, config)
         log("install into EchoMuse: see oww_forge/README.md §Installing")
 
 
@@ -619,6 +676,16 @@ def cmd_test(args) -> None:
         print(f"{wav}: peak score {peak:.3f}")
 
 
+def cmd_tflite(args) -> None:
+    import yaml
+
+    cfg_path = WAKEWORDS / args.name / "config.yml"
+    if not cfg_path.exists():
+        sys.exit(f"no such wake word: {cfg_path} missing")
+    if not export_tflite(args.name, yaml.safe_load(cfg_path.read_text())):
+        sys.exit(1)
+
+
 # ---------------------------------------------------------------- ui
 
 def cmd_ui(args) -> None:
@@ -700,6 +767,10 @@ def main() -> None:
     p.add_argument("name")
     p.add_argument("--wav", nargs="+", required=True, help="wav file(s) or directorie(s)")
     p.set_defaults(func=cmd_test)
+
+    p = sub.add_parser("tflite", help="write a .tflite + .json copy of a built model (openWakeWord TFLite users)")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_tflite)
 
     args = ap.parse_args()
     args.func(args)
