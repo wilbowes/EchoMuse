@@ -73,9 +73,10 @@ WORKDIR /app
 # ARG only reaches a RUN's cache key when the RUN uses it. A local or add-on
 # build passes nothing and behaves as before.
 #
-# curl is for vendoring JS dependencies.
+# curl is for vendoring JS dependencies. libopus0 encodes replies (em_opus.py);
+# ffmpeg pulls it in anyway, and it is named so that dropping ffmpeg would not.
 ARG APT_SNAPSHOT=unset
-RUN echo "apt snapshot: ${APT_SNAPSHOT}" && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends curl ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN echo "apt snapshot: ${APT_SNAPSHOT}" && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends curl ffmpeg libopus0 && rm -rf /var/lib/apt/lists/*
 # Install Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

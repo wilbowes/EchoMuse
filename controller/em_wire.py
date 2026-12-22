@@ -131,4 +131,9 @@ CONTROLLER_FEATURES = ["ble_adverts_data", "listen_session", "output_chain",
 BLE_GATT_TYPE      = em_ble_gatt.FRAME_BLE_GATT
 SPEAKER_FRAME_TYPE = 0x02
 SPEAKER_EOS_TYPE   = 0x03
+# One Opus packet of a voice reply (em_opus.py), in place of SPEAKER_FRAME_TYPE
+# for a device that announced "voice_opus". Never sent otherwise: older firmware
+# drops the frame, which is a silent reply. The stream still ends with
+# SPEAKER_EOS_TYPE.
+VOICE_OPUS_TYPE    = 0x09
 MIC_HEADER_LEN     = 3   # [type][seq_hi][seq_lo]

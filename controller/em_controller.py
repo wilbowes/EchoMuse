@@ -47,6 +47,7 @@ Device WebSocket protocol:
 
   /data — Server → Device:
     <binary> [0x02][PCM mono S16_LE 48kHz — 4096 bytes per period]
+    <binary> [0x09][Opus packet, 48kHz mono]   (only if voice_opus)
     <binary> [0x03] end of audio stream
 
   /shell — bidirectional raw binary (demand-opened by device on

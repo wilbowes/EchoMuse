@@ -76,6 +76,10 @@ const (
 	// notifying peripheral can be chatty. Only used when the device announces
 	// `ble_connect` and the controller announces it back.
 	frameTypeBleGatt = byte(0x08)
+	// frameTypeVoiceOpus is one Opus packet of a voice reply (48 kHz mono),
+	// in place of frameTypeSpeaker. Sent only to a device announcing
+	// "voice_opus"; the stream still ends with frameTypeEOS.
+	frameTypeVoiceOpus = byte(0x09)
 )
 
 // Listen states, reported to the controller as listen_state. See
@@ -1136,6 +1140,12 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		}
 	}()
 
+	var voice *voiceOpus
+	if d.spk != nil {
+		voice = newVoiceOpus(d.spk.PumpDecoded)
+		defer voice.close()
+	}
+
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
@@ -1152,9 +1162,18 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 					log.Printf("[data] PumpPeriod error: %v", err)
 				}
 			}
+		case frameTypeVoiceOpus:
+			if voice != nil {
+				if err := voice.packet(data[1:]); err != nil {
+					log.Printf("[data] reply audio error: %v", err)
+				}
+			}
 		case frameTypeEOS:
 			log.Println("[data] Speaker: end of stream")
 			if d.spk != nil {
+				if err := voice.end(); err != nil {
+					log.Printf("[data] reply audio error: %v", err)
+				}
 				d.spk.EndStream()
 			}
 		case frameTypeMusic:

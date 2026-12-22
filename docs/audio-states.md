@@ -80,6 +80,7 @@ than to weaken this rule.
 |---|---|---|---|
 | `0x01` | device → controller | Mic PCM | — |
 | `0x02` | controller → device | Voice PCM (48kHz mono S16_LE) | `frameTypeSpeaker` |
+| `0x09` | controller → device | Voice as Opus packets, in place of `0x02`, on firmware announcing `voice_opus` | `frameTypeVoiceOpus` |
 | `0x03` | controller → device | Voice end-of-stream | `frameTypeEOS` |
 | `0x04` | controller → device | **Music PCM** | `frameTypeMusic` |
 | `0x05` | controller → device | **Music end-of-stream** | `frameTypeMusicEOS` |

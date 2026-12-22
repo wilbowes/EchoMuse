@@ -37,8 +37,8 @@ jobs:
       # real shell, with busybox as the device has it. Without one the test
       # would skip, so it fails under CI instead — a skipped check of what is
       # written to a boot partition is not a pass.
-      - name: busybox, for the emOS update's device commands
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
+      - name: busybox for the emOS update's device commands, libopus for reply audio
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox libopus0
       - name: Run pytest
         working-directory: controller
         run: python -m pytest tests/ -v --cov --cov-report=term --cov-report=json:coverage.json

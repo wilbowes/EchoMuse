@@ -98,7 +98,7 @@ def test_the_pacing_wait_is_raced_against_cancel():
     add pacing latency to the one thing that must never be delayed.
     """
     block = _sources.def_source("send_period")
-    block = block[:block.index("sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS")]
+    block = block[:block.index("sent_seconds += framer.seconds")]
     assert "em_pacing.lead_delay(" in block, "send_period must consult the pacer"
     assert "cancel_event.wait()" in block, \
         "the pacing wait must be raced against cancel_event, not a bare sleep"
@@ -112,7 +112,7 @@ def test_the_first_period_is_never_paced():
     first-period branch.
     """
     block = _sources.def_source("send_period")
-    block = block[:block.index("sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS")]
+    block = block[:block.index("sent_seconds += framer.seconds")]
     first = block.index("First streamed PCM period")
     assert block.index("em_pacing.lead_delay(") > first, \
         "pacing must come after the first-period branch, never before it"

@@ -50,6 +50,8 @@ Listed because they end up in the published container image:
   redistributed with it.
 - **ffmpeg** (LGPL-2.1+ as packaged by Debian) — invoked as a separate
   process, never linked.
+- **libopus** (BSD-3-Clause, as packaged by Debian) — loaded by the controller
+  to encode reply audio (`controller/em_opus.py`).
 - The Python dependencies in `controller/requirements.txt`, all permissive.
 
 ## Wake word models

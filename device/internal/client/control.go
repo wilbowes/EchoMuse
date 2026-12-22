@@ -1383,11 +1383,14 @@ func capabilities() []string {
 	// owwThreshold2) on the same features and names the model that fired on
 	// oww_wake (#112). Without it the dashboard offers no second word (unless
 	// the controller scores the wake word) and says the firmware needs updating.
+	//
+	// "voice_opus": this firmware decodes voice replies sent as Opus packets
+	// (frameTypeVoiceOpus). Without it the controller sends them raw.
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "ble_connect"}
+		"wake_word_off", "sendspin", "identify_ring", "playback_start", "voice_opus", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}

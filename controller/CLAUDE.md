@@ -171,8 +171,9 @@ A backup `<db>.pre-v<N>.bak` is taken first, **N being the version left** (v32 �
    and still records the wake and plays the cue (`record_dropped_wake`);
    `em_arbiter` knows nothing of it.
 2. **Voice turn**: drain → `voice_lock` → mic to HA → TTS → EQ → guard →
-   limiter → `0x02` paced `VOICE_LEAD_S` 4.0s ahead, streamed, never
-   accumulated. **TTS is requested as WAV and passed through with no
+   limiter → `0x02` (or `0x09` Opus, `em_opus`, only to an Echo announcing
+   `voice_opus` and `output_chain`) paced `VOICE_LEAD_S` 4.0s ahead,
+   streamed, never accumulated. **TTS is requested as WAV and passed through with no
    decoder** (`em_wav`); else ffmpeg `-threads 1`. `contextlib.aclosing` at
    every level. Retry only before the first PCM.
 3. **Media playback** (`em_player`): ffmpeg → same plane, `LEAD_S` 4.0s.

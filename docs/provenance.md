@@ -91,6 +91,7 @@ Last full pass: 2026-11-22.
 | Ducking with a gain ramp | `bindings/speaker/mix.go` | broadcast voice-over ducking | old | — |
 | Wake and volume cues: tones with raised-cosine edges | `cue` | trivial | old | — |
 | Opus decode | `device/internal/opus` | RFC 6716 (2012), BSD | recent | — |
+| Opus encode (reply audio) | `em_opus`, Debian's libopus | RFC 6716 (2012), BSD | recent | raw PCM frames (12x the data) |
 
 ## Turn stage (in flight: `feat/turn-segment`)
 
