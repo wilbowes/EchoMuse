@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.29.0-ea.5 (Early Access)
+
+**The SSH switch on an Echo's Config tab works without setting Advanced to Device first.** Nothing else changes from ea.4. Firmware stays at v2.21.0-ea.4 and emOS at emos-v0.12.
+
+**No database changes since 2.28.0.**
+
+### Fixed
+
+- **SSH couldn't be turned on for an Echo that follows the fleet's Advanced settings**, which every Echo does by default: the switch was locked along with the rest of the section. If you set Advanced to Device to get round it, you can set it back to Fleet and SSH stays as it is (#1415).
+
+### Known issues
+
+- Two wake words that sound alike can be confused: the Echo wakes once, but the Activity tab may name the other word.
+- With Hey Mycroft, the end of the wake word can still reach speech-to-text in front of the command (#1173).
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+
 ## 2.29.0-ea.4 (Early Access)
 
 **An Echo can now wake to two words.** On its Config tab under Wake word, tap 2 on a second word's tile; both words go to your main Home Assistant assistant. Pair with firmware v2.21.0-ea.4, which this controller offers, and emOS emos-v0.12. An Echo on older firmware keeps to one word unless the controller listens for its wake word.
