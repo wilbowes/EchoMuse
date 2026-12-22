@@ -10934,7 +10934,14 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       <Stage n="05" title="Advanced"
         chips={<><ScopeChip tone="device">Device</ScopeChip><ScopeChip>Button turns only</ScopeChip></>}
         desc="Everything here affects only bounded button-press turns — except the action button setting, which decides whether a tap starts one at all, and the USB console and controller address, which are not about turns. Wake-word turns stream continuously — Home Assistant's VAD endpoints them, and the controller closes accidental wakes after 5s of silence relative to the room's measured noise floor — so none of these settings touch the wake path."
-        scope={scopeEl('advanced')} dim={secStyle('advanced')}>
+        scope={scopeEl('advanced')} dim={secStyle('advanced')}
+        after={<>
+          {subHeader('SSH')}
+          {/* Per Echo, never fleet: the fleet view says where it lives. */}
+          {sshPanel || <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>
+            {scoped ? 'Needs emOS on this Echo, with an image that includes SSH.' : 'Turned on per Echo, in that Echo\'s config.'}
+          </div>}
+        </>}>
         {subHeader('Action button', true)}
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
           {/* Offered only when the device says it can measure a hold. The
@@ -10971,13 +10978,6 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             min={0} max={90} unit="min"
             disabled={!emosFleet}
             onChange={v => set('consoleTimeoutMin', v)}/>
-        </div>
-        {subHeader('SSH')}
-        <div style={{ ...inputStyle }}>
-          {/* Per Echo, never fleet: the fleet view says where it lives. */}
-          {sshPanel || <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>
-            {scoped ? 'Needs emOS on this Echo, with an image that includes SSH.' : 'Turned on per Echo, in that Echo\'s config.'}
-          </div>}
         </div>
         {subHeader('Controller address')}
         <div style={{ ...inputStyle }}>
