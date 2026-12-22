@@ -108,6 +108,7 @@ def rename_wakeword(old: str, new: str) -> None:
     """Move every file that carries the name, and the two config lines that
     record it. Callers make sure no job is using the word."""
     new = check_name(new)
+    model_path(old, ".onnx")  # refuse a "../" old name before anything moves
     src, dest = WAKEWORDS / old, WAKEWORDS / new
     if not (src / "config.yml").exists():
         raise FileNotFoundError(f"no such wake word: {old}")
@@ -137,18 +138,29 @@ def rename_wakeword(old: str, new: str) -> None:
     rename_tflite(old, new)
 
 
+def model_path(name: str, ext: str) -> Path:
+    """MODELS/<name><ext>, refused unless that is directly inside MODELS.
+    A web route's {name} can carry "../": aiohttp decodes %2F after routing
+    (aiohttp 3.14: /api/models/..%2F..%2Fx.tflite gives name "../../x")."""
+    base = os.path.normpath(os.path.abspath(MODELS))
+    path = os.path.normpath(os.path.join(base, f"{name}{ext}"))
+    if not path.startswith(base + os.sep) or os.path.dirname(path) != base:
+        raise ValueError(f"not a model name: {name!r}")
+    return Path(path)
+
+
 def rename_tflite(old: str, new: str) -> None:
     """The .tflite moves with its model; the .json names that file inside, so
     it is rewritten rather than renamed (Linux Voice Assistant resolves
     `model` beside the .json)."""
-    tfl, desc = MODELS / f"{old}.tflite", MODELS / f"{old}.json"
+    tfl, desc = model_path(old, ".tflite"), model_path(old, ".json")
     if tfl.exists():
-        tfl.rename(MODELS / f"{new}.tflite")
+        tfl.rename(model_path(new, ".tflite"))
     if desc.exists():
         try:
             d = json.loads(desc.read_text())
             d["model"] = f"{new}.tflite"
-            (MODELS / f"{new}.json").write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+            model_path(new, ".json").write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
         finally:
             desc.unlink()
 
@@ -170,7 +182,7 @@ def export_tflite(name: str, config: dict) -> bool:
         return False
     # A pair from an earlier model must never sit beside a newer one.
     for ext in MODEL_SIDECARS:
-        (MODELS / f"{name}{ext}").unlink(missing_ok=True)
+        model_path(name, ext).unlink(missing_ok=True)
     if not Path(TFLITE_PYTHON).exists():
         log("TFLite export is not in this install (no TensorFlow venv); the ONNX model is unaffected")
         return False

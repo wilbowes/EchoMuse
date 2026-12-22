@@ -163,3 +163,45 @@ def test_the_image_ships_the_converter_and_its_venv():
     assert "tflite_export.py" in copied
     assert "python -m venv /opt/tflite" in text
     assert forge.TFLITE_PYTHON == "/opt/tflite/bin/python" or "FORGE_TFLITE_PYTHON" in forge.os.environ
+
+
+@pytest.mark.parametrize("bad", ["../x", "../../etc/passwd", "a/b", "/abs"])
+def test_model_path_refuses_anything_outside_models(models, bad):
+    # aiohttp decodes %2F after routing, so a URL {name} can carry these.
+    with pytest.raises(ValueError):
+        forge.model_path(bad, ".tflite")
+
+
+def test_model_path_is_the_file_in_models(models):
+    assert forge.model_path("Hey Verona", ".json") == models / "Hey Verona.json"
+
+
+def test_rename_refuses_a_traversing_old_name_before_moving_anything(models, tmp_path, monkeypatch):
+    ww = tmp_path / "wakewords"
+    (ww / "w").mkdir(parents=True)
+    (ww / "w" / "config.yml").write_text("model_name: \"w\"\n")
+    monkeypatch.setattr(forge, "WAKEWORDS", ww / "sub")
+    with pytest.raises(ValueError):
+        forge.rename_wakeword("../w", "moved")
+    assert (ww / "w" / "config.yml").exists()
+
+
+def test_web_refuses_an_encoded_slash_in_a_model_name(models, monkeypatch):
+    aiohttp_test = pytest.importorskip("aiohttp.test_utils")
+    import asyncio
+    import forge_web
+    outside = models.parent / "secret.json"
+    outside.write_text("{}")
+
+    async def run():
+        client = aiohttp_test.TestClient(aiohttp_test.TestServer(forge_web.make_app()))
+        await client.start_server()
+        try:
+            got = (await client.get("/api/models/..%2Fsecret.json")).status
+            deleted = (await client.delete("/api/wakewords/..%2Fx")).status
+        finally:
+            await client.close()
+        return got, deleted
+
+    got, deleted = asyncio.run(run())
+    assert got == 404 and deleted == 400 and outside.exists()

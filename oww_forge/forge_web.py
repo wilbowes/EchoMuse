@@ -710,13 +710,17 @@ async def api_test(request):
 
 async def api_delete(request):
     name = request.match_info["name"]
+    try:  # before anything is removed: a decoded %2F can put "../" in name
+        sidecars = [forge.model_path(name, ext) for ext in forge.MODEL_SIDECARS]
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e))
     _require_wakeword(name)
     if _job and _job.poll() is None and name in _job.label:
         raise web.HTTPConflict(text="a job for this wake word is running")
     shutil.rmtree(forge.WAKEWORDS / name, ignore_errors=True)
     (forge.MODELS / f"{name}.onnx").unlink(missing_ok=True)
-    for ext in forge.MODEL_SIDECARS:
-        (forge.MODELS / f"{name}{ext}").unlink(missing_ok=True)
+    for path in sidecars:
+        path.unlink(missing_ok=True)
     return web.json_response({"ok": True})
 
 
@@ -735,9 +739,11 @@ async def api_rename(request):
 
 def _model_file(request, ext: str):
     name = request.match_info["name"]
-    path = forge.MODELS / f"{name}{ext}"
-    # The route admits any {name}; only a file directly in MODELS is served.
-    if path.parent != forge.MODELS or not path.is_file():
+    try:
+        path = forge.model_path(name, ext)
+    except ValueError:
+        raise web.HTTPNotFound()
+    if not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={
         "Content-Disposition": f'attachment; filename="{name}{ext}"'})
