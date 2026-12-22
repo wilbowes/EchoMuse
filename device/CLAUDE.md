@@ -119,7 +119,7 @@ raw frame (the board's MicArray: biscuit 9ch S24_3LE, Dot 3 4ch S32_LE) → beam
   the stream's. Evenly, because the lock is not trustworthy (it wandered across
   three directions for one still talker, 15LE 2026-11-20). Each costs a scorer.
 - **Barge-in** (controller `em_barge_watcher.barge_watcher`): device `speaker_flush` drains and
-  discards until EOS. `bargeInThreshold` (0.05–0.10) sits below `owwThreshold`
+  discards until EOS. `bargeInThreshold` (0.25 by default) sits below `owwThreshold`
   by design (echo depresses speech-over-TTS scores). **A barge must abort HA's
   run before starting the interrupting turn** (`controller/CLAUDE.md`).
 - **AGC** (`internal/processor/`): lock_mic only, release frozen in silence.
