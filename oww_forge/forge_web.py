@@ -712,8 +712,8 @@ async def api_delete(request):
     name = request.match_info["name"]
     try:  # before anything is removed: a decoded %2F can put "../" in name
         sidecars = [forge.model_path(name, ext) for ext in forge.MODEL_SIDECARS]
-    except ValueError as e:
-        raise web.HTTPBadRequest(text=str(e))
+    except ValueError:
+        raise web.HTTPBadRequest(text="not a wake word name")
     _require_wakeword(name)
     if _job and _job.poll() is None and name in _job.label:
         raise web.HTTPConflict(text="a job for this wake word is running")
