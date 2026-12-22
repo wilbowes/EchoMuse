@@ -29,6 +29,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -1022,6 +1023,9 @@ static int  is_nand_board(void);
 #ifndef PROCCMDLINE
 #define PROCCMDLINE "/proc/cmdline"
 #endif
+#ifndef IDME_TYPE_PATH
+#define IDME_TYPE_PATH "/proc/idme/device_type_id"
+#endif
 #ifndef GOODIMG
 #define GOODIMG   "/data/emos/boot-good.img"
 #endif
@@ -1555,13 +1559,16 @@ static void write_rollback_record(int tries)
 }
 
 /* Write the known-good image back over the boot partition and reboot into it. */
+enum bcb_op { BCB_STATUS, BCB_ACTIVATE, BCB_SUCCESS, BCB_UNCONFIRM };
+static int bcb_exec(enum bcb_op op, int slot_idx, int quiet);
+
 static void restore_good(int tries)
 {
     int in = open(GOODIMG, O_RDONLY);
     if (in < 0)
         return;
     struct stat st;
-    if (fstat(in, &st) != 0 || st.st_size < 2048
+    if (fstat(in, &st) != 0 || st.st_size < 4096
         || boot_image_len(in) != st.st_size) {
         close(in);
         return;
@@ -1575,8 +1582,27 @@ static void restore_good(int tries)
     char from[41] = "unknown", to[41] = "unknown";
     image_id_hex(bdev, from);
     image_id_hex(GOODIMG, to);
+    if (is_nand_board()) {
+        /* If flash already matches boot-good.img (e.g. WiFi down for 3 boots),
+         * never erase NAND just to rewrite identical bytes. */
+        if (strcmp(from, "unknown") != 0 && strcmp(from, to) == 0) {
+            close(in);
+            note("rollback skipped on NAND: %s already matches GOODIMG (%s)\n",
+                 bdev, from);
+            return;
+        }
+        /* Clear the BCB successful bit BEFORE erasing NAND so power loss mid-
+         * erase still falls back to Mode-3 after preloader retries expire. */
+        int slot = read_booted_slot();
+        if (slot < 0 || bcb_exec(BCB_UNCONFIRM, slot, 1) != 0) {
+            close(in);
+            restore_failed = 1;
+            note("rollback refused on NAND: could not unconfirm BCB slot %d\n", slot);
+            return;
+        }
+    }
     int out = open(bdev, O_RDWR);
-    if (out < 0)
+    if (!is_nand_board() && out < 0)
         out = open(bdev, O_WRONLY);
     if (out < 0) {
         close(in);
@@ -2076,7 +2102,7 @@ static enum board board(void)
         return b;
     known = 1;
     char raw[64];
-    int fd = open("/proc/idme/device_type_id", O_RDONLY);
+    int fd = open(IDME_TYPE_PATH, O_RDONLY);
     if (fd < 0)
         return b;
     ssize_t n = read(fd, raw, sizeof raw - 1);
@@ -2308,7 +2334,7 @@ static int run_wait_timeout(char *const argv[], int timeout_ms)
 }
 
 /* Defined below, with the Amazon rolling-BCB helpers. */
-static void bcb_mark_running_slot_successful(void);
+static int bcb_mark_running_slot_successful(void);
 
 /* /etc/resolv.conf from the DHCP lease (#1066).
  *
@@ -3391,14 +3417,16 @@ static void net_main(void)
         /* The controller removed the mark: the trial passed. Up here because
          * the branches below `continue`, and this must run every turn. */
         if (netup && !confirmed && !trial_pending()) {
-            confirmed = 1;
             if (restore_failed) {
+                confirmed = 1;
                 netlog("rollback: refusing boot confirmation after failed restore\n");
             } else {
-                netlog("trial: confirmed by the controller\n");
-                write_state(0);
                 promote_good();
-                bcb_mark_running_slot_successful();
+                if (bcb_mark_running_slot_successful() == 0) {
+                    confirmed = 1;
+                    netlog("trial: confirmed by the controller\n");
+                    write_state(0);
+                }
             }
         }
 
@@ -3546,10 +3574,11 @@ static void net_main(void)
                         confirmed = 1;
                         netlog("rollback: refusing boot confirmation after failed restore\n");
                     } else {
-                        confirmed = 1;
-                        write_state(0);
                         promote_good();
-                        bcb_mark_running_slot_successful();
+                        if (bcb_mark_running_slot_successful() == 0) {
+                            confirmed = 1;
+                            write_state(0);
+                        }
                     }
                     update_resolv();
                     ntp = spawn(ntpd);
@@ -3765,10 +3794,15 @@ static int bcb_apply_success(unsigned char *record, int slot_idx)
 }
 
 /* Reset `slot_idx` to unconfirmed trial state (`0x7f`: prio 15, 7 tries,
- * successful=0) before an in-place NAND OTA write, while preserving the
- * fallback slot below priority 15. Returns 0 if already in that state, else 1. */
+ * successful=0) before an in-place NAND write, ONLY if the other slot is
+ * boot-eligible (priority > 0 and either marked successful or tries > 0).
+ * Returns -1 if fallback is not boot-eligible, 0 if already `0x7f`, else 1. */
 static int bcb_apply_unconfirm(unsigned char *record, int slot_idx)
 {
+    unsigned char oth = record[0x365 + (1 - slot_idx)];
+    unsigned oprio = oth & 0x0f;
+    if (oprio == 0 || ((oth & 0x80) == 0 && ((oth >> 4) & 0x07) == 0))
+        return -1;
     unsigned char orig_a = record[0x365], orig_b = record[0x366];
     bcb_apply_activate(record, slot_idx);
     return (record[0x365] != orig_a || record[0x366] != orig_b) ? 1 : 0;
@@ -3892,10 +3926,11 @@ static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
         return -1;
     }
 
-    /* New block verified on flash: now retire old valid block(s). */
+    /* New block verified on flash: retire old valid block(s) from highest
+     * index down so a stale duplicate never outlives a lower block. */
     memset(verify, 0xff, mi->writesize);
     unsigned char p0[4096];
-    for (int i = 0; i < 8; i++) {
+    for (int i = 7; i >= 0; i--) {
         if (!valid[i])
             continue;
         uint32_t old_off = (uint32_t)i * mi->erasesize;
@@ -3907,8 +3942,6 @@ static int bcb_commit_fd(int fd, const struct mtd_info_user *mi,
     }
     return 0;
 }
-
-enum bcb_op { BCB_STATUS, BCB_ACTIVATE, BCB_SUCCESS, BCB_UNCONFIRM };
 
 static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
 {
@@ -3924,6 +3957,9 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         if (!quiet) dprintf(2, "bcb: open %s: %s\n", dev, strerror(errno));
         return 1;
     }
+    /* Serialize concurrent mutating BCB writers (e.g. net_main vs OTA shell). */
+    if (mutating)
+        (void)flock(fd, LOCK_EX);
     struct mtd_info_user mi;
     if (fd_is_mtd(fd, &mi) != 1 || mi.size != 2097152u
         || mi.erasesize != 262144u || mi.writesize != 4096u) {
@@ -3939,26 +3975,27 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         close(fd);
         return 1;
     }
+    /* Scan each block independently: an ECC failure on one torn spare block
+     * marks that block unusable rather than aborting the whole scan. */
     int is_bad[8] = {0}, valid[8] = {0}, chosen = -1, spare = -1;
-    int io_err = 0;
-    struct mtd_ecc_stats ecc_before, ecc_after;
-    int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
     for (int i = 0; i < 8; i++) {
         loff_t bb = (loff_t)i * mi.erasesize;
         int bad = MTD_IOCTL(fd, MEMGETBADBLOCK, &bb);
-        if (bad < 0) { io_err = 1; break; }
-        is_bad[i] = bad > 0;
-        if (!is_bad[i] && mtd_read_exact(fd, (off_t)bb,
-                blocks + (size_t)i * mi.erasesize, mi.erasesize) != 0) {
-            io_err = 1;
-            break;
+        if (bad != 0) {
+            is_bad[i] = 1;
+            continue;
+        }
+        struct mtd_ecc_stats ecc_before = {0}, ecc_after = {0};
+        int have_ecc = (MTD_IOCTL(fd, ECCGETSTATS, &ecc_before) == 0);
+        if (mtd_read_exact(fd, (off_t)bb,
+                blocks + (size_t)i * mi.erasesize, mi.erasesize) != 0
+            || (have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
+                             || ecc_after.failed > ecc_before.failed))) {
+            is_bad[i] = 1;
         }
     }
-    if (!io_err && have_ecc && (MTD_IOCTL(fd, ECCGETSTATS, &ecc_after) != 0
-                                || ecc_after.failed > ecc_before.failed))
-        io_err = 1;
-    if (io_err || bcb_rr_scan_buf(blocks, mi.erasesize, is_bad, 8,
-                                  &chosen, valid, &spare) != 0) {
+    if (bcb_rr_scan_buf(blocks, mi.erasesize, is_bad, 8,
+                        &chosen, valid, &spare) != 0) {
         if (!quiet) dprintf(2, "bcb: no valid Amazon RR BCB found in %s\n", dev);
         free(blocks);
         free(verify);
@@ -3981,15 +4018,9 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         close(fd);
         return 0;
     }
-    if (valid_count != 1) {
-        if (!quiet)
-            dprintf(2, "bcb: refusing write with %d valid BCB blocks in misc\n",
-                    valid_count);
-        free(blocks);
-        free(verify);
-        close(fd);
-        return 1;
-    }
+    /* Allow valid_count >= 1: an interrupted prior commit can leave two valid
+     * blocks, and bcb_commit_fd() retires every old valid block so mutating
+     * self-heals back to valid_count == 1. */
     int changed = 1;
     if (op == BCB_ACTIVATE) {
         bcb_apply_activate(rec, slot_idx);
@@ -4003,7 +4034,7 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
             close(fd);
             return 1;
         }
-        if (changed == 0) {
+        if (changed == 0 && valid_count == 1) {
             unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
             const char *act = pb > pa ? "b" : "a";
             if (!quiet)
@@ -4016,7 +4047,16 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
         }
     } else if (op == BCB_UNCONFIRM) {
         changed = bcb_apply_unconfirm(rec, slot_idx);
-        if (changed == 0) {
+        if (changed < 0) {
+            if (!quiet)
+                dprintf(2, "bcb: refusing unconfirm — fallback slot %c is not boot-eligible (0x%02x)\n",
+                        slot_idx ? 'a' : 'b', rec[0x365 + (1 - slot_idx)]);
+            free(blocks);
+            free(verify);
+            close(fd);
+            return 1;
+        }
+        if (changed == 0 && valid_count == 1) {
             unsigned pa = rec[0x365] & 0x0f, pb = rec[0x366] & 0x0f;
             const char *act = pb > pa ? "b" : "a";
             if (!quiet)
@@ -4067,14 +4107,14 @@ static int bcb_exec(enum bcb_op op, int slot_idx, int quiet)
     return 0;
 }
 
-static void bcb_mark_running_slot_successful(void)
+static int bcb_mark_running_slot_successful(void)
 {
     if (!is_nand_board())
-        return;
+        return 0;
     int slot = read_booted_slot();
     if (slot < 0) {
         netlog("bcb: unknown booted slot, cannot mark successful\n");
-        return;
+        return -1;
     }
     int rc = bcb_exec(BCB_SUCCESS, slot, 1);
     if (rc != 0 && bcb_last_err[0])
@@ -4082,6 +4122,7 @@ static void bcb_mark_running_slot_successful(void)
                slot ? 'b' : 'a', rc, bcb_last_err);
     else
         netlog("bcb: mark slot %c successful rc=%d\n", slot ? 'b' : 'a', rc);
+    return rc;
 }
 
 static int tool_mtd_read(const char *part_name, const char *out_path,
@@ -4129,12 +4170,18 @@ static int tool_mtd_read(const char *part_name, const char *out_path,
         len = req;
     } else {
         /* Preserve an appended Amazon/AVB DER signature block (<= 4096 bytes)
-         * when escrowing a stock signed boot image. */
-        unsigned char sig[2];
-        if ((unsigned long long)img_len + 4096ULL <= mi.size
-            && boot_pread_fd(in, (off_t)img_len, sig, sizeof sig) == (ssize_t)sizeof sig
-            && sig[0] == 0x30 && sig[1] == 0x82)
-            len = img_len + 4096;
+         * when escrowing a stock signed boot image. Fail closed if probing
+         * past img_len hits a read/ECC error rather than silently truncating. */
+        if ((unsigned long long)img_len + 4096ULL <= mi.size) {
+            unsigned char sig[2];
+            if (boot_pread_fd(in, (off_t)img_len, sig, sizeof sig) != (ssize_t)sizeof sig) {
+                dprintf(2, "mtd-read: failed probing signature tail on %s\n", dev);
+                close(in);
+                return 1;
+            }
+            if (sig[0] == 0x30 && sig[1] == 0x82)
+                len = img_len + 4096;
+        }
     }
     int out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out < 0) {

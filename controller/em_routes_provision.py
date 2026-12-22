@@ -459,6 +459,26 @@ async def _read_emos_image_parts(request: web.Request) -> dict:
     return parts
 
 
+async def _fetch_nand_sbin(reference: bytes, board: str):
+    """Fetch ARM32 WiFi/DHCP userspace tools for a NAND board when a local
+    init32 binary is supplied instead of use_latest_init."""
+    arch = em_emos_build.reference_kernel_arch(reference)
+    if not arch:
+        return {}, em_http.error(
+            "unknown_reference_arch",
+            "Could not read the kernel architecture out of that boot image.", 400)
+    _, sbin, _, err = await em_emos_ota.fetch_payload(arch, board)
+    if err is not None:
+        return {}, err
+    missing = [t for t in ("busybox", "wpa_supplicant") if t not in sbin]
+    if missing:
+        return {}, em_http.error(
+            "missing_emos_tools",
+            f"Release payload for {board} is missing required userspace tools "
+            f"({', '.join(missing)}). Refusing to build an image without WiFi support.", 502)
+    return sbin, None
+
+
 @auth.require_admin
 async def _post_provision_emos_image(request: web.Request) -> web.Response:
     """
@@ -553,8 +573,6 @@ async def _post_provision_emos_image(request: web.Request) -> web.Response:
         if parts.get("use_latest_init"):
             arch = em_emos_build.reference_kernel_arch(reference)
             if not arch:
-                # Refused, not defaulted: an init chosen by guess flashes fine
-                # and then produces no output at all.
                 return em_http.error(
                     "unknown_reference_arch",
                     "Could not read the kernel architecture out of that boot "
@@ -568,11 +586,12 @@ async def _post_provision_emos_image(request: web.Request) -> web.Response:
             log.info(f"[api] emOS image: reference kernel is {arch}, using "
                      f"{em_emos_ota.INIT_ASSETS[arch]} from {init_version}"
                      + (f" plus {', '.join(sorted(sbin))}" if sbin else ""))
+        elif (parts.get("board") or "") in em_emos_build.NAND_BOARDS:
+            sbin, err = await _fetch_nand_sbin(reference, parts["board"])
+            if err is not None:
+                return err
 
         loop = asyncio.get_event_loop()
-        # Off the event loop: gzipping a ramdisk and hashing two images blocks
-        # it for long enough to matter, and devices are streaming audio
-        # through this process while somebody provisions a new one.
         info = await loop.run_in_executor(
             None, em_emos_build.build_emos_image, reference, init_bin, version,
             "", sbin, system_part, parts.get("board") or None)

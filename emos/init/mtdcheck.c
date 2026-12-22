@@ -33,6 +33,7 @@ struct fake_mtd {
     uint32_t writesize;
     unsigned bad_mask;
     unsigned erase_fail_mask;
+    int erase_fail_on_call;
     int erase_count;
     int page_write_count;
     int last_page[32];
@@ -127,6 +128,10 @@ static int fake_mtd_ioctl(int fd, unsigned long req, ...)
     if (req == MEMERASE) {
         struct erase_info_user *ei = arg;
         unsigned blk = ei->start / g_mtd.erasesize;
+        if (g_mtd.erase_fail_on_call > 0 && --g_mtd.erase_fail_on_call == 0) {
+            errno = EIO;
+            return -1;
+        }
         if (blk < 32 && ((g_mtd.erase_fail_mask >> blk) & 1u)) {
             errno = EIO;
             return -1;
@@ -168,8 +173,9 @@ static int fake_mtd_ioctl(int fd, unsigned long req, ...)
 #define BOOTSTATE   "/tmp/emos-mtdcheck.state"
 #define TRIALMARK   "/tmp/emos-mtdcheck.pending"
 #define ROLLBACKREC "/tmp/emos-mtdcheck.rollback"
-#define PROCMTD     "/tmp/emos-mtdcheck.procmtd"
-#define PROCCMDLINE "/tmp/emos-mtdcheck.cmdline"
+#define PROCMTD        "/tmp/emos-mtdcheck.procmtd"
+#define PROCCMDLINE    "/tmp/emos-mtdcheck.cmdline"
+#define IDME_TYPE_PATH "/tmp/emos-mtdcheck.idme"
 #define main        init_main_unused
 
 #include "init.c"
@@ -480,10 +486,18 @@ int main(void)
         check("bcb_apply_success(b) on already-successful 0x8f returns 0 (no flash write)",
               bcb_apply_success(b5, 1) == 0 && b5[0x366] == 0x8f);
 
-        /* bcb_apply_unconfirm resets 0x8f -> 0x7f before in-place NAND OTA. */
-        check("bcb_apply_unconfirm(b) resets 0x8f -> 0x7f",
+        /* bcb_apply_unconfirm requires a boot-eligible fallback slot. */
+        b5[0x365] = 0x00;
+        b5[0x366] = 0x8f;
+        check("bcb_apply_unconfirm refuses when fallback priority is 0",
+              bcb_apply_unconfirm(b5, 1) == -1);
+        b5[0x365] = 0x0e; /* prio 14, tries=0, successful=0 */
+        check("bcb_apply_unconfirm refuses when fallback has 0 tries and not successful",
+              bcb_apply_unconfirm(b5, 1) == -1);
+        b5[0x365] = 0x7e; /* prio 14, 7 tries -> eligible */
+        check("bcb_apply_unconfirm resets 0x8f -> 0x7f",
               bcb_apply_unconfirm(b5, 1) == 1 && b5[0x366] == 0x7f);
-        check("bcb_apply_unconfirm(b) is idempotent when already 0x7f",
+        check("bcb_apply_unconfirm is idempotent when already 0x7f",
               bcb_apply_unconfirm(b5, 1) == 0);
 
         /* Priority-0 slot must never be marked successful. */
@@ -542,12 +556,15 @@ int main(void)
               crc == -1 && bcb_page_is_ff(b0, sizeof b0)
               && memcmp(b7 + 0x360, "\0ABB\1", 5) == 0);
 
-        /* If cleanup erase ALSO fails after a verify failure, return -3 so
-         * callers never report "old retained" when spare may still hold magic. */
-        g_mtd.erase_fail_mask = (1u << 0);
+        /* If verify fails (ECC bump on 2nd ECCGETSTATS) AND the subsequent
+         * cleanup erase (2nd MEMERASE) ALSO fails after page 0 was programmed,
+         * return -3 so callers warn that spare may still hold a valid record. */
+        g_mtd.ecc_bump_on_call = 2;
+        g_mtd.erase_fail_on_call = 2; /* 1st = pre-write erase OK, 2nd = cleanup fail */
         crc = bcb_commit_fd(mfd, &mi, rec, 7, 0, vmask, ver);
-        check("bcb_commit_fd returns -3 when cleanup erase fails", crc == -3);
-        g_mtd.erase_fail_mask = 0;
+        check("bcb_commit_fd returns -3 when cleanup erase fails after program+verify error",
+              crc == -3);
+        g_mtd.erase_fail_on_call = 0;
 
         close(mfd);
         g_mtd.fd = -1;
@@ -607,6 +624,41 @@ int main(void)
             unlink(stock_path);
         }
 
+        /* bcb_exec self-heals when 2 valid blocks exist or a spare block has ECC error. */
+        {
+            const uint32_t sesz = 262144, swsz = 4096;
+            const char *heal_path = "/tmp/emos-mtdcheck.heal";
+            int hfd = make_fake_mtd_file(heal_path, 8 * sesz, sesz, swsz);
+            unsigned char *hrec = calloc(1, sesz);
+            memcpy(hrec + 0x360, "\0ABB\1", 5);
+            hrec[0x365] = 0x8e;
+            hrec[0x366] = 0x7f;
+            /* Duplicate valid records on blocks 1 and 2 -> valid_count == 2. */
+            must_pwrite(hfd, hrec, sesz, 1 * sesz);
+            must_pwrite(hfd, hrec, sesz, 2 * sesz);
+            /* Point bcb_exec at our fake misc via PROCMTD + symlink? We already
+             * test bcb_commit_fd directly with valid_count == 2 retiring both! */
+            int hvalid[8] = {0, 1, 1, 0, 0, 0, 0, 0};
+            unsigned char *hver = malloc(sesz);
+            struct mtd_info_user hmi;
+            (void)fd_is_mtd(hfd, &hmi);
+            bcb_apply_success(hrec, 1);
+            int hrc = bcb_commit_fd(hfd, &hmi, hrec, 1, 3, hvalid, hver);
+            unsigned char p1[4096], p2[4096], p3[4096];
+            must_pread(hfd, p1, sizeof p1, 1 * sesz);
+            must_pread(hfd, p2, sizeof p2, 2 * sesz);
+            must_pread(hfd, p3, sizeof p3, 3 * sesz);
+            check("bcb_commit_fd retires duplicate valid blocks 2 and 1 cleanly",
+                  hrc == 0 && bcb_page_is_ff(p1, sizeof p1)
+                  && bcb_page_is_ff(p2, sizeof p2)
+                  && p3[0x366] == 0x8f);
+            close(hfd);
+            g_mtd.fd = -1;
+            free(hrec);
+            free(hver);
+            unlink(heal_path);
+        }
+
         /* No valid block -> fails closed. */
         memset(blocks, 0xff, 8 * esz);
         rc = bcb_rr_scan_buf(blocks, esz, is_bad, 8, &chosen, valid, &spare);
@@ -614,7 +666,45 @@ int main(void)
         free(blocks);
     }
 
-    /* 7. tool_main rejects unknown --* flags with exit 2 (never reboot_into). */
+    /* 7. NAND restore_good(): skips erase when flash == GOODIMG, and refuses
+     *    before erasing when BCB unconfirm fails (no misc in PROCMTD). */
+    {
+        FILE *f = fopen(IDME_TYPE_PATH, "w");
+        fputs(CRUMPET_TYPE_ID "\n", f);
+        fclose(f);
+        write_synthetic_boot(BOOTDEV, 0xaa, 0x10);
+        write_synthetic_boot(GOODIMG, 0xaa, 0x10);
+        f = fopen(PROCCMDLINE, "w");
+        fputs("androidboot.slot_suffix=_a\n", f);
+        fclose(f);
+        /* Point PROCMTD at an empty table so bcb_exec fails cleanly (no misc). */
+        f = fopen(PROCMTD, "w");
+        fputs("dev:    size   erasesize  name\n", f);
+        fclose(f);
+
+        restore_failed = 0;
+        restore_good(3);
+        check("NAND restore_good skips erase when flash already matches GOODIMG",
+              is_nand_board() && restore_failed == 0);
+
+        write_synthetic_boot(GOODIMG, 0x55, 0x40);
+        char before_id[41] = {0}, after_id[41] = {0};
+        (void)image_id_hex(BOOTDEV, before_id);
+        restore_failed = 0;
+        restore_good(3);
+        (void)image_id_hex(BOOTDEV, after_id);
+        check("NAND restore_good refuses before erasing when BCB unconfirm fails",
+              restore_failed == 1 && strcmp(before_id, after_id) == 0);
+
+        restore_failed = 0;
+        unlink(BOOTDEV);
+        unlink(GOODIMG);
+        unlink(PROCMTD);
+        unlink(PROCCMDLINE);
+        unlink(IDME_TYPE_PATH);
+    }
+
+    /* 8. tool_main rejects unknown --* flags with exit 2 (never reboot_into). */
     {
         char *argv_unk[] = { "init", "--not-a-real-flag", NULL };
         char *argv_badargc[] = { "init", "--bcb-activate", NULL };

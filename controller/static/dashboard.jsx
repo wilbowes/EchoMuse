@@ -4442,8 +4442,12 @@ function sameBootShape(a, b) {
 function decideRestore(i) {
   const four = s => (s ? s.slice(-4).toUpperCase() : null);
   const dev = four(i.deviceSerial);
-  const byHand = `\n\nIf you are certain, it can be written by hand from a TWRP shell:\n`
-    + `  dd if=<the .img> of=${i.target || '<boot partition>'}`;
+  const isMtd = typeof i.target === 'string' && i.target.startsWith('/dev/mtd');
+  const byHand = isMtd
+    ? `\n\nIf you are certain, write it by hand over Mode-3 ADB with the MTD helper:\n`
+      + `  /data/local/tmp/em_mtd --mtd-write boot_<a|b> <the .img>`
+    : `\n\nIf you are certain, it can be written by hand from a TWRP shell:\n`
+      + `  dd if=<the .img> of=${i.target || '<boot partition>'}`;
   if (i.source === 'session') {
     if (i.sessionSerial && i.deviceSerial && i.sessionSerial !== i.deviceSerial) {
       return { write: false, confirm: null,
@@ -5688,6 +5692,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     const booted = suffix.trim() === '_b' ? 'b' : 'a';
     const target = booted === 'a' ? 'b' : 'a';
+    if (!slots[booted] || slots[booted].state === 'unreadable') {
+      return { ok: false, reason:
+        `Running Mode-3 fallback slot boot_${booted} could not be read `
+        + '(I/O or ECC error). Refusing to erase the other slot without a readable fallback.' };
+    }
     if (!slots[target] || !slots[target].dev) {
       return { ok: false, reason:
         `Inactive boot slot boot_${target} did not resolve to an MTD device. `
@@ -7955,10 +7964,10 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         `MTD/BCB helper (${EM_MTD}) could not read the Amazon rolling BCB in misc: `
         + `${out || '(no output)'}. Nothing has been written.`);
     }
-    if (bcb.validCount !== 1) {
+    if (bcb.validCount < 1) {
       throw new Error(
-        `Amazon rolling BCB in misc has ${bcb.validCount} valid blocks (${out}); `
-        + 'refusing to modify an ambiguous BCB state. Nothing has been written.');
+        `Amazon rolling BCB in misc has no valid block (${out}); `
+        + 'refusing to modify misc. Nothing has been written.');
     }
     addLog(`  MTD helper ready (${out})`, 'ok');
     return bcb;
@@ -7966,9 +7975,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 
   async function _assertCrumpetSession(c, plan, expectedSerial, requireActiveNotTarget) {
     const curSerial = await _readSerial(c);
-    if (expectedSerial && (!curSerial || curSerial !== expectedSerial)) {
+    if (!expectedSerial || !curSerial || curSerial !== expectedSerial) {
       throw new Error(
-        `Connected device serial is "${curSerial || 'unknown'}", expected "${expectedSerial}". `
+        `Connected device serial is "${curSerial || 'unknown'}", expected "${expectedSerial || 'unknown'}". `
         + 'Refusing to write to a different or unidentified Echo.');
     }
     const suf = ((await c.shell(
@@ -8050,8 +8059,14 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         await c.shell('rm -f /data/local/tmp/emos_ref.img');
         throw new Error(`Could not read ${plan.donorPart} off crumpet NAND: ${rd}`);
       }
+      const expectedBytes = Number(((rd.match(/\bbytes=(\d+)\b/) || [])[1]) || 0);
       const ref = await c.pull('/data/local/tmp/emos_ref.img');
       await c.shell('rm -f /data/local/tmp/emos_ref.img');
+      if (expectedBytes && ref.length !== expectedBytes) {
+        throw new Error(
+          `Pulled ${ref.length} bytes from ${plan.donorPart}, expected ${expectedBytes} bytes. `
+          + 'Nothing has been written.');
+      }
 
       const magic = new TextDecoder().decode(ref.slice(0, 8));
       if (magic !== 'ANDROID!') {
@@ -8069,6 +8084,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       const md5 = await _md5Hex(ref);
       addLog(`Escrowed ${(ref.length / 1024 / 1024).toFixed(1)} MB from ${plan.donorPart}, md5 ${md5}`, 'ok');
       const serial = await _readSerial(c);
+      if (!serial) {
+        throw new Error(
+          'Could not read the Echo serial number during escrow. '
+          + 'Refusing to proceed without a verified device identity.');
+      }
       setEmosPlan({ ...plan, origBcbActive: bcb.active, origBcbSlotA: bcb.slotA, origBcbSlotB: bcb.slotB, serial });
       setEmosTarget(plan.targetDev);
       setEmosRef({ bytes: ref, md5, target: plan.donorDev, partSize: plan.targetSize, serial });
@@ -9967,16 +9987,17 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {/* Crumpet escrow fallback: if the published controller release
                 lacks the crumpet MTD/BCB helpers in init32, let the user pick
                 a local static ARM32 init right at the escrow step. */}
-            {isEmos && (provBoard === 'crumpet' || crumpetDirectRef.current)
-              && step === _E.escrow_boot && stepState[step] === 'error' && !running && (
-              <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: 'var(--text2)', letterSpacing: '0.08em' }}>
+            {isEmos && step === _E.escrow_boot
+              && (provBoard === 'crumpet' || crumpetDirectRef.current)
+              && stepState[step] === 'error' && !running && (
+              <div style={{ marginBottom: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', color: 'var(--text2)', letterSpacing: 'var(--tracking-label)' }}>
                   LOCAL CRUMPET-CAPABLE INIT32 BINARY (ARM32, STATIC)
                 </div>
                 <input
                   type="file"
                   onChange={e => setInitFile(e.target.files[0])}
-                  style={{ fontFamily: "'DM Mono',monospace", fontSize: 11 }}
+                  style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)' }}
                 />
                 {!!initFile && <Pill onClick={() => runStep(_E.escrow_boot)}>Retry Escrow with this init32</Pill>}
               </div>
