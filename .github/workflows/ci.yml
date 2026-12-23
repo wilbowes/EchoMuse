@@ -200,6 +200,7 @@ jobs:
           node controller/tests/login_lcd.test.mjs
           node controller/tests/oidc_login.test.mjs
           node controller/tests/delete_ha_warning.test.mjs
+          node controller/tests/i18n.test.mjs
       # The one dashboard test that needs a parser: esbuild compiles a name
       # that is defined nowhere without complaint, and the page then throws
       # when that component renders. Pinned by sha256, like every other
