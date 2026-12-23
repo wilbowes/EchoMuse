@@ -25,8 +25,9 @@
 //
 // Where the language is chosen: Settings → Account, per account, kept in
 // this browser (see "Where the choice lives" below). The sign-in page has a
-// small FR/EN switch of its own for this browser's default. Nothing is
+// small language menu of its own for this browser's default. Nothing is
 // stored on the controller, and nothing here changes what the server sends.
+// Only the catalogue in use is downloaded.
 (function () {
   'use strict';
 
@@ -39,7 +40,14 @@
   var STORAGE_KEY = 'em-lang';
   var USER_KEY = 'em-lang-user:';
   var LAST_USER_KEY = 'em-lang-last-user';
-  var SUPPORTED = ['en', 'fr'];
+  // Each language other than English has a catalogue, static/i18n-<code>.js,
+  // loaded only when that language is in use. Names are each language's own.
+  var NAMES = {
+    en: 'English', fr: 'Français', es: 'Español', de: 'Deutsch',
+    it: 'Italiano', pt: 'Português', ru: 'Русский', uk: 'Українська',
+    pl: 'Polski', nl: 'Nederlands', ro: 'Română', el: 'Ελληνικά'
+  };
+  var SUPPORTED = Object.keys(NAMES);
   var ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
   var SKIP_SELECTOR = '.xterm, .em-console, script, style, textarea, code, pre, kbd, samp, [data-no-i18n], [contenteditable="true"]';
 
@@ -65,8 +73,14 @@
   function browserDefault() {
     var saved = read(STORAGE_KEY);
     if (valid(saved)) return saved;
-    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';
-    return /^fr\b/i.test(nav) ? 'fr' : 'en';
+    // The browser's preferred languages in order; the first we have wins.
+    var prefs = (navigator.languages && navigator.languages.length)
+      ? navigator.languages : [navigator.language || 'en'];
+    for (var i = 0; i < prefs.length; i++) {
+      var code = String(prefs[i] || '').toLowerCase().split(/[-_]/)[0];
+      if (valid(code)) return code;
+    }
+    return 'en';
   }
 
   // An account's own choice, or null for "Automatic".
@@ -288,9 +302,31 @@
     }
   }
 
+  // Catalogues sit beside this script: static/i18n-<code>.js, resolved from
+  // this script's own URL so it also works under an ingress path.
+  var SELF = (document.currentScript && document.currentScript.src) || '';
+  var requested = {};
+  function loadCatalogue(code) {
+    if (code === 'en' || catalogues[code] || requested[code] || !SELF) return;
+    requested[code] = true;
+    var url = SELF.replace(/i18n\.js(\?.*)?$/, 'i18n-' + code + '.js');
+    if (document.readyState === 'loading' && typeof document.write === 'function') {
+      // While the page is still being parsed, a written script runs before
+      // the dashboard bundle, so the first render is already translated.
+      document.write('<script src="' + url + '"><\/script>');
+      return;
+    }
+    var s = document.createElement('script');
+    s.src = url;
+    s.onerror = function () { requested[code] = false; };
+    document.head.appendChild(s);
+  }
+  loadCatalogue(lang);
+
   // Show the page in `next`, without recording anything.
   function apply(next) {
     if (!valid(next) || next === lang) return;
+    loadCatalogue(next);
     if (document.body) restore(document.body);
     lang = next;
     cache.clear();
@@ -338,7 +374,10 @@
     register: function (code, dict) {
       catalogues[code] = compile(dict);
       cache.clear();
-      if (code === lang && document.body) start();
+      // The page may already have been walked while this catalogue was on
+      // its way (a language picked at runtime): those nodes are recorded as
+      // untranslated, so forget them and walk again.
+      if (code === lang && document.body) { restore(document.body); start(); }
     },
     onChange: function (fn) {
       listeners.push(fn);
@@ -390,10 +429,30 @@
   // it goes away with the block when the tab is left. Its text is written in
   // the page's language by paintSettings(), so the translator skips it.
   var SETTINGS_TEXT = {
+    en: { title: 'Interface language', auto: 'Automatic (browser language)',
+          help: 'Your own account’s choice, remembered in this browser.' },
     fr: { title: 'Langue de l’interface', auto: 'Automatique (langue du navigateur)',
           help: 'Propre à votre compte, et mémorisée dans ce navigateur.' },
-    en: { title: 'Interface language', auto: 'Automatic (browser language)',
-          help: 'Your own account’s choice, remembered in this browser.' }
+    es: { title: 'Idioma de la interfaz', auto: 'Automático (idioma del navegador)',
+          help: 'Propio de tu cuenta y guardado en este navegador.' },
+    de: { title: 'Sprache der Oberfläche', auto: 'Automatisch (Browsersprache)',
+          help: 'Gilt für Ihr Konto und wird in diesem Browser gespeichert.' },
+    it: { title: 'Lingua dell’interfaccia', auto: 'Automatica (lingua del browser)',
+          help: 'Propria del tuo account e memorizzata in questo browser.' },
+    pt: { title: 'Idioma da interface', auto: 'Automático (idioma do navegador)',
+          help: 'Própria da sua conta e salva neste navegador.' },
+    ru: { title: 'Язык интерфейса', auto: 'Автоматически (язык браузера)',
+          help: 'Выбор для вашей учётной записи, сохраняется в этом браузере.' },
+    uk: { title: 'Мова інтерфейсу', auto: 'Автоматично (мова браузера)',
+          help: 'Вибір для вашого облікового запису, зберігається в цьому браузері.' },
+    pl: { title: 'Język interfejsu', auto: 'Automatycznie (język przeglądarki)',
+          help: 'Wybór dla Twojego konta, zapamiętany w tej przeglądarce.' },
+    nl: { title: 'Taal van de interface', auto: 'Automatisch (browsertaal)',
+          help: 'Geldt voor uw account en wordt in deze browser onthouden.' },
+    ro: { title: 'Limba interfeței', auto: 'Automat (limba browserului)',
+          help: 'Specifică contului dvs. și memorată în acest browser.' },
+    el: { title: 'Γλώσσα διεπαφής', auto: 'Αυτόματα (γλώσσα του προγράμματος περιήγησης)',
+          help: 'Ισχύει για τον λογαριασμό σας και αποθηκεύεται σε αυτό το πρόγραμμα περιήγησης.' }
   };
   var ACCOUNT_HEADING = 'Change Password ·';
 
@@ -401,6 +460,19 @@
     if (normalise(src) !== ACCOUNT_HEADING) return;
     var block = textNode.parentElement && textNode.parentElement.parentElement;
     if (block) setTimeout(function () { injectSettings(block); }, 0);
+  }
+
+  // Each language under its own name, so a reader finds theirs in any page
+  // language; "Automatic" first where offered (its text is painted later).
+  function addLanguageOptions(sel, withAuto) {
+    var list = (withAuto ? ['auto'] : []).concat(SUPPORTED);
+    list.forEach(function (code) {
+      var opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = code === 'auto' ? '' : NAMES[code];
+      if (code !== 'auto') opt.lang = code;
+      sel.appendChild(opt);
+    });
   }
 
   function injectSettings(block) {
@@ -417,12 +489,7 @@
     var sel = document.createElement('select');
     sel.className = 'em-inset em-input';
     sel.style.cssText = 'width:100%;padding:var(--space-3,6px) var(--space-4,8px);';
-    [['auto', ''], ['fr', 'Français'], ['en', 'English']].forEach(function (o) {
-      var opt = document.createElement('option');
-      opt.value = o[0];
-      opt.textContent = o[1];
-      sel.appendChild(opt);
-    });
+    addLanguageOptions(sel, true);
     sel.addEventListener('change', function () {
       setLang(sel.value === 'auto' ? null : sel.value);
       paintSettings();
@@ -452,35 +519,33 @@
     wrap.querySelector('.em-lang-help').textContent = t.help;
   }
 
-  // ── Sign-in page: a small FR/EN switch ───────────────────────────────────
+  // ── Sign-in page: a small language menu ──────────────────────────────────
   //
   // Before signing in there is no account to keep a choice for, so the
-  // sign-in page gets a switch of its own that sets this browser's default.
+  // sign-in page gets a menu of its own that sets this browser's default.
   // Fixed in the bottom-right corner, outside any page structure.
   function ensureToggle() {
     if (signedIn() || document.querySelector('[data-em-lang-toggle]')) return;
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.setAttribute('data-em-lang-toggle', 'floating');
-    b.setAttribute('data-no-i18n', '');
-    b.className = 'em-iconbtn';
+    var sel = document.createElement('select');
+    sel.setAttribute('data-em-lang-toggle', 'floating');
+    sel.setAttribute('data-no-i18n', '');
     // The dashboard's tokens where they exist; the sign-in page has none of
     // them, so each falls back to the light theme's value.
-    b.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;' +
-      'width:30px;height:30px;padding:0;border-radius:50%;cursor:pointer;' +
+    sel.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483000;' +
+      'padding:4px 6px;border-radius:6px;cursor:pointer;' +
       'background:var(--surface,#d8d4cc);border:1px solid var(--border,#b8b4ac);' +
-      'color:var(--text2,#4a4844);font-family:var(--font-mono,monospace);' +
-      'font-size:10px;font-weight:600;letter-spacing:0.05em;line-height:1;';
+      'color:var(--text2,#4a4844);font-family:var(--font-mono,monospace);font-size:11px;';
+    addLanguageOptions(sel, false);
     function paint() {
-      b.textContent = lang.toUpperCase();
-      var label = lang === 'fr' ? 'Switch the interface to English' : 'Passer l’interface en français';
-      b.title = label;
-      b.setAttribute('aria-label', label);
+      sel.value = lang;
+      var label = (SETTINGS_TEXT[lang] || SETTINGS_TEXT.en).title;
+      sel.title = label;
+      sel.setAttribute('aria-label', label);
     }
-    b.addEventListener('click', function () { setLang(lang === 'fr' ? 'en' : 'fr'); });
+    sel.addEventListener('change', function () { setLang(sel.value); });
     window.EM_I18N.onChange(paint);
     paint();
-    document.body.appendChild(b);
+    document.body.appendChild(sel);
   }
 
   document.documentElement.setAttribute('lang', lang);
