@@ -113,6 +113,9 @@ const ctx = await browser.newContext({
   // this number written down.
   viewport: { width: 1280, height: 900 },
   reducedMotion: 'reduce',
+  // The walk finds tabs and buttons by their English text. i18n.js starts a
+  // French browser in French, so the locale is pinned rather than inherited.
+  locale: 'en-US',
 });
 // The dashboard animates unconditionally — inline transitions and CSS keyframes —
 // so prefers-reduced-motion alone does not stop it, and a control observed
