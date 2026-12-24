@@ -484,8 +484,8 @@ func main() {
 	// Android's audio HAL rewrites the codec on every mediaserver restart —
 	// roughly once a minute with a plug inserted — so applying the routing on
 	// the jack edge alone holds for about a minute and then the jack goes
-	// quiet again. Measured 2026-09-03. Nothing can stop mediaserver (the
-	// framework crash-loops without it), so the routing is reconciled instead.
+	// quiet again. Measured 2026-09-03. mediaserver cannot stay stopped (the
+	// framework restarts itself without it), so the routing is reconciled instead.
 	go pcmSpeaker.WatchJackRouting(ctx)
 
 	controlClient.OnDisconnected(func() {
