@@ -286,15 +286,8 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             # the streaming playback path's buffer drain sleep, so no
             # additional delay is needed here.
             #
-            # C2 fix (2026-07-05 review): the `finally` below runs
-            # device.mic_stop() on every iteration, including the one
-            # that decides to continue — previously nothing ever put the
-            # stream back before looping into the next trigger_voice_turn,
-            # so a continuation turn streamed from a stopped mic and
-            # silently timed out as no_speech every time. Fixed by
-            # calling device.mic_start() (no lock_mic — same ch6 stream
-            # as the wake path; no-ops if somehow already running) in the
-            # continuation branch, before looping.
+            # The finally block stops the mic unless a barge keeps it open.
+            # Only an HA continuation restarts it with a follow-up window.
             #
             # C3 fix: preroll_discard is 0 for button/continuation turns
             # (no wake-word tail to remove — discarding real audio here
@@ -302,6 +295,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             # on the wake path) and VOICE_PREROLL_DISCARD only for the
             # initial wakeword-triggered turn.
             turn_label      = trigger_label
+            follow_up_timeout = None
             preroll_discard = em_listen.tail_discard(
                 is_wakeword, session is not None, esphome.VOICE_PREROLL_DISCARD)
             while True:
@@ -312,6 +306,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                         on_thinking=on_thinking_esphome,
                         post_turn_play=post_turn_play_esphome,
                         trigger_label=turn_label,
+                        follow_up_timeout=follow_up_timeout,
                         preroll_discard=preroll_discard,
                     )
                 finally:
@@ -381,6 +376,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     await em_leds.leds_listening(device)
                     await em_device.push_device_state(device)
                     turn_label      = "barge-in"
+                    follow_up_timeout = None
                     # A barge-in the Echo heard itself opened a session
                     # (_private_barge), which starts after the wake word.
                     preroll_discard = em_listen.tail_discard(
@@ -395,23 +391,17 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
 
                 if should_continue and not device.cancel_event.is_set():
                     log.info(f"[{device.device_id}] Continuing conversation (HA requested)")
-                    # C2 fix: put the mic stream back before looping —
-                    # the finally above just stopped it, and the next
-                    # trigger_voice_turn will read from voice_queue,
-                    # which is fed only while the device stream is
-                    # running. No lock_mic — same ch6 stream as wake.
-                    #
-                    # A private Echo has no wake stream to reuse: the answer
-                    # to a follow-up rides a bounded turn stream, exactly as
-                    # a button press does — the user is expected to speak,
-                    # and it ends at their end of speech.
+                    # Without a wake stream the device also times out silence.
+                    # Use the window it supports on both ends of the link.
                     if em_wakeword.follow_up_needs_turn_stream(
                             private=device.private_listening,
                             enabled=device.wake_word_enabled):
                         await device.mic_stop()
-                        await device.mic_start_turn()
+                        follow_up_timeout = await device.mic_start_follow_up(
+                            esphome.FOLLOW_UP_TIMEOUT)
                     else:
                         await device.mic_start()
+                        follow_up_timeout = esphome.FOLLOW_UP_TIMEOUT
                     # Wake sound (#1095): the mic is open for an answer, with no wake word said.
                     if getattr(device, "wake_sound", False) and device.wake_cue_capable:
                         await device.play_cue("wake")

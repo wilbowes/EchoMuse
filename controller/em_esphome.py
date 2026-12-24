@@ -162,6 +162,7 @@ ESPHOME_PROJECT_VERSION = os.environ.get(
 TTS_WAIT_TIMEOUT = em_turnclock.tts_wait_seconds(
     os.environ.get("EM_TTS_WAIT_TIMEOUT")
 )
+FOLLOW_UP_TIMEOUT = em_turnclock.follow_up_seconds(os.environ.get("EM_FOLLOW_UP_TIMEOUT"))
 
 # ─── Media player entity ─────────────────────────────────────────────────────
 
@@ -1287,6 +1288,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         trace: "em_turn_record.TurnTrace | None" = None,
         preroll_discard: int = VOICE_PREROLL_DISCARD,
         wake_word_phrase: str = "",
+        follow_up_timeout: int | None = None,
     ) -> None:
         """
         Execute one voice turn over the live HA connection.
@@ -1300,14 +1302,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         post_turn_play(pcm_chunks) wraps the controller's streaming playback
         path: stateful EQ, stream_speaker, and acoustic-feedback drain.
 
-        preroll_discard: number of ~80ms voice_queue frames to drop before
-        streaming to HA. Wake-word turns pass VOICE_PREROLL_DISCARD (removes
-        the "...Jarvis" tail); button and continuation turns pass 0 — they
-        have no wake-word bleed to remove, and discarding real command audio
-        just re-introduces the onset-clipping bug P0-1 fixed on the wake path
-        (see review C3). Returns nothing; the caller reads
-        self._continue_conversation after this returns to decide whether to
-        re-trigger — see trigger_voice_turn().
+        preroll_discard removes the wake-word tail in ~80ms frames. Button
+        and continuation turns pass zero to preserve the first words.
+        follow_up_timeout overrides the silence window only for HA follow-ups.
+        The caller reads self._continue_conversation after this returns.
         """
         if not self._transport or self._transport.is_closing():
             log.warning(f"[{self._log_name}] No active HA connection — cannot start voice turn")
@@ -1402,7 +1400,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # instead of hanging the turn (and the spinner) indefinitely.
             try:
                 await asyncio.wait_for(
-                    self._stream_mic_audio(device, preroll_discard=preroll_discard),
+                    self._stream_mic_audio(device, preroll_discard=preroll_discard,
+                                           follow_up_timeout=follow_up_timeout),
                     timeout=20.0,
                 )
             except asyncio.TimeoutError:
@@ -1664,34 +1663,19 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     pass  # dashboard notification is best-effort
             log.info(f"[{self._log_name}] ESPHome voice turn complete")
 
-    async def _stream_mic_audio(self, device, preroll_discard: int = VOICE_PREROLL_DISCARD) -> None:
+    async def _stream_mic_audio(self, device, preroll_discard: int = VOICE_PREROLL_DISCARD,
+                                follow_up_timeout: int | None = None) -> None:
         """
         Pull PCM frames from device.voice_queue and send them to HA as
         VoiceAssistantAudio messages.
 
-        Exits on any of: HA's own VAD end (self._ha_vad_end — see C1 below),
-        a device VAD sentinel (None) received via voice_queue, or
-        cancel_event firing. Whichever fires first ends the stream; the
-        others are then advisory only (see the _ha_vad_end check below) —
-        both paths send end=True idempotently, so a race between them is
-        harmless.
+        HA's VAD end, a device sentinel, cancellation or a local timeout
+        can end the stream. The first signal wins.
 
-        The device sentinel comes in two flavours, carried by the queue
-        item itself (VAD_SENTINEL_END / VAD_SENTINEL_TIMEOUT, queued by
-        em_controller.py's /data frame parser): a normal VAD end (speech
-        was detected, then ended — the ordinary case) or a no-speech
-        timeout (the device's local grace period elapsed with no speech
-        ever detected — see device/internal/client/data.go noSpeechTimeout).
-
-        The no-speech-timeout case sends an empty VoiceAssistantAudio(end=True)
-        to close HA's pipeline cleanly (HA already has an open turn from the
-        VoiceAssistantRequest sent at turn start), then sets
-        self._no_speech_timeout and returns. run_esphome_voice_turn checks
-        this flag and skips the TTS wait entirely rather than waiting up to
-        30s for a response to an utterance that was never sent — mirroring
-        how a real Alexa device gives up quickly and quietly on "wake word,
-        then nothing," rather than treating it the same as a real pipeline
-        error.
+        The device sends VAD_SENTINEL_END after speech or VAD_SENTINEL_TIMEOUT
+        if its locked mic never heard speech. Either side can time out silence.
+        In that case send an empty VoiceAssistantAudio(end=True) to close HA's
+        open pipeline and set self._no_speech_timeout so the caller skips TTS.
 
         C1 fix (2026-07-05 review): previously this loop's only exits were
         cancel_event or the device's own RMS-gate sentinel — in a noisy room
@@ -1773,6 +1757,12 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         speech_seen = False
         listening_since = None      # monotonic; set when the first real frame lands
         turn_start = time.monotonic()
+        windows = {}
+        if follow_up_timeout is not None:
+            windows["no_speech_timeout"] = follow_up_timeout
+            # A locked stream withholds even its first frame until speech.
+            if device.mic_gated:
+                windows["first_audio_grace"] = follow_up_timeout
 
         # Controller-side endpointing, armed only when HA's VAD has been ruled
         # out — see em_turnclock.ha_vad_stalled_verdict for why the absence of
@@ -1840,6 +1830,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 give_up, why = em_turnclock.no_speech_verdict(
                     now=time.monotonic(), turn_start=turn_start,
                     listening_since=listening_since, speech_seen=speech_seen,
+                    **windows,
                 )
                 if give_up:
                     log.info(
@@ -2652,6 +2643,7 @@ async def trigger_voice_turn(
     post_turn_play,   # async callable(pcm_chunks) -> decoded byte count
     trigger_label: str = "unknown",  # "wakeword(0.522)" or "button" for trace
     preroll_discard: int = VOICE_PREROLL_DISCARD,
+    follow_up_timeout: int | None = None,
 ) -> bool:
     """
     Entry point for OWW/button-triggered voice turns in esphome mode.
@@ -2719,6 +2711,7 @@ async def trigger_voice_turn(
         post_turn_play=post_turn_play,
         trace=trace,
         wake_word_phrase=wake_word_phrase,
+        follow_up_timeout=follow_up_timeout,
     )
 
     return satellite._continue_conversation

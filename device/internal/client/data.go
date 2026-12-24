@@ -151,11 +151,14 @@ const (
 // zero value in production; streamMic falls back to the real constant.
 var noSpeechTimeoutForTest time.Duration
 
-func effectiveNoSpeechTimeout() time.Duration {
+func effectiveNoSpeechTimeout(timeout time.Duration) time.Duration {
 	if noSpeechTimeoutForTest > 0 {
 		return noSpeechTimeoutForTest
 	}
-	return noSpeechTimeout
+	if timeout < time.Second || timeout > 15*time.Second {
+		return noSpeechTimeout
+	}
+	return timeout
 }
 
 func vadPeriodRMS(mono []byte) float64 {
@@ -217,8 +220,9 @@ type DataClient struct {
 	// Mute needs no special case here: muting calls StopMic, which clears
 	// this, and a mic_start arriving while muted is refused in cmd/server.go
 	// before it ever reaches StartMic.
-	micWanted     bool
-	micWantedLock bool
+	micWanted        bool
+	micWantedLock    bool
+	micWantedTimeout time.Duration
 	// micActiveLock is the RUNNING stream's mode, which micWantedLock is
 	// not: a bare mic_start landing on a running turn stream records an
 	// unlocked intent but leaves the stream locked, and reading the intent
@@ -616,6 +620,7 @@ func (d *DataClient) OnTurnEnded(cb func()) { d.onTurnEnded = cb }
 func (d *DataClient) turnEndedItself() {
 	d.micMu.Lock()
 	d.micWanted, d.micWantedLock = false, false
+	d.micWantedTimeout = 0
 	d.micMu.Unlock()
 	if cb := d.onTurnEnded; cb != nil {
 		go cb()
@@ -880,6 +885,10 @@ func (d *DataClient) SendBleGatt(payload []byte) bool {
 }
 
 func (d *DataClient) StartMic(lockMic bool) {
+	d.StartMicWithTimeout(lockMic, 0)
+}
+
+func (d *DataClient) StartMicWithTimeout(lockMic bool, timeout time.Duration) {
 	d.micMu.Lock()
 	defer d.micMu.Unlock()
 	// Recorded BEFORE either early return, so an instruction that cannot be
@@ -889,6 +898,7 @@ func (d *DataClient) StartMic(lockMic bool) {
 	// yet" and then waits for the controller to ask again — 39 seconds on
 	// 2026-08-30's boot.
 	d.micWanted, d.micWantedLock = true, lockMic
+	d.micWantedTimeout = timeout
 	if d.micActive {
 		log.Println("[data] StartMic: already active — ignoring")
 		return
@@ -904,7 +914,7 @@ func (d *DataClient) StartMic(lockMic bool) {
 	d.micActiveLock = lockMic
 	d.micStopCh = make(chan struct{})
 	d.micConn = conn
-	go d.streamMic(conn, d.micStopCh, lockMic)
+	go d.streamMic(conn, d.micStopCh, lockMic, timeout)
 	log.Println("[data] Mic streaming started")
 }
 
@@ -921,12 +931,13 @@ func (d *DataClient) StartMic(lockMic bool) {
 func (d *DataClient) resumeMic() {
 	d.micMu.Lock()
 	want, lockMic, active := d.micWanted, d.micWantedLock, d.micActive
+	timeout := d.micWantedTimeout
 	d.micMu.Unlock()
 	if !want || active {
 		return
 	}
 	log.Println("[data] restoring mic stream on the new connection")
-	d.StartMic(lockMic)
+	d.StartMicWithTimeout(lockMic, timeout)
 }
 
 func (d *DataClient) StopMic() {
@@ -945,6 +956,7 @@ func (d *DataClient) StopMic() {
 func (d *DataClient) DropTurnIntent() {
 	d.micMu.Lock()
 	d.micWantedLock = false
+	d.micWantedTimeout = 0
 	d.micMu.Unlock()
 }
 
@@ -1183,7 +1195,7 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 // ungated and AGC-free: every period is sent, continuously. Bounded turn
 // streams (lockMic) keep the VAD gate, preroll ring, end-of-speech sentinels,
 // and no-speech timer.
-func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool) {
+func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool, timeout time.Duration) {
 	if d.mic == nil {
 		log.Println("[data] streamMic: no mic")
 		return
@@ -1365,7 +1377,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	var noSpeechTimer *time.Timer
 	var noSpeechTimerC <-chan time.Time
 	if lockMic {
-		noSpeechTimer = time.NewTimer(effectiveNoSpeechTimeout())
+		noSpeechTimer = time.NewTimer(effectiveNoSpeechTimeout(timeout))
 		defer noSpeechTimer.Stop()
 		noSpeechTimerC = noSpeechTimer.C
 	}

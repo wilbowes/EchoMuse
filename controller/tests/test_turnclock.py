@@ -9,6 +9,22 @@ verified.
 import em_turnclock as tc
 
 
+def test_follow_up_seconds():
+    for raw in (None, "", " ", "bad", "nan", "1.5", "1_0", "-1", "0", "16", "5s"):
+        assert tc.follow_up_seconds(raw) == 5
+    for seconds in (1, 5, 10, 15):
+        assert tc.follow_up_seconds(str(seconds)) == seconds
+
+
+def test_follow_up_silence_and_speech():
+    def closes(now, speech=False):
+        return tc.no_speech_verdict(now, 0, 0, speech, no_speech_timeout=10)[0]
+
+    assert not closes(6)
+    assert closes(10.1)
+    assert not closes(12, speech=True)
+
+
 def test_speech_seen_never_closes_the_turn():
     # Once anything above the noise floor is heard, HA's VAD owns end-of-turn
     # and this decision must get out of the way — however long it has been.

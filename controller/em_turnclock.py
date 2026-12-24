@@ -71,6 +71,15 @@ TTS_WAIT_DEFAULT = 30.0
 TTS_WAIT_MAX = 120.0
 
 
+def follow_up_seconds(raw):
+    """Match the add-on's integer range, including for standalone installs."""
+    value = str(raw).strip()
+    if not (value.isdecimal() and len(value) <= 2):
+        return int(NO_SPEECH_TIMEOUT)
+    seconds = int(value)
+    return seconds if 1 <= seconds <= 15 else int(NO_SPEECH_TIMEOUT)
+
+
 def tts_wait_seconds(raw, default=TTS_WAIT_DEFAULT, maximum=TTS_WAIT_MAX):
     """The reply wait in seconds, from the raw environment string.
 

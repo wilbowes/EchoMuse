@@ -94,6 +94,13 @@ configuration:
       in Home Assistant's ssl folder and enter /ssl/<filename> here.
       Without it, fetching the spoken response fails certificate
       verification and turns end with no audio.
+  follow_up_timeout:
+    name: Follow-up listening time (seconds)
+    description: >-
+      How long to wait for you to start speaking when Home Assistant asks
+      a follow-up question (1 to 15 seconds, default 5). Longer waits keep
+      the microphone open longer. With private listening or the wake word
+      off, older firmware always waits 5 seconds.
   tts_wait_timeout:
     name: Reply wait (seconds)
     description: >-

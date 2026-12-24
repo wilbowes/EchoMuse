@@ -233,7 +233,7 @@ func main() {
 			s.StopAnim()
 			s.SetLEDs(leds, listening)
 		},
-		func(lockMic bool) {
+		func(lockMic bool, timeout time.Duration) {
 			if s.IsMuted() {
 				// Mute is device-sovereign — the physical button cannot be
 				// overridden remotely. Refuse the controller's mic_start.
@@ -247,7 +247,7 @@ func main() {
 				!dataClient.TurnStreamActive() {
 				dataClient.StopMic()
 			}
-			dataClient.StartMic(lockMic)
+			dataClient.StartMicWithTimeout(lockMic, timeout)
 		},
 		func() {
 			// Under private listening the wake stream sends nothing, and it
