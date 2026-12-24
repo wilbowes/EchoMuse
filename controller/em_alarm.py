@@ -245,6 +245,24 @@ async def _wait_for_turn_audio(device: em_device.Device) -> bool:
     return True
 
 
+async def _play_burst(device: em_device.Device, pcm: bytes) -> bool:
+    """One chime. Returns whether it was dismissed part way."""
+    if not device.voice_lock.locked():
+        # cancel_event may be left set by a previous turn; clear it so
+        # the burst plays in full rather than aborting immediately.
+        # NOT while a turn is live: it is that turn's abort signal
+        # (barge-in, mute, HA pipeline cancel), and clearing it from
+        # here would swallow a cancellation the user asked for.
+        device.cancel_event.clear()
+        # The turn owns the ring visually while it is listening and
+        # thinking — repainting amber every burst would stamp over the
+        # listening ring the moment the user starts speaking.
+        if device.led_anim_capable:
+            await device.send_led_anim(dict(em_timers.TIMER_ANIM))
+    await em_playback.run_post_turn_playback(device, pcm)
+    return device.cancel_event.is_set()
+
+
 async def _ring_timer_alarm(device: em_device.Device) -> None:
     """
     Loop the alarm chime until cancelled or MAX_RING_S elapses.
@@ -289,24 +307,16 @@ async def _ring_timer_alarm(device: em_device.Device) -> None:
             if device.speaker_busy or device.timer_alarm_held:
                 await asyncio.sleep(0.1)
                 continue
-            in_turn = device.voice_lock.locked()
-            if not in_turn:
-                # cancel_event may be left set by a previous turn; clear it so
-                # the burst plays in full rather than aborting immediately.
-                # NOT while a turn is live: it is that turn's abort signal
-                # (barge-in, mute, HA pipeline cancel), and clearing it from
-                # here would swallow a cancellation the user asked for.
-                device.cancel_event.clear()
-                # The turn owns the ring visually while it is listening and
-                # thinking — repainting amber every burst would stamp over the
-                # listening ring the moment the user starts speaking.
-                if device.led_anim_capable:
-                    await device.send_led_anim(dict(em_timers.TIMER_ANIM))
-            await em_playback.run_post_turn_playback(device, pcm)
+            # Taken per chime, never across the gap, so an announcement gets in
+            # after the current one (em_playback.play_standalone, #373).
+            async with device.speaker_turn:
+                if device.speaker_busy or device.timer_alarm_held:
+                    continue  # changed while an announcement was playing
+                dismissed = await _play_burst(device, pcm)
             if device.timer_alarm_held:
                 continue  # cut short by a hold, which is not a dismissal
-            if device.cancel_event.is_set():
-                break  # dismissed mid-burst
+            if dismissed:
+                break
             await asyncio.sleep(em_timers.BURST_GAP_S)
         else:
             log.warning(
