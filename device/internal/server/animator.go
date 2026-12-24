@@ -105,15 +105,43 @@ func resolveMeter(spec AnimSpec) (attack, decay, floor, gamma, ref, curve float6
 type animator struct {
 	mu  sync.Mutex
 	gen int
+	// provisional is the generation of the listening ring painted at a wake,
+	// before the controller has answered; 0 when there is none.
+	provisional int
 }
 
 const defaultAnimPeriod = 80 * time.Millisecond
 
 // StartAnim replaces the current animation with spec.
-func (s *Server) StartAnim(spec AnimSpec) {
+func (s *Server) StartAnim(spec AnimSpec) { s.startAnim(spec, false) }
+
+// StartProvisional is StartAnim for the ring lit at a wake, ahead of the
+// controller (#263). ClearProvisional takes it back.
+func (s *Server) StartProvisional(spec AnimSpec) { s.startAnim(spec, true) }
+
+// ClearProvisional puts the ring out if it still shows the wake's own
+// listening ring. The Echo calls it when it ends the session itself: the
+// controller never answered, so nothing else will, and the ring would claim
+// the microphone is open until its TTL. Anything painted since is left alone.
+func (s *Server) ClearProvisional() {
+	s.anim.mu.Lock()
+	live := s.anim.provisional != 0 && s.anim.provisional == s.anim.gen
+	if live {
+		s.anim.gen++
+	}
+	s.anim.mu.Unlock()
+	if live {
+		s.SetLEDs(blackFrame(), boolPtr(false))
+	}
+}
+
+func (s *Server) startAnim(spec AnimSpec, provisional bool) {
 	s.anim.mu.Lock()
 	s.anim.gen++
 	gen := s.anim.gen
+	if provisional {
+		s.anim.provisional = gen
+	}
 	s.anim.mu.Unlock()
 
 	switch spec.Pattern {

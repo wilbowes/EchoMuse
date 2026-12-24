@@ -3,6 +3,7 @@ package server
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func TestSpinFrame(t *testing.T) {
@@ -135,5 +136,46 @@ func TestMeterCurveIsVisiblyVaried(t *testing.T) {
 	// And full scale must not clip below full brightness.
 	if p := perceived(1.0); p < 0.99 {
 		t.Fatalf("peak not full brightness: %.3f", p)
+	}
+}
+
+// A session the Echo ends itself (no answer, link lost) must not leave its
+// listening ring lit: the microphone is closed.
+func TestClearProvisionalPutsOutTheWakesOwnRing(t *testing.T) {
+	green := AnimSpec{Pattern: "spin", Colors: [][3]uint8{{0, 180, 0}, {0, 180, 0}}, PeriodMs: 10, TTLSec: 30}
+	ring := &recordingRing{}
+	s := testServer(ring)
+	s.StartProvisional(green)
+	time.Sleep(30 * time.Millisecond)
+	s.ClearProvisional()
+	time.Sleep(30 * time.Millisecond)
+	ring.mu.Lock()
+	lit := false
+	for _, l := range ring.frames[len(ring.frames)-1] {
+		lit = lit || l.G != 0
+	}
+	ring.mu.Unlock()
+	if lit {
+		t.Fatal("the listening ring stayed lit after the session ended")
+	}
+}
+
+// Once the controller has painted, the ring is its own.
+func TestClearProvisionalLeavesALaterRingAlone(t *testing.T) {
+	solid := func(g uint8) AnimSpec {
+		c := make([][3]uint8, 12)
+		for i := range c {
+			c[i] = [3]uint8{0, g, 0}
+		}
+		return AnimSpec{Pattern: "solid", Colors: c}
+	}
+	ring := &recordingRing{}
+	s := testServer(ring)
+	s.ClearProvisional() // nothing painted yet
+	s.StartProvisional(solid(180))
+	s.StartAnim(solid(90))
+	s.ClearProvisional()
+	if got := ring.last(); got.G != 90 {
+		t.Fatalf("cleared a ring the controller owns: %+v", got)
 	}
 }
