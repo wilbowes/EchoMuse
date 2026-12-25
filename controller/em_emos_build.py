@@ -366,6 +366,14 @@ def split_reference(ref: bytes) -> dict:
     if i < 0:
         raise BuildError("no DTB found in the reference kernel payload")
     roff = PAGE + len(pad(kernel))
+    # Android boot header `name[16]` (mkbootimg --board, offset 48..64). Stock
+    # FireOS images leave it all-zero; Mode-3 Root-ADB images set a printable
+    # ASCII board tag (e.g. "USB+WLAN-RootADB"). Carry valid printable-ASCII
+    # NUL-padded names verbatim so Mode-3 donor images round-trip cleanly,
+    # while non-ASCII corruption in that field still fails roundtrip_diff.
+    raw_name = ref[48:64]
+    trimmed = raw_name.rstrip(b"\0")
+    name = raw_name if all(0x20 <= b <= 0x7E for b in trimmed) else b"\0" * 16
     return dict(
         # The reference's own MTK kernel header, reused verbatim by pack().
         # See mtk_wrap: the padding byte after the name field is not constant
@@ -375,6 +383,7 @@ def split_reference(ref: bytes) -> dict:
         dtbs=payload[i:],
         ramdisk=ref[roff:roff + rsz],
         kaddr=kaddr, raddr=raddr, saddr=saddr, tags=tags, hdrv=hdrv, osv=osv,
+        name=name,
         cmdline=ref[64:64 + 512].rstrip(b"\0"),
     )
 
@@ -457,11 +466,16 @@ def _stamp_cmdline_key(cmdline: bytes, key: str, value: str) -> bytes:
 SKIP_INITRAMFS = b"skip_initramfs\0"
 KEEP_INITRAMFS = b"keep_initramfs\0"
 # Boards whose bootloader appends skip_initramfs.
-SKIPS_INITRAMFS = {"radar", "donut"}
+SKIPS_INITRAMFS = {"radar", "donut", "crumpet"}
 # Boards whose userspace is FireOS 6 whatever their kernel: the donut runs a
 # 32-bit FireOS 6 on an arm64 kernel, so the kernel's arch, which is all the
 # reference image shows, reads it as FireOS 5 (em_emos_ota.select_payload).
-FIREOS6_BOARDS = {"radar", "donut"}
+FIREOS6_BOARDS = {"radar", "donut", "crumpet"}
+# SLC NAND boards (UBI/SquashFS /system, UBIFS /data — no ext4 e2fsck, and
+# stock boot_a/boot_b raw MTD dumps carry a trailing X.509 signature block and
+# erased-flash padding after the Android boot image).
+NAND_BOARDS = {"crumpet"}
+TRAILING_SIG_BOARDS = NAND_BOARDS
 
 
 # ── Donut: what its LK keeps of the cmdline, and when it passes a ramdisk ───
@@ -490,6 +504,9 @@ class CmdlineRecipe:
 CMDLINE_RECIPES = {
     "donut": CmdlineRecipe(keep=("bootopt=",), limit=199,
                            ramdisk_end=0x44410000),
+    # Crumpet reserves ram_console@44400000 (64 KiB lower than donut).
+    "crumpet": CmdlineRecipe(keep=("bootopt=",), limit=199,
+                             ramdisk_end=0x44400000),
 }
 INITRD_KEY = "initrd="
 
@@ -621,7 +638,7 @@ def pack(parts: dict, zimage: bytes, dtbs: bytes, ramdisk: bytes,
                        len(ramdisk), parts["raddr"],
                        0, parts["saddr"], parts["tags"], PAGE,
                        parts["hdrv"], parts["osv"])
-    hdr += b"\0" * 16                       # product name, empty in the vendor image
+    hdr += parts.get("name", b"").ljust(16, b"\0")[:16]
     hdr += cmdline.ljust(512, b"\0")
     # The Android image id: SHA1 over each region followed by its length, in
     # kernel/ramdisk/second order. Stock carries a real one, so we do too
@@ -668,7 +685,8 @@ _HDR_FIELDS = (
 _ID_START, _ID_END = 576, 608
 
 
-def roundtrip_diff(ref: bytes, ignore_id: bool = False):
+def roundtrip_diff(ref: bytes, ignore_id: bool = False,
+                   allow_trailing: bool = False):
     """Where the repacked reference stops matching the original, or None.
 
     Split out of roundtrip_identical because a bare False is not actionable.
@@ -688,16 +706,17 @@ def roundtrip_diff(ref: bytes, ignore_id: bool = False):
         # one than an offset — reported rather than raised so this function
         # keeps its contract of returning a diff or None.
         return (0, str(e), b"", b"")
-    if rebuilt == ref:
+    compare_ref = ref[:len(rebuilt)] if (allow_trailing and len(ref) > len(rebuilt)) else ref
+    if rebuilt == compare_ref:
         return None
-    if len(rebuilt) != len(ref):
-        return (min(len(rebuilt), len(ref)),
+    if len(rebuilt) != len(compare_ref):
+        return (min(len(rebuilt), len(compare_ref)),
                 f"the lengths differ: the reference is {len(ref)} bytes and "
                 f"repacking it gives {len(rebuilt)}", b"", b"")
-    rng = range(len(ref))
+    rng = range(len(compare_ref))
     if ignore_id:
         rng = [i for i in rng if not (_ID_START <= i < _ID_END)]
-    diffs = [i for i in rng if ref[i] != rebuilt[i]]
+    diffs = [i for i in rng if compare_ref[i] != rebuilt[i]]
     if not diffs:
         return None
     off = diffs[0]
@@ -722,7 +741,8 @@ def pack_kernel_of(parts: dict) -> bytes:
                     parts.get("mtkhdr", b""))
 
 
-def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64) -> list:
+def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64,
+                         board: str | None = None) -> list:
     """Everything wrong with a candidate init, as sentences, or an empty list.
 
     Both properties are silent when wrong and fatal on the device: there is no
@@ -754,6 +774,11 @@ def init_binary_problems(init_binary: bytes, arch: str = ARCH_ARM64) -> list:
             "the init binary is not statically linked (it is position "
             "independent, so it needs a dynamic loader that does not exist "
             "at PID 1)")
+    if board in NAND_BOARDS and (
+            b"--boot-write" not in init_binary or b"--bcb-success" not in init_binary):
+        problems.append(
+            f"the init binary does not support raw SLC NAND / Amazon rolling "
+            f"BCB confirmation required for {board}")
     return problems
 
 
@@ -779,7 +804,7 @@ def build_emos_image(reference: bytes, init_binary: bytes, version: str,
     # Against the REFERENCE's kernel, not a constant: the same function builds
     # for both, and only the user's own image knows which.
     arch = reference_kernel_arch(reference)
-    problems = init_binary_problems(init_binary, arch or ARCH_ARM64)
+    problems = init_binary_problems(init_binary, arch or ARCH_ARM64, board=board)
     if problems:
         raise BuildError("; ".join(problems))
 
@@ -820,7 +845,8 @@ def build_emos_image(reference: bytes, init_binary: bytes, version: str,
     # corrupted in flight, so any rule that tolerates the first tolerates the
     # second. A heuristic that appears to separate them would fire in exactly
     # the cases the strict check was for, which is worse than not having one.
-    diff = roundtrip_diff(reference, ignore_id=True)
+    diff = roundtrip_diff(reference, ignore_id=True,
+                          allow_trailing=(board in TRAILING_SIG_BOARDS))
     if diff is not None:
         _, where, got, made = diff
         detail = f" It first differs in {where}"

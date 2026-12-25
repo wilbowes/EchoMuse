@@ -137,7 +137,7 @@ int main(void)
 
     printf("\nboard_of() -- /proc/idme/device_type_id\n");
     {
-        static const char *const name[] = { "biscuit", "radar", "donut" };
+        static const char *const name[] = { "biscuit", "radar", "donut", "crumpet" };
         static const struct { const char *what, *raw; enum board want; } t[] = {
             /* Read off 035T on 2026-10-23: 12 characters and a NUL. */
             { "radar, as the kernel gives it", "A7WXQPH584YP\0", BOARD_RADAR },
@@ -145,6 +145,7 @@ int main(void)
             /* Read off 41C8 on 2026-10-25. */
             { "donut, as the kernel gives it", "A32DOYMUN6DTXA\0", BOARD_DONUT },
             { "donut with a newline",          "A32DOYMUN6DTXA\n", BOARD_DONUT },
+            { "crumpet, as the kernel gives it", "A1RABVCI4QCIKC\0", BOARD_CRUMPET },
             { "biscuit",                       "A3S5BH2HU6VAYF\0", BOARD_BISCUIT },
             { "radar's id with a suffix",      "A7WXQPH584YPX", BOARD_BISCUIT },
             { "a prefix of radar's id",        "A7WXQPH584Y", BOARD_BISCUIT },

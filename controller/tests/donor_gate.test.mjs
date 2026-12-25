@@ -68,7 +68,7 @@ const FILES = _emosSystemFiles();
   // the files are the same relative paths). Firmware and the linker are loaded
   // by the kernel and by every dynamic binary, not named by init, so they are
   // checked by directory.
-  for (const gen of [5, 6, "donut"]) {
+  for (const gen of [5, 6, "donut", "crumpet"]) {
     for (const f of FILES[gen]) {
       if (f === "bin/linker") continue;
       const named = f.includes("firmware/")
@@ -346,6 +346,40 @@ const armB = [{ name: "boot_b", arch: "arm" }];
   check("donut's refusal names the Echo Dot 3rd gen", /Echo Dot 3rd gen/.test(bad.reason));
   const k32 = d(p(), "v2", [{ name: "boot_a", arch: "arm" }, { name: "boot_b", arch: "arm64" }]);
   check("donut's kernel refusal says 64-bit is what it runs", /64-bit kernel an Echo Dot 3rd gen/.test(k32.reason));
+}
+
+// ── crumpet (Echo Dot 3rd gen Refresh): Mode-3 Root-ADB, SLC NAND MTD ───────
+{
+  const c = (p, layout, heads) => donorVerdict({ probe: p, layout, heads, files: FILES,
+                                                 board: "crumpet" });
+  const CRUMPET6 = { ...FOS6, name: "Fire OS 6574.1 (NS65741/8146)", files: FILES.crumpet };
+  const armOne = [{ name: "boot_b", arch: "arm" }];
+  const mk = (o = {}) => parseDonorProbe([
+    "ACTIVE_SLOT=a",
+    `TARGET_SLOT=${o.target || "b"}`,
+    ...sysLines("a", o.a || CRUMPET6),
+    ...sysLines("b", o.b || CRUMPET6),
+    "_DONORPROBE_OK",
+  ].join("\n"));
+  const ok = c(mk(), "mtd", armOne);
+  check("crumpet Mode-3 with FireOS 6 target /system and 32-bit kernel builds, as generation 6",
+        ok.ok && ok.gen === 6);
+  check("crumpet does not require TWRP or lk_a", ok.ok);
+  check("crumpet refuses a 64-bit kernel",
+        !c(mk(), "mtd", [{ name: "boot_b", arch: "arm64" }]).ok);
+  check("crumpet refuses a non-MTD layout", !c(mk(), "v2", armOne).ok);
+  // Validates the TARGET slot (system_b when installing to boot_b), NOT just booted system_a!
+  const nomodTarget = c(mk({ b: { ...CRUMPET6, missing: ["lib/modules/wlan_mt76x8_sdio.ko"] } }), "mtd", armOne);
+  check("crumpet refuses a target system_b without the SDIO WiFi module",
+        !nomodTarget.ok && /system_b.*wlan_mt76x8_sdio\.ko/.test(nomodTarget.reason));
+  check("crumpet refuses FireOS 5 in target system_b even when booted system_a is FireOS 6",
+        !c(mk({ b: FOS5 }), "mtd", armOne).ok);
+  check("crumpet refuses unmountable target system_b",
+        !c(mk({ b: { ...CRUMPET6, mount: "fail" } }), "mtd", armOne).ok);
+  // Broken non-target booted slot is noted, while healthy target slot passes.
+  const okTargetOnly = c(mk({ a: { ...CRUMPET6, mount: "fail" }, b: CRUMPET6 }), "mtd", armOne);
+  check("crumpet checks target system_b when TARGET_SLOT=b",
+        okTargetOnly.ok && okTargetOnly.confirmed.some(l => l.startsWith("system_b:")));
 }
 
 if (fails) { console.log(`\n${fails} failure(s)`); process.exit(1); }

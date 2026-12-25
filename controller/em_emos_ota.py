@@ -406,7 +406,12 @@ def select_payload(files: dict, arch: str, version: str,
     # does SBIN_OPTIONAL (tinysshd: init execs it only with SSH on). Not fatal
     # when missing — a release predating them still builds a FireOS 5 image,
     # exactly as before — except e2fsck on a board with none of its own.
-    sbin = {n: files[n] for n in SBIN_BOTH_ARCHES + SBIN_OPTIONAL if n in files}
+    # SLC NAND boards (crumpet) run UBIFS on /data (init skips e2fsck)
+    # and have a 4 MiB ramdisk ceiling (0x44400000); omit ext4-only e2fsck so
+    # the ramdisk stays comfortably below it.
+    both = tuple(n for n in SBIN_BOTH_ARCHES
+                 if not (n == "e2fsck" and board in em_emos_build.NAND_BOARDS))
+    sbin = {n: files[n] for n in both + SBIN_OPTIONAL if n in files}
     if board in NEEDS_OWN_E2FSCK and "e2fsck" not in files:
         return None, {}, version, em_http.error(
             "no_e2fsck_for_board",
@@ -432,7 +437,12 @@ def select_payload(files: dict, arch: str, version: str,
 
 
 async def fetch_init(arch: str) -> tuple:
-    """Just the init, for the download endpoint: (binary, version, error)."""
+    """Just the init, for the download endpoint: (binary, version, error).
+
+    Checks the release's `emos-payload.zip` bundle when present (modern emos-v*
+    releases bundle `init32` inside the payload archive rather than as a loose
+    asset), falling back to a loose asset for releases that predate the bundle.
+    """
     release = await em_releases.fetch_emos()
     if release is None:
         return None, "", em_http.error(
@@ -440,6 +450,12 @@ async def fetch_init(arch: str) -> tuple:
             "No published emOS release with an 'init' asset was found. Build "
             "one from emos/ with build.sh and select it by hand, or cut an "
             "emos-v* tag.", 404)
+    name = INIT_ASSETS.get(arch, INIT_ASSETS[em_emos_build.ARCH_ARM64])
+    if name in release.get("assets", {}):
+        return await _fetch_one_init(release, arch)
+    if PAYLOAD_ASSET in release.get("assets", {}):
+        init_bin, _sbin, version, err = await fetch_payload(arch)
+        return (None, version, err) if err else (init_bin, version, None)
     return await _fetch_one_init(release, arch)
 
 

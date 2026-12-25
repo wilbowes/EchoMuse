@@ -43,8 +43,9 @@ static void write_boot(int valid)
     unsigned char img[4096];
     memset(img, 0, sizeof img);
     if (valid) {
-        unsigned ps = 2048;
+        unsigned ksz = 2048, ps = 2048;
         memcpy(img, "ANDROID!", 8);
+        memcpy(img + 8, &ksz, 4);
         memcpy(img + 36, &ps, 4);
     }
     for (int i = 0; i < 20; i++)
