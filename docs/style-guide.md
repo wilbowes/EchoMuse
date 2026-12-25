@@ -44,6 +44,61 @@ promise future features. Examples a reader speaks use "Hey Jarvis". No real
 IP addresses, serial numbers, MAC addresses or network names: use 192.0.2.x
 and the demo fleet's names.
 
+## Words
+
+[glossary.md](glossary.md) sets the words and their meanings. Use its word every
+time, even where another would do:
+
+| Say | Instead of |
+|---|---|
+| Echo | device, satellite, unit, Dot (unless the model matters) |
+| controller | server, backend, hub |
+| EchoMuse app | add-on |
+| dashboard | UI, panel |
+| wake word | hotword, trigger, keyword |
+| your assistant | pipeline, agent, Assist (unless quoting Home Assistant) |
+| reply | response, TTS, output |
+| ring | LEDs, light ring |
+| action button | dot button, main button |
+| sound | audio, where a plain word will do |
+
+A label in the dashboard or in Home Assistant is quoted exactly as it appears,
+even when it uses one of the words on the right. A page still says what a word
+means where the reader first needs it. Add a word to the glossary when two or
+more pages need it.
+
+## One page, one job
+
+The manual has six sections, listed in [README.md](README.md). A page belongs
+to one of them and does one kind of job:
+
+| Kind | Sections | The reader wants to |
+|---|---|---|
+| Tutorial | Get started | Be led through it once |
+| How-to | Every day, Set it up your way, Fix a problem | Do one thing now |
+| Reference | Look it up | Check one fact and leave |
+| Explanation | How it works | Understand why |
+
+- **Each fact has one home.** Other pages link to it. A how-to says which
+  setting to change; its range and default are in the settings reference.
+- **It describes the current release.** If something needs a certain version,
+  say so once, where it matters.
+- **Models are named by their full name,** "Echo Dot 2nd gen". Codenames belong
+  in contributor documents.
+- **Keep the page portable.** The manual will move to its own website, so use
+  relative links and plain Markdown, and never let the meaning depend on how
+  GitHub draws something.
+
+A how-to page follows this shape:
+
+1. A title that says what the reader gets done.
+2. Two or three sentences: what the page covers, who it's for, what they need.
+3. One `##` heading per task, written as the reader would say it ("Stop it
+   waking by itself"), the most common first.
+4. Under each: the steps, then how to tell it worked, then what to try if it
+   didn't.
+5. **Where next**: two or three links, each with a reason to follow it.
+
 ## Layout on GitHub
 
 The pages are read on github.com, which sizes every table's columns from its

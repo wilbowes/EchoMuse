@@ -1,8 +1,8 @@
 # EchoMuse
 
-**Got an old Echo Dot (2nd gen) or Echo (2nd gen) in a drawer? EchoMuse
-turns it into a private voice assistant for Home Assistant. No Amazon
-account, no Alexa, no subscription.**
+**Got an old Echo or Echo Dot in a drawer? EchoMuse turns it into a private
+voice assistant for Home Assistant. No Amazon account, no Alexa, no
+subscription.**
 
 [![CI](https://github.com/wilbowes/EchoMuse/actions/workflows/ci.yml/badge.svg)](https://github.com/wilbowes/EchoMuse/actions/workflows/ci.yml)
 [![Firmware](https://img.shields.io/github/v/release/wilbowes/EchoMuse?filter=v*&label=firmware)](https://github.com/wilbowes/EchoMuse/releases)
@@ -67,9 +67,9 @@ lights, timers, questions, music and announcements.
 - **The unlock.** Your Echo needs unlocking first, and that's a separate
   job with its own tools. [Unlocking](#unlocking-comes-first) explains who
   does it.
-- **Other models.** The Dot 2nd gen and Echo 2nd gen are supported, and the
-  Dot 3rd gen is in Early Access testing. The table below shows how to tell
-  them apart.
+- **The model.** The Dot 2nd gen, the Echo 2nd gen and one of the two
+  versions of the Dot 3rd gen are supported. The table below shows how to
+  tell them apart.
 
 ### Which Echo do you have?
 
@@ -77,8 +77,13 @@ lights, timers, questions, music and announcements.
 |---|---|---|
 | **Echo Dot 2nd gen (2016)** | A hard plastic puck, black or white, with four buttons on top. The model number, RS03QR, is on the base. | Yes |
 | **Echo 2nd gen (2017)** | A tall cylinder covered in fabric or a wood-look finish, with buttons on top. | Yes |
-| **Echo Dot 3rd gen (2018)** | A rounder puck covered in fabric. The model number, D9N29T, is on the base. | In Early Access testing |
+| **Echo Dot 3rd gen (2018)** | A rounder puck covered in fabric, with the model number **D9N29T** on the base. | Yes |
+| **Echo Dot 3rd gen, later version** | It looks the same, but the model number on the base is **C78MP8**. | Not yet |
 | **Echo Show, Echo Studio and every other Echo** | | No |
+
+Check the model number before you buy a Dot 3rd gen: the two versions look
+alike and have different hardware inside. The Echo Dot 2nd gen is the
+easiest to start with, because it's the only one with a USB socket.
 
 **Where it's at.** EchoMuse is young and actively developed. The last
 regular firmware release was downloaded more than 3,000 times, and every
@@ -159,7 +164,8 @@ covers exactly when audio leaves an Echo.
 
 ## What you need
 
-- **An Echo Dot 2nd gen or Echo 2nd gen, already unlocked.** See
+- **A supported Echo, already unlocked.** See
+  [Which Echo do you have?](#which-echo-do-you-have) and
   [Unlocking](#unlocking-comes-first).
 - **Home Assistant with a working Assist voice assistant**, with
   speech-to-text and text-to-speech set up. If you can talk to Assist from
@@ -173,10 +179,17 @@ covers exactly when audio leaves an Echo.
 - **WiFi using WPA2, or WPA2/WPA3 mixed, on 2.4 or 5 GHz.** An Echo can't
   join a WPA3-only network. The setup wizard greys out any network it can't
   join, so you don't need to check this in advance.
-- **A computer with Chrome or Edge, and a micro-USB cable that carries data,
-  for setup only.** The wizard talks to the Echo over USB from the browser,
-  and only Chrome and Edge can do that. Phones and tablets can't run the
-  wizard.
+- **A computer with Chrome or Edge, and a USB connection to the Echo, for
+  setup only.** The Echo Dot 2nd gen has a micro-USB socket, so any cable
+  that carries data will do. The Echo 2nd gen and the Echo Dot 3rd gen have
+  no USB socket: their USB contacts are on the circuit board, and you reach
+  them by soldering on a cable or using a dock with spring pins. clabs shares
+  3D-printable docks for
+  [the Echo 2nd gen](https://makerworld.com/models/3403080) and
+  [the Echo Dot 3rd gen](https://makerworld.com/models/3394784).
+
+  The wizard talks to the Echo over USB from the browser, and only Chrome and
+  Edge can do that. Phones and tablets can't run the wizard.
 
 ### Unlocking comes first
 
