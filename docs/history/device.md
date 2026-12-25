@@ -1471,6 +1471,20 @@ treatment. Do not "improve" this into a permanent disable: mediaserver
 returning is what keeps Amazon's audio HAL — and therefore the DSP and the
 I2S clock — initialised, which SETUP.md's Audio Notes describe as load-bearing.
 
+- **2026-12-24, CORRECTION: nothing brings `media` back by itself.** init
+  leaves a stopped service off. What restarted it was Android's watchdog: with
+  `media` off, AudioService blocks in `AudioSystem.setParameters` at the next
+  screen on or off (an action button press counts), system_server is killed
+  about 60s later, and the runtime restart that follows starts `media` and
+  drops WiFi. Once per EchoMuse start on FireOS 5, seen on VVV since 11-20.
+  `Init()` now starts `media` again as soon as it holds the PCM
+  (`withMediaStopped`). Its HAL rewrites the codec as it comes up, so the jack
+  routing is checked every 5s for the first 45s. Measured on VVV, no
+  plug: before, system_server was killed 172s after boot with `media` stopped;
+  after, same pid through 5 minutes and four screen changes, each
+  `setParameters(screen_state)` answered at once, mixer state identical. A
+  boot with a plug in is not tested yet.
+
 **Android still reacts to jack events.** With mediaserver back, an insert
 makes its `AudioOut_2` thread reconfigure the amp, DAC mux and ramp
 underneath us (`EXTAMP Enable=0`, `Audio_DacMux_Set()`, `set_ignore_ramp`).

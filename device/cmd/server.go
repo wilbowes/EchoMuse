@@ -309,6 +309,7 @@ func main() {
 	})
 	dataClient.OnListenEnd(func(e listen.End) {
 		localDuck.Cancel()
+		s.ClearProvisional()
 		controlClient.SendListenEnd(e.Session, string(e.Reason))
 	})
 
@@ -483,8 +484,8 @@ func main() {
 	// Android's audio HAL rewrites the codec on every mediaserver restart —
 	// roughly once a minute with a plug inserted — so applying the routing on
 	// the jack edge alone holds for about a minute and then the jack goes
-	// quiet again. Measured 2026-09-03. Nothing can stop mediaserver (the
-	// framework crash-loops without it), so the routing is reconciled instead.
+	// quiet again. Measured 2026-09-03. mediaserver cannot stay stopped (the
+	// framework restarts itself without it), so the routing is reconciled instead.
 	go pcmSpeaker.WatchJackRouting(ctx)
 
 	controlClient.OnDisconnected(func() {
@@ -1667,7 +1668,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 		if raw := config.Get().Snapshot().ListeningAnim; len(raw) > 0 {
 			var spec server.AnimSpec
 			if err := json.Unmarshal(raw, &spec); err == nil && spec.Pattern != "" {
-				srv.StartAnim(spec)
+				srv.StartProvisional(spec)
 			}
 		}
 	}

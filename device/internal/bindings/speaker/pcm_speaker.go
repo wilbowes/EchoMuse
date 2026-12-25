@@ -352,8 +352,35 @@ func (p *PcmSpeaker) Init() error {
 	// main() is initialised after the speaker (issue #80). Same stock-service
 	// takeover as `stop mixer` above and `stop smarthomewifid` in main: on a
 	// device where EchoMuse drives the codec directly, mediaserver has no
-	// work to do and is only ever in the way.
-	exec.Command("stop", "media").Run()
+	// work to do. It only has to be away while the PCM is opened: held PCMs
+	// cannot be taken, and Android restarts itself without it (withMediaStopped).
+	err = withMediaStopped(func(action string) {
+		exec.Command(action, "media").Run()
+	}, p.openStream)
+	if err != nil {
+		return err
+	}
+	go p.silenceLoop()
+
+	p.waitRunning(pcmRunTimeout)
+	time.Sleep(100 * time.Millisecond)             // silence reaches the DAC (~2 periods)
+	p.applyJackWrites(p.out.amp(true))             // enable amp onto a clocked, silent DAC
+	time.Sleep(50 * time.Millisecond)              // let amp settle
+	p.applyJackWrites([]mixerWrite{p.out.unity()}) // unmute: volume is applied in software
+	// Last, so the DAC's step happens behind it: the quietest order of the
+	// ones measured on radar's mics (2026-10-23).
+	if err := p.out.releaseMute(); err != nil {
+		p.problems = append(p.problems, err.Error())
+	} else if p.out.spec.AmpMute != "" {
+		p.idle = newIdleMute(idleMuteAfter)
+	}
+
+	log.Println("PcmSpeaker initialised — silence stream running")
+	return nil
+}
+
+// openStream takes the playback PCM once nothing else holds it.
+func (p *PcmSpeaker) openStream() error {
 	waitForFreePcm(p.pcm.Card, p.pcm.Device, pcmFreeTimeout)
 	// Connect the DAC to the output mixer before opening the stream: DAPM
 	// decides what to power at stream open, and an unrouted DAC is powered
@@ -379,23 +406,6 @@ func (p *PcmSpeaker) Init() error {
 		return err
 	}
 	p.session = &session
-
-	go p.silenceLoop()
-
-	p.waitRunning(pcmRunTimeout)
-	time.Sleep(100 * time.Millisecond)             // silence reaches the DAC (~2 periods)
-	p.applyJackWrites(p.out.amp(true))             // enable amp onto a clocked, silent DAC
-	time.Sleep(50 * time.Millisecond)              // let amp settle
-	p.applyJackWrites([]mixerWrite{p.out.unity()}) // unmute: volume is applied in software
-	// Last, so the DAC's step happens behind it: the quietest order of the
-	// ones measured on radar's mics (2026-10-23).
-	if err := p.out.releaseMute(); err != nil {
-		p.problems = append(p.problems, err.Error())
-	} else if p.out.spec.AmpMute != "" {
-		p.idle = newIdleMute(idleMuteAfter)
-	}
-
-	log.Println("PcmSpeaker initialised — silence stream running")
 	return nil
 }
 
@@ -518,6 +528,13 @@ func (p *PcmSpeaker) applyJackWrites(ws []mixerWrite) {
 // there is nothing to gain from polling faster.
 const JackReconcileInterval = 30 * time.Second
 
+// jackSettleInterval and jackSettleFor cover mediaserver starting under us
+// after Init: with a plug in, its HAL floors the external gain (#80).
+const (
+	jackSettleInterval = 5 * time.Second
+	jackSettleFor      = 45 * time.Second
+)
+
 // ReconcileJackRouting reads the routing controls back and rewrites only the
 // ones that have moved. Returns the number of controls it had to correct, so a
 // caller can tell "the HAL is fighting us" from "nothing is happening" — which
@@ -555,13 +572,18 @@ func (p *PcmSpeaker) ReconcileJackRouting() int {
 // Runs regardless of plug position: the HAL's rewrite is not specific to the
 // jack, and a gain left at the floor is just as wrong for the internal driver.
 func (p *PcmSpeaker) WatchJackRouting(ctx context.Context) {
-	t := time.NewTicker(JackReconcileInterval)
+	// Init has just restarted mediaserver, whose HAL rewrites the codec as it
+	// comes up, so look often until that has settled.
+	t := time.NewTicker(jackSettleInterval)
 	defer t.Stop()
+	settle := time.After(jackSettleFor)
 	var corrected int
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-settle:
+			t.Reset(JackReconcileInterval)
 		case <-t.C:
 			if n := p.ReconcileJackRouting(); n > 0 {
 				corrected += n
