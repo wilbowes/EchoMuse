@@ -38,7 +38,7 @@ jobs:
       # would skip, so it fails under CI instead — a skipped check of what is
       # written to a boot partition is not a pass.
       - name: busybox, for the emOS update's device commands
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
+        run: tools/ci/apt_install.sh busybox
       - name: Run pytest
         working-directory: controller
         run: python -m pytest tests/ -v --cov --cov-report=term --cov-report=json:coverage.json
@@ -81,7 +81,7 @@ jobs:
       - name: Scenario tests
         working-directory: controller
         run: |
-          command -v ffmpeg || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          if ! command -v ffmpeg; then ../tools/ci/apt_install.sh ffmpeg; fi
           pip install -c requirements.txt aioesphomeapi==36.0.1
           python -m pytest scenarios/ -v
 
@@ -413,8 +413,7 @@ jobs:
       - name: CPU baseline (kvm64)
         if: steps.changed.outputs.build == 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
+          tools/ci/apt_install.sh qemu-user-static
           controller/tools/cpu_baseline_check.sh echomuse-controller:pr
 
 
