@@ -89,9 +89,6 @@ screen and you will re-enter these by hand:
 | `SERVER_PORT` | **Device port** |
 | `SERVER_TLS_PORT` | **Encrypted device port** |
 | `MDNS_NAME` | **mDNS service name** |
-| `OWW_MODEL` | **Wake word model** |
-| `OWW_THRESHOLD` | **Wake word sensitivity** |
-| `DEVICE_APPROVAL` | **Device approval policy** |
 | `REQUIRE_DEVICE_TLS` | **Require encrypted device connections** |
 | `ESPHOME_PROJECT_VERSION` | **ESPHome project version** |
 | `EM_ESPHOME_PORT_BASE` | **ESPHome satellite base port** |

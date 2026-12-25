@@ -47,8 +47,12 @@ Key env vars in `.env` (see `.env.example` for the full list):
   `db.get_config("device_approval", DEVICE_APPROVAL)`, so the env value is
   only a default for a key that always exists. `auto` set in the add-on is
   stored and shown by Supervisor and silently ignored; only the dashboard's
-  PATCH `/api/system/config` changes it. Fails safe (strict). Not fixed yet:
-  which should win, the option or the dashboard, is Wil's call.
+  PATCH `/api/system/config` changes it. Fails safe (strict).
+  **2026-12-25: removed** (Wil), with "Wake word model" and "Wake word
+  sensitivity", which were dead the same way (`get_global_device_config`
+  underlays the defaults, so `OWW_MODEL`/`OWW_THRESHOLD` were never reached).
+  The dashboard sets all three. `em_start.RETIRED_OPTIONS` keeps a saved copy
+  from being logged as drift.
 
 ### Home Assistant add-on
 
