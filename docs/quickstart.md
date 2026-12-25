@@ -434,8 +434,14 @@ picker, wait for the ring to settle, and select the button again. After the
 first press it reads **Connect Console** and only opens the picker; it
 doesn't restart the Echo a second time.
 
-> **Only two ring patterns need you:** the ring goes **red and stops**, or
-> **one segment keeps orbiting a full blue ring for more than a minute**.
+> **Two red lights at the bottom of the ring are normal here.** The two
+> pulsing blue segments turn red when emOS has been waiting for WiFi for two
+> minutes. Nothing is broken, even though the wizard says red means a boot
+> stage failed. Don't restore anything: carry on to step 8.
+>
+> **Only two ring patterns need you:** **one red light partway round the
+> ring, not moving**, or **one segment that keeps orbiting a full blue ring
+> for more than a minute**.
 > Anything else means emOS is still starting, so leave it alone. That
 > includes **solid amber**: the Echo has put back its own last good version
 > and is about to restart by itself. It does that while the ring is still
@@ -446,15 +452,15 @@ doesn't restart the Echo a second time.
 >
 > For either of those two patterns, put the original software back.
 >
-> **On an Echo 2nd gen**, leave it plugged in and ask on our
-> [Discord](https://discord.gg/Bb5GfuV7Sa) before doing anything: the steps
-> below are for the Echo Dot.
+> **On an Echo 2nd gen or an Echo Dot 3rd gen**, leave it plugged in and ask
+> on our [Discord](https://discord.gg/Bb5GfuV7Sa) before doing anything: the
+> steps below are only for the Echo Dot 2nd gen.
 >
 > 1. If the wizard still says "Working on this step…" (the line near the
 >    top of the wizard's right-hand panel), select **Cancel step** just
 >    below it. The step then shows a **Restore escrowed boot image** panel,
 >    with **This step failed** below it.
-> 2. Unplug the Echo Dot. Hold **+** (volume up) if step 3's transcript said
+> 2. Unplug the Echo Dot 2nd gen. Hold **+** (volume up) if step 3's transcript said
 >    **amonet 2**, or **mute** if it said **amonet 1**, and plug the cable
 >    back in while still holding it. (If you don't know which, firebreak's
 >    default `unlock` gives amonet 2 and `unlock fireos5` gives amonet 1.)
