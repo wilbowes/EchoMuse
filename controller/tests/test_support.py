@@ -11,8 +11,10 @@ predicts.
 """
 
 import inspect
+import itertools
 import json
 import re
+import time
 from pathlib import Path
 
 import em_support as S
@@ -875,12 +877,21 @@ def test_a_name_is_cut_on_every_line_of_an_entry():
     assert out == ["Traceback\nssid=<network>\npsk=<redacted>\nValueError"]
 
 
-def test_an_overlong_line_is_dropped_whole_not_cut():
-    long_line = "'" + "\\'" * S.LINE_MAX
-    dropped = S.LINE_DROPPED.format(n=len(long_line))
-    assert S.sanitise_log([long_line, "next"]) == [dropped, "next"]
-    assert _diag(transcript=[long_line])["transcript"] == [dropped]
-    assert S.redact_config({"owwModel": long_line}) == {"owwModel": dropped}
+def test_quoted_strings_go_exactly_as_the_old_pattern_took_them():
+    """The scan replaced a quadratic regex. Same answer, on every short mix."""
+    old = re.compile(r"'(?:[^'\\]|\\.)*'" r'|"(?:[^"\\]|\\.)*"'
+                     r"|'[^']*'" r'|"[^"]*"')
+    for n in range(7):
+        for chars in itertools.product("'\"\\a\n", repeat=n):
+            ln = "".join(chars)
+            assert S._redact_quoted(ln) == old.sub("<redacted>", ln), repr(ln)
+
+
+def test_a_long_unclosed_string_is_scanned_once():
+    ln = "'" + "\\'" * 200_000
+    t0 = time.monotonic()
+    S.sanitise_log([ln])
+    assert time.monotonic() - t0 < 10, "quadratic: the old pattern took minutes"
 
 
 def test_ipv6_goes_and_clock_times_stay():

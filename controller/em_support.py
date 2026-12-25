@@ -150,7 +150,7 @@ _COUNTER_FIELDS = (
 # Markers name the line, not the field. `text=` used to be here for the turn
 # trace, but it also matched the AnnounceRequest line, whose `text=` is a TTS
 # string HA sent us rather than speech, and which is the only record that an
-# announcement arrived at all (#507). That line falls through to _QUOTED.
+# announcement arrived at all (#507). That line falls through to _redact_quoted.
 _LOG_DROP = (
     "STT result",
     "[TURN]",
@@ -166,16 +166,48 @@ _LOG_DROP = (
 # plain forms are the fallback for text that is not repr (device shell
 # output, exception text via _scrub), where a value ending in a backslash
 # would otherwise never close.
-# A line longer than this is dropped whole before _QUOTED sees it. _QUOTED
-# is quadratic on a long unterminated run of escaped quotes (CodeQL
-# py/polynomial-redos), and cutting the line short instead could split a quoted
-# secret so that no pattern matches it. Log and shell lines are far shorter.
-LINE_MAX = 4000
-LINE_DROPPED = "<line of {n} characters dropped>"
 
-_QUOTED = re.compile(
-    r"'(?:[^'\\]|\\.)*'" r'|"(?:[^"\\]|\\.)*"' r"|'[^']*'" r'|"[^"]*"'
-)
+
+def _closing(ln: str, quote: str) -> list[int]:
+    """For each index, where a string whose body starts there closes, or -1.
+
+    Filled from the right, so an unclosed string costs one pass. The regex
+    this replaced, '(?:[^'\\\\]|\\\\.)*', rescanned the rest of the line from
+    every quote (CodeQL py/polynomial-redos).
+    """
+    n = len(ln)
+    ends = [-1] * (n + 2)
+    for i in range(n - 1, -1, -1):
+        if ln[i] == quote:
+            ends[i] = i
+        elif ln[i] != "\\":
+            ends[i] = ends[i + 1]
+        elif i + 1 < n and ln[i + 1] != "\n":
+            ends[i] = ends[i + 2]
+    return ends
+
+
+def _redact_quoted(ln: str) -> str:
+    """Replace every quoted string, repr escapes first, then plain quotes."""
+    ends = {q: _closing(ln, q) for q in "'\"" if q in ln}
+    if not ends:
+        return ln
+    out, i = [], 0
+    while i < len(ln):
+        end = -1
+        if ln[i] in ends:
+            end = ends[ln[i]][i + 1]
+            if end < 0:
+                end = ln.find(ln[i], i + 1)
+        if end < 0:
+            out.append(ln[i])
+            i += 1
+        else:
+            out.append("<redacted>")
+            i = end + 1
+    return "".join(out)
+
+
 _URL = re.compile(r"""https?://[^\s'"]+""")
 
 # Bare network identifiers in log prose — "Device connected: ... at 192.0.2.60"
@@ -191,7 +223,7 @@ _IPV6 = re.compile(
 
 # An SSID is 0-32 arbitrary bytes, so nothing after one of these can be told
 # apart from it: the rest of the line goes. `scan_ssid=1` and `bssid=` are not
-# names. A raw 64-hex psk is not quoted, so _QUOTED never sees it.
+# names. A raw 64-hex psk is not quoted, so _redact_quoted never sees it.
 # No `$`: a log entry can hold several lines, and an anchor there both misses
 # a name on any line but the last and goes quadratic looking for it.
 _SSID_FIELD = re.compile(r"(?<![a-z_])ssid=(.*)", re.I)
@@ -235,11 +267,9 @@ def _clean(ln: str) -> str:
     """The substitutions every published line gets, whatever it came from."""
     ln = _PSK_FIELD.sub("psk=<redacted>", ln)
     ln = _SSID_FIELD.sub("ssid=<network>", ln)
-    if len(ln) > LINE_MAX:
-        return LINE_DROPPED.format(n=len(ln))
     # Quotes before URLs: a URL pattern run first would eat a closing quote
     # and leave the line malformed.
-    ln = _QUOTED.sub("<redacted>", ln)
+    ln = _redact_quoted(ln)
     ln = _URL.sub("<url>", ln)
     ln = _IPV4.sub("<ip>", ln)
     ln = _MAC.sub("<mac>", ln)
@@ -886,8 +916,6 @@ def _known_networks(selected: str | None, lines: list[str]) -> re.Pattern | None
     """
     names = {selected or ""}
     for ln in lines:
-        if len(ln) > LINE_MAX:      # dropped whole by _scrub
-            continue
         for rx in (_SSID_FIELD, _JOINING):
             m = rx.search(ln)
             if m:
