@@ -1,43 +1,51 @@
 # Glossary
 
-The words this manual uses, each with one meaning. They're in alphabetical
-order.
+What the words in this manual mean, in alphabetical order.
 
 #### Action button
 
-The button on top of the Echo with a dot on it. Tapping it starts listening
-without the wake word. You can also have it do something else in Home
-Assistant.
+The button on top of the Echo with a dot on it. Tap it to talk without the wake
+word. You can also have it do something else in Home Assistant.
 
 #### Activity
 
 The tab on an Echo's card that lists what was said to it and how it went.
+
+#### Admin
+
+A dashboard user who can change settings and approve Echoes.
 
 #### Announcement
 
 A spoken message that Home Assistant sends to an Echo, such as "The washing
 is done".
 
+#### Arbitration window
+
+A short length of time. If several Echoes hear you within it, only one answers.
+
 #### Barge-in
 
-Saying the wake word while the Echo is speaking or playing music, to
-interrupt it.
+Saying the wake word while the Echo is speaking, to interrupt it.
 
 #### Bluetooth proxy
 
-An option that lets an Echo pass on what nearby Bluetooth devices broadcast,
-so Home Assistant can hear them from more rooms.
+An option that lets an Echo pass on what nearby Bluetooth devices broadcast, so
+Home Assistant can hear them from more rooms.
+
+#### Broadcast
+
+To send a spoken message to all your other Echoes, by asking one of them.
 
 #### Card
 
-The window that opens when you select an Echo in the dashboard. The
-[Echo Device Card](device-card.md) page explains everything on it.
+The window that opens when you select an Echo in the dashboard.
+[Echo Device Card](device-card.md) explains everything on it.
 
 #### Controller
 
-The EchoMuse program that manages your Echoes and connects them to Home
-Assistant. Most people run it as the EchoMuse app in Home Assistant. You can
-also run it in Docker.
+The program that manages your Echoes and connects them to Home Assistant. It
+runs on the same computer as Home Assistant, or on another one that's always on.
 
 #### Dashboard
 
@@ -49,41 +57,61 @@ To turn music down while the Echo listens or speaks, then bring it back up.
 
 #### Echo
 
-The device itself. This manual names the model only when the models differ.
+The Amazon device itself. This manual names the model only when models differ.
+
+#### EchoMuse
+
+This project: the software that turns an old Echo into a voice assistant for
+Home Assistant. It has two halves, the controller and the software on each Echo.
 
 #### EchoMuse app
 
-The controller, installed from Home Assistant's app store. Home Assistant
-used to call its apps add-ons.
+The easiest way to install the controller, with a few clicks in Home Assistant's
+own app store. Home Assistant used to call its apps add-ons.
 
 #### emOS
 
-The small Linux system we build to run on the Echo in place of Amazon's. The
-setup wizard installs it.
+The small Linux system we build to replace Amazon's on the Echo. The setup
+wizard installs it.
 
 #### FireOS
 
-Amazon's own system for the Echo. Echoes set up with older versions of
-EchoMuse may still run on it.
+Amazon's own system for the Echo. Echoes set up with older versions of EchoMuse
+may still run it.
 
 #### Firmware
 
-The EchoMuse program that runs on the Echo. It's separate from emOS, and each
-has its own updates.
+The EchoMuse program that runs on the Echo. Firmware and emOS are separate, and
+each has its own updates.
 
 #### Fleet
 
 All your Echoes together. A fleet setting applies to every Echo that doesn't
 have its own.
 
+#### Home Assistant
+
+The free smart-home program that EchoMuse works with. It runs on a computer in
+your home, controls your lights and other devices, and answers what you ask.
+
 #### Link
 
 The connection between an Echo and the controller, over your WiFi.
 
+#### Music Assistant
+
+A separate app that brings your music services and files together and plays
+them on your speakers.
+
+#### Mute
+
+To turn off the Echo's microphones with its mute button. The mute on the Echo's
+media player in Home Assistant silences the speaker instead.
+
 #### Pairing
 
-Giving an Echo the credentials it needs to connect securely to your
-controller.
+Introducing two things so that they trust each other. An Echo is paired with your
+controller, and can also be paired with Music Assistant.
 
 #### Reply
 
@@ -93,6 +121,14 @@ What the Echo says back to you.
 
 The circle of lights on top of the Echo.
 
+#### Scene
+
+A set of colours for the ring.
+
+#### Scope
+
+Whether a group of settings applies to all your Echoes or just one.
+
 #### Sendspin
 
 A way for Music Assistant to play straight to an Echo, in time with other
@@ -100,18 +136,18 @@ speakers.
 
 #### Sensitivity
 
-How easily an Echo wakes. Higher sensitivity catches more of your calls, and
+How easily an Echo wakes. With higher sensitivity it hears you more often, but
 also wakes by mistake more often.
 
 #### Speech-to-text
 
-The part of Home Assistant that turns what you said into words. You choose
-which one to use there.
+The part of Home Assistant that turns what you said into text. You choose which
+one to use in Home Assistant.
 
 #### Support bundle
 
-A file of logs and settings that helps us find a fault. It leaves out what
-you said. [What's in it](support-bundle.md) has the full list.
+A file of logs and settings that helps us find a fault. It leaves out what you
+said. [What's in it](support-bundle.md) has the full list.
 
 #### Text-to-speech
 
@@ -119,8 +155,8 @@ The part of Home Assistant that turns the reply into a voice.
 
 #### Unlock
 
-The work that lets an Echo run something other than Amazon's software. It
-happens before EchoMuse is installed, with a separate tool called firebreak.
+To let an Echo run something other than Amazon's software. You do this before
+installing EchoMuse, with a separate tool called firebreak.
 
 #### Wake word
 
@@ -128,5 +164,5 @@ The phrase that makes an Echo start listening, such as "Hey Jarvis".
 
 #### Your assistant
 
-Whatever answers you in Home Assistant. Home Assistant's own screens call it
-Assist, and call each setup of it a pipeline.
+Whatever answers you in Home Assistant, whose own screens call it Assist, and
+call each setup of it a pipeline.

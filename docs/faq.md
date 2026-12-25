@@ -323,10 +323,10 @@ Fixed — update the controller. We were sending a media player state HA has no
 mapping for.
 
 ### Can I use two different wake words for two different assistants?
-**Not yet, but Home Assistant's half already works.** HA picks a pipeline from
-the wake word phrase reported by the satellite, and we now report it. What's
-missing is running more than one wake word model at a time. Tracked as
-[#112](https://github.com/wilbowes/EchoMuse/issues/112).
+Not for two assistants. An Echo can wake to two different words, but both go to
+the same Home Assistant assistant. To add a second word, open the Echo's
+**Config** tab, find **02 Wake word** and select **2** on another word's tile.
+It needs firmware v2.21.0 or later.
 
 ### Music Assistant behaves oddly.
 See [#210](https://github.com/wilbowes/EchoMuse/issues/210) — and please add
@@ -458,21 +458,12 @@ bundle with the time it happened is the right report.
 [#324](https://github.com/wilbowes/EchoMuse/issues/324).
 
 ### Can I interrupt it while it's talking?
-Yes — say the wake word again. Enable it under **Config → Wake word →
-Barge-in** if it isn't already.
+Yes. Say the wake word, or tap the action button.
+[Stop it talking](talking.md#stop-it-talking) has the details.
 
 ### Does it do timers?
-Yes — ask for one the way you'd expect, and it rings on the Echo itself.
-
-To stop it, press the action button, or say the wake word and then anything
-at all ("stop", "be quiet", in any language). The wake word pauses the ring
-and lights the listening ring; if you say nothing for four seconds the ring
-resumes. Any Echo that hears you can stop a timer ringing on another. A
-command spoken over a ringing timer stops the timer and is not sent to Home
-Assistant, so say it again once it is quiet.
-
-That is controller 2.26.0 (Early Access from 2.26.0-ea.1). Before it, a
-ringing timer stopped only on an English stop word such as "stop" or "cancel".
+Yes, and you can stop a ringing one from any Echo in the house.
+[Use a timer](talking.md#use-a-timer) explains how.
 
 ---
 

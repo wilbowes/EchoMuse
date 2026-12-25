@@ -8,8 +8,9 @@
 > default) on FireOS 6. [firebreak](#unlocking-with-firebreak) moves a Dot
 > between them. The Echo 2nd gen has only `unlock fireos6`.
 
-EchoMuse needs an Echo Dot 2nd gen or an Echo 2nd gen that is already
-unlocked and running FireOS 5 (Dot only) or FireOS 6. **The unlock
+EchoMuse needs an Echo Dot 2nd gen, an Echo 2nd gen or an Echo Dot 3rd gen
+(model D9N29T) that is already unlocked and running FireOS 6, or FireOS 5 on a
+Dot 2nd gen. **The unlock
 is a prerequisite that EchoMuse doesn't do itself.** firebreak does it, and
 bboe, who wrote firebreak, helps with it in
 [#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord. R0rt1z2's XDA thread for each device

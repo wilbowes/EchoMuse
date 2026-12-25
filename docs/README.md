@@ -7,6 +7,7 @@ start with the [Quick Start](quickstart.md).
 
 - My Echo didn't hear me, or woke by itself:
   [Fixing common problems](fixing-problems.md)
+- What does the ring mean? [The ring and the buttons](ring-and-buttons.md)
 - What does this reading mean? [Echo Device Card](device-card.md)
 - What does this setting do? [Every setting](configuration.md)
 - Is it listening to me? [Listening and privacy](listening.md)
@@ -19,6 +20,14 @@ start with the [Quick Start](quickstart.md).
 | [Unlock your Echo](rooting.md) | Getting an Echo ready, and recovering one that won't start. |
 | [Quick Start](quickstart.md) | From a fresh Home Assistant to your first spoken answer. |
 | [Move from Docker to the app](migrate-to-addon.md) | Keeping your Echoes and settings when you switch. |
+
+## Every day
+
+| Page | What it's for |
+|---|---|
+| [Talk to your Echo](talking.md) | Asking, interrupting, timers and announcements. |
+| [The ring and the buttons](ring-and-buttons.md) | What each light means and what each button does. |
+| [Music and speakers](music.md) | Playing music in one room or several. |
 
 ## Fix a problem
 
