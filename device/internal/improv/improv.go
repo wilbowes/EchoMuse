@@ -120,6 +120,7 @@ type Service struct {
 	buf       []byte
 	bufAt     time.Time
 	authUntil time.Time
+	gone      bool // the client left while its network was being joined
 }
 
 // What names a value a client can see.
@@ -198,8 +199,13 @@ func (s *Service) Tick(now time.Time) {
 // too: a press lets in whoever is connected, not whoever comes next.
 func (s *Service) Disconnected() {
 	s.buf, s.result, s.code = nil, nil, NoError
-	if s.state == Authorized {
+	switch s.state {
+	case Authorized:
 		s.setState(AuthorizationRequired)
+	case Provisioning:
+		// The join goes on: joining WiFi can itself cost the link, and the
+		// client reads how it went when it comes back.
+		s.gone = true
 	}
 }
 
@@ -242,6 +248,7 @@ func (s *Service) command(now time.Time, cmd byte, data []byte) {
 			s.fail(NotAuthorized)
 			return
 		}
+		s.gone = false
 		s.setState(Provisioning)
 		s.Join(ssid, pass)
 	case cmd == cmdIdentify && s.Identify != nil:
@@ -280,8 +287,12 @@ func (s *Service) Joined(now time.Time, ok bool, url string) {
 		return
 	}
 	if !ok {
-		s.authUntil = now.Add(authFor)
-		s.setState(Authorized)
+		if s.gone {
+			s.setState(AuthorizationRequired)
+		} else {
+			s.authUntil = now.Add(authFor)
+			s.setState(Authorized)
+		}
 		s.fail(UnableToConnect)
 		return
 	}

@@ -188,3 +188,21 @@ func TestResultLimits(t *testing.T) {
 		t.Fatal("256 bytes of data fitted in a one-byte length")
 	}
 }
+
+// Seen on an iPhone, 2026-12-25: the link dropped as the network arrived, and
+// the phone came back two minutes later to read the outcome.
+func TestTheOutcomeOutlivesADroppedLink(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		r := newRig()
+		r.Authorize(t0)
+		r.Write(t0, wifiFrame("net", "password"))
+		r.Disconnected()
+		r.Joined(t0, ok, "")
+		if ok && r.State() != Provisioned {
+			t.Fatalf("state %d", r.State())
+		}
+		if !ok && (r.State() != AuthorizationRequired || r.Error() != UnableToConnect) {
+			t.Fatalf("a failed join left state %d error %d open to the next client", r.State(), r.Error())
+		}
+	}
+}
