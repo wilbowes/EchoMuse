@@ -7,10 +7,10 @@ the page says when.
 
 ## What you see, and what to do
 
-<img src="images/ring/patterns.svg" width="720" alt="Sixteen ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, the four steps of starting up, can't join the WiFi, didn't start, about to restart, and waiting for approval">
+<img src="images/ring/patterns.svg" width="720" alt="Twelve ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, starting up, joining the WiFi, connected, and can't join the WiFi">
 
 In the pictures, circles in the middle mean the lights are pulsing, and an arrow
-means a light is moving round.
+shows which way the light is moving.
 
 **If your Echo's colours have been changed,** go by the pattern. Only the green
 ones change.
@@ -33,8 +33,8 @@ ones change.
 | Blue, moving or filling up | [Starting up](#blue-its-starting-up) | Wait, and don't unplug it |
 | Blue, with the two bottom lights pulsing | [Joining the WiFi](#blue-its-starting-up) | Wait two minutes |
 | Blue, with the two bottom lights red | [Can't join the WiFi](#if-it-gets-stuck) | Check the WiFi |
-| One red light, not moving | [Didn't start](#if-it-gets-stuck) | Ask whoever set it up |
-| Solid orange, all the way round | [About to restart](#if-the-ring-turns-solid-orange) | Wait, and don't unplug it |
+| One red light, not moving (rare) | [Didn't start](#if-it-gets-stuck) | Ask whoever set it up |
+| Solid orange, all the way round (rare) | [About to restart](#if-the-ring-turns-solid-orange) | Wait, and don't unplug it |
 | Slow white pulse | [Waiting for approval](#white-or-violet-someone-is-setting-it-up) | Ask whoever set it up |
 | Violet pulse | [Someone is finding this Echo](#white-or-violet-someone-is-setting-it-up) | Nothing |
 | Dim red and green, moving slowly | [Festive mode](#festive-mode) | Nothing |
@@ -154,10 +154,12 @@ as an admin to the EchoMuse dashboard, the web page that manages your Echoes.
 
 An Echo usually takes about a minute to start. After you plug it in:
 
-1. The whole ring is blue, with a lighter light running round it.
-2. The ring goes dark and fills with blue, clockwise from the bottom.
-3. The two lights at the bottom pulse while the Echo joins your WiFi.
-4. The ring turns white and goes dark.
+1. The ring fills with blue, clockwise from the bottom. For the first few seconds
+   you may see a light running round a blue ring instead.
+2. The two lights at the bottom pulse while the Echo joins your WiFi. This is
+   usually the longest part.
+3. A burst of light runs up both sides of the ring, flashes white at the top and
+   fades out. The Echo has joined your WiFi.
 
 It may then pulse orange for a moment while it finds the controller.
 
@@ -189,10 +191,11 @@ it another few minutes, then tell whoever set it up that an update failed.
   can't join the WiFi. It keeps trying, so check that the WiFi is on. If its
   name or password has changed, follow
   [Replacing your router or mesh](fixing-problems.md#replacing-your-router-or-mesh).
-- **One light turns red partway round and stops, or the first step goes on for
-  more than a minute.** Something on the Echo didn't start. Don't keep unplugging
-  it and plugging it back in, because that can make it harder to repair. Ask
-  whoever set it up to follow [the recovery steps](rooting.md#recovery).
+- **One light turns red partway round and stops, or a light keeps running round
+  a blue ring for more than a minute.** Something on the Echo didn't start. Don't
+  keep unplugging it and plugging it back in, because that can make it harder to
+  repair. Ask whoever set it up to follow
+  [the recovery steps](rooting.md#recovery).
 
 If none of this helps, [ask for help](fixing-problems.md#get-help-with-a-problem).
 

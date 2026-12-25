@@ -5,6 +5,9 @@ The Echo is the setup wizard's own drawing: volume up at 12 o'clock, action at
 3, volume down at 6, mute at 9. The twelve LEDs straddle each hour, so none is
 at dead bottom; 0 below is the one just left of 6 o'clock, counting clockwise.
 
+Only patterns people see in ordinary use are drawn. The others (approval, Identify,
+a failed start, the solid orange after a failed update) are described on the page.
+
 Colours and patterns are the firmware's and the controller's, brightened for a
 screen. Sources: em_scenes.py, em_timers.py TIMER_ANIM, device/cmd/server.go
 pulse*, internal/server/volume.go, emos/init/init.c anim_render. Run it again
@@ -17,7 +20,7 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "images/ring"
 GREEN, RED, CYAN = (52, 226, 84), (255, 52, 44), (60, 225, 235)
-TIMER, ORANGE, AMBER = (255, 200, 40), (255, 92, 20), (255, 138, 20)
+TIMER, ORANGE = (255, 200, 40), (255, 92, 20)
 WHITE, BLUE, HEAD, OFF = (245, 245, 240), (36, 72, 255), (80, 232, 255), (24, 24, 24)
 GREY = "#b0b0b0"
 LINE = f'fill="none" stroke="{GREY}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'
@@ -57,14 +60,11 @@ PATTERNS = [
     ("Timer", "fast pulse, with an alarm", leds(TIMER), "pulse"),
     ("Can't connect", "slow orange pulse", leds(ORANGE), "pulse"),
     ("Needs pairing again", "lights take turns", [ORANGE if k % 2 else dim(ORANGE, 0.12) for k in range(12)], ""),
-    ("Starting: 1", "a light runs round", leds(BLUE, _5=HEAD), "turn"),
-    ("Starting: 2", "fills from the bottom", fill(7, BLUE, HEAD), "turn"),
-    ("Starting: 3", "two bottom lights pulse", leds(BLUE, _0=HEAD, _11=HEAD), "pulse"),
-    ("Starting: 4", "turns white, then dark", leds(WHITE), ""),
+    ("Starting up", "fills from the bottom", fill(7, BLUE, HEAD), "turn"),
+    ("Joining the WiFi", "two bottom lights pulse", leds(BLUE, _0=HEAD, _11=HEAD), "pulse"),
+    # anim_finale: pairs light from the bottom up both sides, meet at the top, flash white and fade.
+    ("Connected", "a burst up both sides", leds(BLUE, **{f"_{k}": HEAD for k in (0, 1, 2, 3, 8, 9, 10, 11)}), "burst"),
     ("Can't join the WiFi", "two bottom lights red", leds(BLUE, _0=RED, _11=RED), ""),
-    ("Didn't start", "one red light, stopped", fill(4, BLUE, RED), ""),
-    ("About to restart", "solid orange", leds(AMBER), ""),
-    ("Waiting for approval", "slow white pulse", leds(WHITE), "pulse"),
 ]
 
 
@@ -84,6 +84,9 @@ def echo(colours, motion=""):
     if motion == "turn":
         out.append('<path d="M84 92A18 18 0 1 1 86 111" fill="none" stroke="#fff" stroke-width="3.5"/>'
                    '<path d="M79 105l5 12l9 -8z" fill="#fff"/>')
+    elif motion == "burst":
+        out += [f'<path d="M100 122Q{100 + 26 * d} 116 {100 + 20 * d} 88" fill="none" stroke="#fff" stroke-width="3.5"/>'
+                f'<path d="M{100 + 20 * d} 78l-7 12h14z" fill="#fff"/>' for d in (-1, 1)]
     elif motion == "pulse":
         out += [f'<circle cx="100" cy="100" r="{r}" fill="none" stroke="#fff" stroke-width="3" opacity="{o}"/>'
                 for r, o in ((6, 1), (14, .7), (22, .4))]
