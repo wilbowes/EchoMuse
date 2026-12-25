@@ -113,7 +113,22 @@ suites report coverage. Controller
 coverage is gated per module by floors that only rise
 (`controller/tests/coverage_floor.json`, checked by
 `controller/tools/coverage_floor.py`); `controller/.coveragerc` holds the
-coverage settings.
+coverage settings. Go has one overall floor, in
+`tools/hygiene/baseline/go-coverage.txt`.
+
+CI also lints the Python, shell scripts, Dockerfiles and Go. `pre-commit` runs
+those linters before each commit. The Go ones need `gofmt` and `staticcheck` on
+your PATH and are skipped without them:
+
+```bash
+pip install pre-commit && pre-commit install
+pre-commit run --all-files
+```
+
+Some checks are **ratchets**: findings that existed when the check was added
+are recorded in `tools/hygiene/baseline/` and pass, and a new one fails. If
+you fix one, the check fails too, and prints the `--update` command that
+lowers the baseline. Commit the lowered baseline with the fix. Never raise it.
 
 **Please add a test for anything you can reach.** This said "if your change
 is pure logic" until 2026-10-03, when the suite could not import
