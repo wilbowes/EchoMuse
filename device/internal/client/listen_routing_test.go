@@ -140,3 +140,40 @@ func TestLeavingPrivateListeningClosesTheSession(t *testing.T) {
 		t.Fatal("audio left after the session was closed by a state change")
 	}
 }
+
+// An Echo is inert from start-up until its first config (docs/listening.md).
+func TestBeforeTheFirstConfigNothingIsSent(t *testing.T) {
+	d := newRoutingClient(t)
+	if got := d.ListenState(); got != ListenWaiting {
+		t.Fatalf("boot state %q, want %q", got, ListenWaiting)
+	}
+	var s sent
+	pushFrames(d, &s, d.ListenState(), time.Now(), 50)
+	if s.plain != 0 || s.session != 0 {
+		t.Fatalf("waiting: sent %d plain, %d session frames; want none", s.plain, s.session)
+	}
+}
+
+// A turn stream sends whatever the listen state is, so it must not start, nor
+// be remembered and restored by the next data connection. A plain mic_start is
+// remembered: a streaming controller asks once, perhaps before its config.
+func TestBeforeTheFirstConfigATurnIsRefusedAndAWakeStreamRemembered(t *testing.T) {
+	d := newRoutingClient(t)
+	d.StartMic(true)
+	if d.micWanted || d.micWantedLock || d.micActive {
+		t.Fatal("a turn was started or remembered before any config")
+	}
+	d.StartMic(false)
+	if !d.micWanted || d.micWantedLock {
+		t.Fatal("the wake stream was not remembered")
+	}
+	d.StartMic(true)
+	if d.micWantedLock {
+		t.Fatal("a refused turn replaced the remembered wake stream")
+	}
+	d.SetListenState(ListenStream)
+	d.StartMic(true)
+	if !d.micWantedLock {
+		t.Fatal("a turn is still refused after the config")
+	}
+}

@@ -240,6 +240,12 @@ func main() {
 				log.Println("[cmd] mic_start from controller rejected — device is muted")
 				return
 			}
+			if lockMic && dataClient.ListenState() == client.ListenWaiting {
+				// Before the StopMic below: a turn that StartMic will refuse
+				// must not cost the wake stream.
+				log.Println("[cmd] turn rejected — no settings from the controller yet")
+				return
+			}
 			// Under private listening the wake stream belongs to the device
 			// (see the mic_stop callback), so a button turn's lock_mic must
 			// REPLACE it rather than being refused as "already active".
@@ -259,7 +265,9 @@ func main() {
 			// (listen_close). mic_stop carries none, so one crossing a
 			// barge-in's oww_wake on the wire would close the new session
 			// the controller is about to take.
-			if dataClient.ListenState() != client.ListenStream {
+			// Waiting for the first config is not private listening: whether
+			// the wake stream runs is still the controller's to say.
+			if st := dataClient.ListenState(); st != client.ListenStream && st != client.ListenWaiting {
 				if dataClient.TurnStreamActive() {
 					dataClient.StopMic()
 					if !s.IsMuted() {
@@ -1699,6 +1707,7 @@ func syncListenState(dc *client.DataClient, cc *client.ControlClient, force bool
 	snap := config.Get().Snapshot()
 	state, reason := listen.Resolve(
 		client.MicUnavailable(),
+		config.Get().Configured(),
 		snap.OwwOnDevice == config.OnDeviceOn,
 		cc.HasFeature(client.FeatureListenSession),
 		dc.ShadowScorer() != nil,

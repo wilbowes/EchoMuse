@@ -195,6 +195,7 @@ type Device struct {
 	Output outchain.Params
 
 	initialised bool
+	configured  bool // a controller has pushed config in this run
 }
 
 var global = &Device{}
@@ -256,12 +257,22 @@ func (d *Device) loadDefaults() {
 	d.Output = outchain.DefaultParams()
 }
 
+// Configured reports whether a controller has pushed config since the firmware
+// started. Until it has, the values here are built-in defaults, and those must
+// not decide what the microphone does (listen.Resolve).
+func (d *Device) Configured() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.configured
+}
+
 // Apply updates the config from a controller-pushed config message.
 // Only non-zero / non-empty values from the message are applied so that
 // a partial config push doesn't zero out unmentioned fields.
 func (d *Device) Apply(msg ConfigMessage) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.configured = true
 
 	if !d.initialised {
 		d.loadDefaults()

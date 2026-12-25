@@ -111,10 +111,17 @@ statement false without anyone choosing it.
 
 **Nor does `unknown`.** Until a private-capable Echo set to On this Echo
 reports `local` or `degraded`, the controller starts nothing for it: no
-`mic_start`, no scorer (`em_listen.awaiting_report`). The Echo boots in the
-streaming state and holds it until its first config arrives, so a `mic_start`
-sent in that window would stream; one Echo that never reports stays
-unanswered, which is button-only, never a stream.
+`mic_start`, no scorer (`em_listen.awaiting_report`). An Echo that never
+reports stays unanswered, never a stream.
+
+**An Echo is inert until its first config.** From the moment its firmware
+starts until a controller sends it settings, it reports `waiting`, sends no
+audio and refuses a turn (`mic_start` with `lock_mic`). A plain `mic_start` is
+remembered and takes effect once the settings say how to listen. The
+controller shows `waiting` as `unknown`, in every mode. Losing the link later
+does not bring it back: the Echo keeps the settings it has until it restarts.
+Firmware from before `waiting` boots in the streaming state instead, which is
+why the controller must not send it a `mic_start` in that window.
 
 `legacy` does stream, and is shown doing so. That is today's firmware
 behaviour; the fix is a firmware update, and the dashboard says so.
@@ -138,7 +145,7 @@ Echo → controller, `/control`:
 
 | `type` | Fields | Meaning |
 |--------|--------|---------|
-| `listen_state` | `state` (`local`/`stream`/`degraded`), `reason?` | Sent on every change and after every `ack` |
+| `listen_state` | `state` (`local`/`stream`/`degraded`/`waiting`), `reason?` | Sent on every change and after every `ack` |
 | `oww_wake` | `score`, `threshold`, `ageMs`, **`session`**, **`floor`**, **`barge`** | A local wake opened session `session`. `ageMs` is how long ago the wake word's last frame was **captured**. `floor` is the Echo's noise floor (RMS). `barge` is true when the speaker was playing |
 | `listen_end` | `session`, `reason` | The Echo closed a session on its own (`ack_timeout`, `max_open`, `muted`, `link`) |
 

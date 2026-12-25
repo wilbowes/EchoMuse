@@ -124,6 +124,12 @@ def resolve(configured: str, capabilities, reported: str | None,
         # streams because the mode is "off" would be untrue.
         return ListenView(STATE_DEGRADED, False,
                           reported_reason or "no microphone it can read — speaker only")
+    if reported == "waiting":
+        # No settings have reached it since it started, so nothing leaves it
+        # yet, whatever is configured here. Unknown, not private: which way it
+        # will listen is what it has not been told.
+        return ListenView(STATE_UNKNOWN, None,
+                          reported_reason or "waiting for its settings")
     if configured == "off":
         return ListenView(STATE_CONTROLLER, True)
     if configured == "shadow":
@@ -153,8 +159,8 @@ def awaiting_report(view: ListenView) -> bool:
 
     An Echo set to listen privately, on firmware that can, is `unknown` until
     it reports `local` or `degraded` after the config push. Until then it is
-    still in its boot state, which streams (the firmware's default before any
-    config). The controller's streaming path would send `mic_start` into that
+    still in its boot state, which streams on firmware before `waiting` (its
+    default before any config). The controller's streaming path would send `mic_start` into that
     window: on 41C8 (2026-11-15) the Echo reported `stream` for 0.9s after a
     reboot, and only a 2.9s model load kept the `mic_start` from landing in it.
     "Nothing ever falls back to streaming" (docs/listening.md) must not depend

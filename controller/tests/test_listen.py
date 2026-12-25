@@ -26,6 +26,18 @@ def test_private_only_on_the_devices_word():
     assert L.resolve("on", NEW, "stream").streams is True
 
 
+def test_an_echo_waiting_for_its_settings_is_unknown_in_every_mode():
+    """It sends nothing yet, but has not been told how to listen either: not
+    streaming, not private, and nothing is started for it."""
+    for mode in ("off", "shadow", "on"):
+        v = L.resolve(mode, NEW, "waiting", "waiting for its settings")
+        assert v.state == L.STATE_UNKNOWN and v.streams is None and not v.private, mode
+        assert "settings" in v.reason
+        assert L.awaiting_report(v)
+    # Once its settings are in, the mode decides again.
+    assert not L.awaiting_report(L.resolve("off", NEW, "stream"))
+
+
 def test_degraded_does_not_stream_and_says_why():
     v = L.resolve("on", NEW, "degraded", "model missing")
     assert v.state == L.STATE_DEGRADED and v.streams is False
