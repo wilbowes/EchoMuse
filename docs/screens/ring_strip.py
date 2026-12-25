@@ -1,91 +1,125 @@
-"""Draws docs/images/ring/patterns.svg: what each ring pattern looks like.
+"""Draws the Echo pictures in docs/images/ring/: patterns.svg (what each ring
+pattern looks like) and buttons.svg (which button is which).
+
+The Echo is the setup wizard's own drawing: volume up at 12 o'clock, action at
+3, volume down at 6, mute at 9. The twelve LEDs straddle each hour, so none is
+at dead bottom; 0 below is the one just left of 6 o'clock, counting clockwise.
 
 Colours and patterns are the firmware's and the controller's, brightened for a
-screen (an LED at 180 of 255 looks fully lit in a room). Sources: em_scenes.py,
-em_timers.py TIMER_ANIM, device/cmd/server.go pulse*, internal/server/volume.go,
-emos/init/init.c. Run it again after changing any of them:
+screen. Sources: em_scenes.py, em_timers.py TIMER_ANIM, device/cmd/server.go
+pulse*, internal/server/volume.go, emos/init/init.c anim_render. Run it again
+after changing any of them:
 
     python3 docs/screens/ring_strip.py
 """
 import math
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "images/ring/patterns.svg"
-GREEN, RED, CYAN = (40, 230, 70), (255, 45, 45), (30, 215, 225)
-TIMER, ORANGE, AMBER = (255, 190, 20), (255, 84, 10), (255, 120, 10)
-WHITE, VIOLET, BLUE, HEAD = (245, 245, 245), (165, 95, 255), (45, 70, 255), (60, 235, 255)
-OFF = (44, 50, 50)
+OUT = Path(__file__).resolve().parents[1] / "images/ring"
+GREEN, RED, CYAN = (52, 226, 84), (255, 52, 44), (60, 225, 235)
+TIMER, ORANGE, AMBER = (255, 200, 40), (255, 92, 20), (255, 138, 20)
+WHITE, BLUE, HEAD, OFF = (245, 245, 240), (36, 72, 255), (80, 232, 255), (24, 24, 24)
+GREY = "#b0b0b0"
+LINE = f'fill="none" stroke="{GREY}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'
+BUTTONS = {
+    "up": (100, 47, f'<path d="M-5.5 0H5.5M0 -5.5V5.5" {LINE}/>'),
+    "action": (153, 100, f'<circle r="5" fill="{GREY}"/>'),
+    "down": (100, 153, f'<path d="M-5.5 0H5.5" {LINE}/>'),
+    "mute": (47, 100, f'<rect x="-3.5" y="-7.5" width="7" height="9.5" rx="3.5" fill="{GREY}"/>'
+                      f'<path d="M-6 1.5Q-6 8.5 0 8.5Q6 8.5 6 1.5M0 8.5V11M-3.5 11H3.5M-8 -8L8 10" {LINE}/>'),
+}
+DEFS = ('<defs><radialGradient id="s" cx="38%" cy="32%" r="65%"><stop offset="0" stop-color="#505050"/>'
+        '<stop offset=".55" stop-color="#2c2c2c"/><stop offset="1" stop-color="#181818"/></radialGradient>'
+        '<radialGradient id="i" cx="42%" cy="36%" r="58%"><stop offset="0" stop-color="#383838"/>'
+        '<stop offset="1" stop-color="#202020"/></radialGradient></defs>')
 
 
 def dim(c, f):
     return tuple(round(o + (v - o) * f) for v, o in zip(c, OFF))
 
 
-def solid(c, f=1.0):
-    return [dim(c, f)] * 12
+def leds(base, **at):
+    """Twelve LEDs of one colour, with some changed: leds(BLUE, _0=RED)."""
+    return [at.get(f"_{k}", base) for k in range(12)]
 
 
-def orbit(ground, head, at):
-    leds = [ground] * 12
-    leds[at] = head
-    return leds
+def fill(n, trail, head):
+    return [trail if k < n else head if k == n else OFF for k in range(12)]
 
 
-spin = [OFF] * 12
-spin[2], spin[1] = GREEN, dim(GREEN, 0.35)
-# LED 0 is at 240 degrees on a Dot 2nd gen and the volume fills clockwise from it.
-volume = [CYAN if (i - 8) % 12 < 6 else OFF for i in range(12)]
-stopped = [BLUE] * 12
-stopped[3] = RED
-
-RINGS = [
-    ("Listening", "solid green", solid(GREEN), ""),
-    ("Working on it", "a light running round", spin, "turn"),
-    ("Speaking", "moves with the voice", solid(GREEN), "pulse"),
-    ("Muted", "solid red", solid(RED), ""),
-    ("Volume", "part of the ring", volume, ""),
-    ("Timer", "fast pulse, with an alarm", solid(TIMER), "pulse"),
-    ("Can't connect", "slow orange pulse", solid(ORANGE), "pulse"),
-    ("Needs pairing again", "lights take turns", [dim(ORANGE, 0.95 if i % 2 else 0.15) for i in range(12)], ""),
-    ("Starting up", "don't unplug it", orbit(BLUE, HEAD, 4), "turn"),
-    ("About to restart", "don't unplug it", solid(AMBER), ""),
-    ("Can't join the WiFi", "a red light, not moving", stopped, ""),
-    ("Waiting for approval", "slow white pulse", solid(WHITE), "pulse"),
+PATTERNS = [
+    ("Listening", "solid green", leds(GREEN), ""),
+    ("Working on it", "a light running round", leds(OFF, _7=GREEN, _6=dim(GREEN, 0.35)), "turn"),
+    ("Speaking", "moves with the voice", leds(GREEN), "pulse"),
+    ("Muted", "solid red", leds(RED), ""),
+    # Fills from the ring driver's LED 0, the second one clockwise from the bottom on a Dot 2nd gen.
+    ("Volume", "part of the ring", [CYAN if 1 <= k <= 6 else OFF for k in range(12)], ""),
+    ("Timer", "fast pulse, with an alarm", leds(TIMER), "pulse"),
+    ("Can't connect", "slow orange pulse", leds(ORANGE), "pulse"),
+    ("Needs pairing again", "lights take turns", [ORANGE if k % 2 else dim(ORANGE, 0.12) for k in range(12)], ""),
+    ("Starting: 1", "a light runs round", leds(BLUE, _5=HEAD), "turn"),
+    ("Starting: 2", "fills from the bottom", fill(7, BLUE, HEAD), "turn"),
+    ("Starting: 3", "two bottom lights pulse", leds(BLUE, _0=HEAD, _11=HEAD), "pulse"),
+    ("Starting: 4", "turns white, then dark", leds(WHITE), ""),
+    ("Can't join the WiFi", "two bottom lights red", leds(BLUE, _0=RED, _11=RED), ""),
+    ("Didn't start", "one red light, stopped", fill(4, BLUE, RED), ""),
+    ("About to restart", "solid orange", leds(AMBER), ""),
+    ("Waiting for approval", "slow white pulse", leds(WHITE), "pulse"),
 ]
 
 
-def ring(cx, cy, leds, motion):
-    out = [f'<circle cx="{cx}" cy="{cy}" r="58" fill="#1c2222"/><circle cx="{cx}" cy="{cy}" r="36" fill="#2a3131"/>']
-    for i, c in enumerate(leds):
-        a = math.radians(i * 30 - 90)
-        a0, a1 = a - math.radians(11), a + math.radians(11)
-        x0, y0, x1, y1 = (cx + 48 * math.cos(a0), cy + 48 * math.sin(a0), cx + 48 * math.cos(a1), cy + 48 * math.sin(a1))
-        out.append(f'<path d="M{x0:.1f} {y0:.1f}A48 48 0 0 1 {x1:.1f} {y1:.1f}" stroke="rgb{c}" stroke-width="9" stroke-linecap="round" fill="none"/>')
+def echo(colours, motion=""):
+    """An Echo from above in a 200 by 200 box."""
+    def p(a, r):
+        return f"{100 + r * math.sin(math.radians(a)):.1f} {100 - r * math.cos(math.radians(a)):.1f}"
+    out = ['<circle cx="100" cy="100" r="98" fill="#0d0d0d"/><circle cx="100" cy="100" r="96" fill="url(#s)"/>'
+           '<circle cx="100" cy="100" r="83.5" fill="none" stroke="#0b0b0b" stroke-width="14"/>']
+    for k, c in enumerate(colours):
+        a = 195 + 30 * k
+        out.append(f'<path d="M{p(a - 11.5, 83.5)}A83.5 83.5 0 0 1 {p(a + 11.5, 83.5)}" '
+                   f'fill="none" stroke="rgb{c}" stroke-width="10"/>')
+    out.append('<circle cx="100" cy="100" r="76" fill="url(#i)"/>')
+    for x, y, g in BUTTONS.values():
+        out.append(f'<g transform="translate({x} {y})"><circle r="12.5" fill="#3a3a3a" stroke="#4a4a4a"/>{g}</g>')
     if motion == "turn":
-        out.append(f'<path d="M{cx - 13} {cy - 9}A16 16 0 1 1 {cx - 15} {cy + 6}" stroke="#aeb9b6" stroke-width="2.5" fill="none"/>'
-                   f'<path d="M{cx - 20} {cy + 3}l4 8l6 -7z" fill="#aeb9b6"/>')
+        out.append('<path d="M84 92A18 18 0 1 1 86 111" fill="none" stroke="#fff" stroke-width="3.5"/>'
+                   '<path d="M79 105l5 12l9 -8z" fill="#fff"/>')
     elif motion == "pulse":
-        for r in (6, 12, 18):
-            out.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" stroke="#aeb9b6" stroke-width="2" fill="none" opacity="{1.1 - r / 22:.2f}"/>')
+        out += [f'<circle cx="100" cy="100" r="{r}" fill="none" stroke="#fff" stroke-width="3" opacity="{o}"/>'
+                for r, o in ((6, 1), (14, .7), (22, .4))]
     return "".join(out)
 
 
+def write(name, w, h, body, anchor="middle"):
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / name).write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" '
+        f'font-family="Helvetica,Arial,sans-serif" text-anchor="{anchor}">{DEFS}'
+        f'<rect width="{w}" height="{h}" rx="10" fill="#f6f7f5"/>{body}</svg>\n')
+    print(OUT / name)
+
+
 def main():
-    cols, w, h = 4, 220, 200
-    rows = math.ceil(len(RINGS) / cols)
+    cols, w, h, size = 4, 225, 212, 136
     body = []
-    for n, (name, how, leds, motion) in enumerate(RINGS):
-        cx, cy = n % cols * w + w // 2, n // cols * h + 74
-        body.append(ring(cx, cy, leds, motion))
-        esc = [t.replace("&", "&amp;") for t in (name, how)]
-        body.append(f'<text x="{cx}" y="{cy + 84}" font-size="17" font-weight="700" fill="#14201d">{esc[0]}</text>'
-                    f'<text x="{cx}" y="{cy + 105}" font-size="14.5" fill="#4b5a56">{esc[1]}</text>')
-    W, H = cols * w, rows * h + 6
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-                   f'font-family="Helvetica,Arial,sans-serif" text-anchor="middle"><rect width="{W}" height="{H}" rx="10" fill="#f6f7f5"/>'
-                   + "".join(body) + "</svg>\n")
-    print(OUT, len(RINGS), "rings")
+    for n, (name, how, colours, motion) in enumerate(PATTERNS):
+        cx, top = n % cols * w + w // 2, n // cols * h + 16
+        body.append(f'<g transform="translate({cx - size // 2} {top}) scale({size / 200})">{echo(colours, motion)}</g>'
+                    f'<text x="{cx}" y="{top + size + 23}" font-size="17" font-weight="700" fill="#14201d">{name}</text>'
+                    f'<text x="{cx}" y="{top + size + 43}" font-size="14.5" fill="#4b5a56">{how}</text>')
+    write("patterns.svg", cols * w, math.ceil(len(PATTERNS) / cols) * h + 8, "".join(body))
+
+    def label(x, y, anchor, title, what, x1, y1, x2, y2):
+        return (f'<path d="M{x1} {y1}L{x2} {y2}" stroke="#8fa09b" stroke-width="2"/>'
+                f'<g text-anchor="{anchor}"><text x="{x}" y="{y}" font-size="17" font-weight="700" fill="#14201d">{title}</text>'
+                f'<text x="{x}" y="{y + 20}" font-size="14.5" fill="#4b5a56">{what}</text></g>')
+    # The Echo is drawn at 1.2 times from (240, 30): a button at (x, y) is at (240 + 1.2x, 30 + 1.2y).
+    write("buttons.svg", 720, 300,
+          f'<g transform="translate(240 30) scale(1.2)">{echo(leds(OFF))}</g>'
+          + label(560, 56, "start", "Volume up", "a little louder", 376, 82, 552, 60)
+          + label(560, 146, "start", "Action", "talk, or cancel", 440, 150, 552, 146)
+          + label(560, 236, "start", "Volume down", "a little quieter", 376, 219, 552, 236)
+          + label(160, 146, "end", "Mute", "microphones off or on", 281, 150, 168, 146))
 
 
 if __name__ == "__main__":

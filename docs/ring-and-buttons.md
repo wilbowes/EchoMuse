@@ -7,10 +7,10 @@ the page says when.
 
 ## What you see, and what to do
 
-<img src="images/ring/patterns.svg" width="720" alt="Twelve ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, starting up, about to restart, can't join the WiFi, and waiting for approval">
+<img src="images/ring/patterns.svg" width="720" alt="Sixteen ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, the four steps of starting up, can't join the WiFi, didn't start, about to restart, and waiting for approval">
 
-In the pictures, circles in the middle mean the ring is pulsing, and an arrow
-means a light is moving round it.
+In the pictures, circles in the middle mean the lights are pulsing, and an arrow
+means a light is moving round.
 
 **If your Echo's colours have been changed,** go by the pattern. Only the green
 ones change.
@@ -30,10 +30,11 @@ ones change.
 | Fast yellow-orange pulse, and an alarm | [A timer is ringing](#an-alarm-and-a-fast-pulse-a-timer) | Tap the action button |
 | Slow orange pulse that doesn't stop | [Can't connect](#slow-orange-it-cant-connect) | Wait ten minutes |
 | Orange lights taking turns | [Needs pairing again](#orange-lights-taking-turns) | Ask whoever set it up |
-| Blue, with a light moving round | [Starting up](#blue-its-starting-up) | Wait, and don't unplug it |
+| Blue, moving or filling up | [Starting up](#blue-its-starting-up) | Wait, and don't unplug it |
+| Blue, with the two bottom lights pulsing | [Joining the WiFi](#blue-its-starting-up) | Wait two minutes |
+| Blue, with the two bottom lights red | [Can't join the WiFi](#if-it-gets-stuck) | Check the WiFi |
+| One red light, not moving | [Didn't start](#if-it-gets-stuck) | Ask whoever set it up |
 | Solid orange, all the way round | [About to restart](#if-the-ring-turns-solid-orange) | Wait, and don't unplug it |
-| Blue that turns partly red and stops | [Can't join the WiFi](#if-it-gets-stuck) | Check the WiFi |
-| Blue, with two lights pulsing at the bottom | [Has no WiFi details](#if-it-gets-stuck) | Ask whoever set it up |
 | Slow white pulse | [Waiting for approval](#white-or-violet-someone-is-setting-it-up) | Ask whoever set it up |
 | Violet pulse | [Someone is finding this Echo](#white-or-violet-someone-is-setting-it-up) | Nothing |
 | Dim red and green, moving slowly | [Festive mode](#festive-mode) | Nothing |
@@ -153,12 +154,14 @@ as an admin to the EchoMuse dashboard, the web page that manages your Echoes.
 
 An Echo usually takes about a minute to start. After you plug it in:
 
-1. The ring is blue, with a brighter light moving round it.
-2. When the Echo has joined your WiFi, the ring fills, turns white and fades
-   out.
-3. It may pulse orange for a moment while it connects.
+1. The whole ring is blue, with a lighter light running round it.
+2. The ring goes dark and fills with blue, clockwise from the bottom.
+3. The two lights at the bottom pulse while the Echo joins your WiFi.
+4. The ring turns white and goes dark.
 
-When the ring goes dark, say "Hey Jarvis, what time is it?" to check that the
+It may then pulse orange for a moment while it finds the controller.
+
+When the ring stays dark, say "Hey Jarvis, what time is it?" to check that the
 Echo is ready.
 
 An Echo keeps its name and settings when you move it to another room. If your
@@ -179,18 +182,26 @@ it another few minutes, then tell whoever set it up that an update failed.
 
 ### If it gets stuck
 
-- **Part of the ring turns red and stops.** Usually the Echo can't join the
-  WiFi. Check that the WiFi is on. If its name or password has changed, follow
+- **The two bottom lights keep pulsing for more than two minutes.** The Echo
+  doesn't know your WiFi's details, and waits like this until someone
+  [adds them](quickstart.md#step-8-configure-wifi).
+- **The two bottom lights turn red.** The Echo has tried for two minutes and
+  can't join the WiFi. It keeps trying, so check that the WiFi is on. If its
+  name or password has changed, follow
   [Replacing your router or mesh](fixing-problems.md#replacing-your-router-or-mesh).
-  If neither helps, [ask for help](fixing-problems.md#get-help-with-a-problem).
-- **The two lights at the bottom of the blue ring keep pulsing for more than two
-  minutes.** The Echo doesn't know your WiFi's details, and waits like this
-  until someone [adds them](quickstart.md#step-8-configure-wifi).
+- **One light turns red partway round and stops, or the first step goes on for
+  more than a minute.** Something on the Echo didn't start. Don't keep unplugging
+  it and plugging it back in, because that can make it harder to repair. Ask
+  whoever set it up to follow [the recovery steps](rooting.md#recovery).
+
+If none of this helps, [ask for help](fixing-problems.md#get-help-with-a-problem).
 
 This is how an Echo starts when it runs emOS, our own small system. An Echo that
 still runs Amazon's FireOS may look different while it starts.
 
 ## Know what each button does
+
+<img src="images/ring/buttons.svg" width="600" alt="An Echo from above: volume up at the top, the action button on the right, volume down at the bottom and mute on the left">
 
 #### Action button (the dot)
 
