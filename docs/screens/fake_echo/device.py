@@ -135,9 +135,13 @@ def boot_image(cmdline: str, seed: int, ramdisk_note: bytes, page: int = 2048) -
     struct.pack_into("<III", zimage, 0x24, 0x016F2818, 0, len(zimage))
     kernel = _mtk("KERNEL", bytes(zimage))
     ramdisk = _mtk("ROOTFS", gzip.compress(ramdisk_note + rnd.randbytes(200_000), mtime=0))
+    # mkbootimg's id: the wizard's bootImageIntact refuses a slot without it.
+    sha = hashlib.sha1()
+    for part in (kernel, ramdisk, b""):
+        sha.update(part + struct.pack("<I", len(part)))
     hdr = struct.pack("<8s10I16s512s32s1024s", b"ANDROID!",
                       len(kernel), 0x40008000, len(ramdisk), 0x45000000, 0, 0x40F00000,
-                      0x4E000000, page, 0, 0, b"", cmdline.encode(), bytes(32), b"")
+                      0x4E000000, page, 0, 0, b"", cmdline.encode(), sha.digest(), b"")
     return _pad(hdr, page) + _pad(kernel, page) + _pad(ramdisk, page)
 
 

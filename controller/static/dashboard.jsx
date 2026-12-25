@@ -4711,6 +4711,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [emosTarget, setEmosTarget] = useState(null);
   // Which slot keeps stock and which one emOS goes in — see chooseBootSlots.
   const [emosPlan, setEmosPlan]     = useState(null);
+  // A restore is running. Its write must not be offered a cancel: see bootWrite.
+  const [restoring, setRestoring]   = useState(false);
   const [emosImage, setEmosImage]   = useState(null);
   // Holds the operator's own copy of the escrowed image when this session no
   // longer has one — a page reload loses emosRef, which is exactly when the
@@ -4801,6 +4803,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   function abandonStep(reason, idx = step) {
     stepEpoch.current++;
     setRunning(false);
+    setRestoring(false);
     setWaiting(false);
     markStep(idx, 'error');
     addLog(reason, 'error');
@@ -5507,11 +5510,13 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // Amazon's userspace on every device, untouched, which is why a device with
   // emOS in both boot slots still runs.
   //
-  // Three states per slot, off one 512-byte header read:
+  // Four states per slot, off one 512-byte header read:
   //   absent  no such partition
   //   empty   no ANDROID! magic — nothing bootable there
   //   ours    magic, and our own emos.system= on the cmdline
   //   stock   magic, no stamp — somebody else's, i.e. Amazon's
+  // and a fifth, `partial`, given to a `stock` slot whose contents do not match
+  // the SHA-1 in its own header — see bootImageIntact.
   // Whether a boot image is OURS, judged from its cmdline.
   //
   // The same two markers the emOS flow's slot probe uses, and they must stay
@@ -5569,6 +5574,39 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     return out;
   }
 
+  // Is a boot image all there? `ANDROID!` is the first thing a write puts down,
+  // so a copy cut short by a power loss, or one that failed its read-back,
+  // still has a perfect header. Slot B in that state read as a kept stock
+  // image, and the next run overwrote slot A, the only good one.
+  //
+  // mkbootimg's `id` (offset 576) settles it: SHA-1 over kernel, ramdisk and
+  // second, each followed by its u32 length. Checked 2026-12-25 on stock images
+  // from biscuit (FireOS 5 and 6), radar, donut, crumpet, rook and lidar, and on
+  // slots carrying our permissive cmdline (not hashed) or repacked by Magisk
+  // (rehashed): all match. What follows the second (Amazon's signature) is not
+  // covered. Anything that cannot be proved, an empty id included, is false.
+  async function bootImageIntact(bytes) {
+    if (!bytes || bytes.length < 608
+        || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'ANDROID!') return false;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const page = dv.getUint32(36, true);
+    if (page < 2048 || page > 16384 || (page & (page - 1))) return false;
+    const parts = [];
+    let at = page, total = 0;
+    for (const field of [8, 16, 24]) {
+      const size = dv.getUint32(field, true);
+      if (at + size > bytes.length) return false;
+      parts.push(bytes.subarray(at, at + size), bytes.subarray(field, field + 4));
+      total += size + 4;
+      at += Math.ceil(size / page) * page;
+    }
+    const all = new Uint8Array(total);
+    let o = 0;
+    for (const p of parts) { all.set(p, o); o += p.length; }
+    const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+    return sha.every((b, i) => b === bytes[576 + i]);
+  }
+
   // The decision, pure so it can be tested without a device.
   //
   // **amonet v2's bootloader on biscuit starts boot_a whatever the BCB says**
@@ -5585,6 +5623,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     const st = (s) => slots[s].state;
     if (st('a') !== 'stock' && st('b') !== 'stock') {
       const both = st('a') === 'ours' && st('b') === 'ours';
+      const cut = ['a', 'b'].filter(x => st(x) === 'partial').map(x => x.toUpperCase());
+      if (cut.length) {
+        return { ok: false, reason:
+          `The stock FireOS boot image in slot ${cut.join(' and slot ')} is incomplete or `
+          + 'altered: its contents do not match its own checksum, which is what an '
+          + 'interrupted write leaves behind. There is no complete one on this Echo to '
+          + 'build from. Nothing has been written. Restore your escrowed boot image '
+          + '(the echomuse-stock-boot file from an earlier run) into that slot first, '
+          + 'then run this again.' };
+      }
       return { ok: false, reason: both
         ? 'Both boot slots already hold emOS, so there is no stock FireOS boot '
           + 'image on this device to build from or fall back to. Restore your '
@@ -5600,6 +5648,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         + 'device. Nothing has been read or written.' };
     }
 
+    // A `partial` slot counts as holding no stock image: in B it is copied over,
+    // in A it is never built from.
+    //
     // Stock in A: build from it, and make sure B keeps a copy before A is
     // overwritten. Stock only in B: build from B, which stays as it is.
     const donor = st('a') === 'stock' ? 'a' : 'b';
@@ -5625,7 +5676,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
 
     const kept = preserve
-      ? `stock FireOS is copied to slot B and kept there (slot B holds ${st('b')} today)`
+      ? `stock FireOS is copied to slot B and kept there (slot B holds ${st('b') === 'partial' ? 'an incomplete copy' : st('b')} today)`
       : donor === 'a'
         ? 'slot B already holds a stock FireOS image and keeps it'
         : 'stock FireOS stays in slot B';
@@ -7734,6 +7785,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     addLog('  WiFi NVRAM record written from this device\'s own /system (stock default).', 'ok');
   }
 
+  // The whole of a boot partition, through a file in /tmp.
+  async function _readBootPartition(c, dev) {
+    const ddOut = await c.shell(`dd if=${dev} of=/tmp/emos_ref.img bs=1048576 2>&1`);
+    addLog(ddOut.trim() || '(done)');
+    const bytes = await c.pull('/tmp/emos_ref.img');
+    await c.shell('rm -f /tmp/emos_ref.img');
+    return bytes;
+  }
+
   // Step 2 — escrow. THE MOST IMPORTANT STEP IN THE FLOW, because it is the
   // only one that makes every step after it reversible.
   async function runEscrowBoot(c) {
@@ -7808,8 +7868,18 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // not running, which is the same answer this arrives at, and it has no BCB
     // to point afterwards.
     let plan = null, slots = null;
+    const held = {};     // a proven slot's whole contents, by slot
     if (boot.layout === 'v2') {
       slots = classifyBootSlots(probe);
+      for (const x of ['a', 'b']) {
+        if (slots[x].state !== 'stock') continue;
+        addLog(`Reading slot ${x.toUpperCase()} to check its boot image is complete (10–20s)…`);
+        const bytes = await _readBootPartition(c, slots[x].dev);
+        if (await bootImageIntact(bytes)) { held[x] = bytes; continue; }
+        slots[x].state = 'partial';
+        addLog(`  slot ${x.toUpperCase()}: the image does not match its own checksum, so it `
+             + 'is not used as a stock image.', 'warn');
+      }
       addLog(`  slot A: ${slots.a.state}, slot B: ${slots.b.state}`);
       plan = chooseBootSlots(slots, (probe.match(/SUFFIX=(\S*)/) || [])[1] || '');
       if (!plan.ok) throw new Error(plan.reason);
@@ -7834,14 +7904,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     addLog(`  lk_a (${donorProbe.lkDev || 'not found'}): ${donorProbe.lk || 'unreadable'}`);
     const toCheck = plan
-      ? ['a', 'b'].filter(x => slots[x].state === 'stock')
-                  .map(x => ({ name: `boot_${x}`, dev: slots[x].dev }))
+      ? Object.keys(held).map(x => ({ name: `boot_${x}`, bytes: held[x] }))
       : [{ name: 'the boot image', dev: boot.target }];
     const heads = [];
     for (const t of toCheck) {
-      await c.shell(`dd if=${t.dev} of=/tmp/em_head.img bs=65536 count=1 2>/dev/null`);
-      const head = await c.pull('/tmp/em_head.img');
-      await c.shell('rm -f /tmp/em_head.img');
+      let head = t.bytes && t.bytes.subarray(0, 65536);
+      if (!head) {
+        await c.shell(`dd if=${t.dev} of=/tmp/em_head.img bs=65536 count=1 2>/dev/null`);
+        head = await c.pull('/tmp/em_head.img');
+        await c.shell('rm -f /tmp/em_head.img');
+      }
       heads.push({ name: t.name, arch: await _kernelArchOf(head) });
     }
     const gate = donorVerdict({ probe: donorProbe, layout: boot.layout, heads, files,
@@ -7885,11 +7957,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // The escrow is the STOCK image — the build input and the undo. On v2 that
     // is the donor slot, which is not necessarily the one LK reports booting.
     const refDev = plan ? plan.donorDev : boot.target;
-    addLog(`Reading ${refDev} off the device (10–20s)…`);
-    const ddOut = await c.shell(`dd if=${refDev} of=/tmp/emos_ref.img bs=1048576 2>&1`);
-    addLog(ddOut.trim() || '(done)');
-    const ref = await c.pull('/tmp/emos_ref.img');
-    await c.shell('rm -f /tmp/emos_ref.img');
+    // On v2 it has been read already: the bytes escrowed are the bytes proven.
+    let ref = plan ? held[plan.donor] : null;
+    if (!ref) {
+      addLog(`Reading ${refDev} off the device (10–20s)…`);
+      ref = await _readBootPartition(c, refDev);
+    }
 
     const magic = new TextDecoder().decode(ref.slice(0, 8));
     if (magic !== 'ANDROID!') {
@@ -8440,7 +8513,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
       if (perr) {
         throw new Error(`${perr}\n\nSlot A has NOT been touched and still boots stock FireOS. `
-          + 'Slot B held no stock image before this, so nothing was lost.');
+          + 'Slot B held no complete stock image before this, so nothing was lost.');
       }
       addLog('Stock FireOS is now kept in slot B.', 'ok');
     }
@@ -8529,6 +8602,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // the same bytes.
   async function restoreEscrowedBoot(file) {
     setRunning(true);
+    setRestoring(true);
     try {
       const c = adb;
       if (!c) throw new Error('There is no ADB connection. Click Reconnect and try again.');
@@ -8612,6 +8686,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       addLog(`Restore failed: ${e.message}`, 'error');
     } finally {
       setRunning(false);
+      setRestoring(false);
     }
   }
 
@@ -9235,6 +9310,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const progressPct = Math.min(100, ((doneCount + (running ? 0.35 : 0)) / STEPS.length) * 100);
   const upcoming = STEPS.slice(step + 1, step + 3);
   const stepFailed = !running && stepState[step] === 'error';
+  // Steps that write the boot partition. Cancelling only stops the wizard
+  // WAITING: the writes carry on underneath, and the page then says the step is
+  // over, which invites an unplug mid-write. A pulled cable still ends the
+  // step, through the disconnect listener.
+  const bootWrite = restoring
+    || ['flash_emos', 'patch_boot', 'install_magisk'].includes(cur.id);
   // Evaluated per render rather than held in state: a browser relaunched with
   // the flag set is a new page load, so there is nothing to invalidate.
   const usbBlocked = webUsbBlocked();
@@ -9666,7 +9747,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 without this the only way out is reloading the page, which
                 loses the transcript the operator would otherwise paste into
                 an issue. */}
-            {running && (
+            {running && bootWrite && (
+              <p className="em-wizard-recovery__hint" style={{ color: 'var(--warn)' }}>
+                Writing the boot partition. Keep the cable in: this step can't be cancelled.
+              </p>
+            )}
+            {running && !bootWrite && (
               <div style={{ marginBottom: 10, display: 'flex', gap: 8 }}>
                 <Pill danger onClick={() => abandonStep('Step cancelled.')}>Cancel step</Pill>
               </div>
