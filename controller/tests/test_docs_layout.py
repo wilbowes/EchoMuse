@@ -16,7 +16,8 @@ import re
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-STYLED = ["README.md", "docs/device-card.md", "docs/fixing-problems.md"]
+STYLED = ["README.md", "docs/README.md", "docs/glossary.md", "docs/device-card.md",
+          "docs/fixing-problems.md"]
 ALERTS = {"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"}
 
 
@@ -74,3 +75,37 @@ def test_guide_screenshots_have_a_width(page):
             f"{page}:{n}: use <img src=… width=\"720\" alt=…> for screenshots (style guide)")
         for tag in re.findall(r"<img\b[^>]*>", line):
             assert "width=" in tag and "alt=" in tag, f"{page}:{n}: <img> needs width and alt"
+
+
+MANUAL_LINK = re.compile(r"\]\(([\w./-]+\.md)(#[\w-]+)?\)")
+
+
+def _anchors(page):
+    """Heading anchors as GitHub makes them."""
+    out = set()
+    for _, line in _lines(page):
+        m = re.match(r"#{1,6}\s+(.*)", line)
+        if m:
+            text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1)).lower().strip()
+            slug = base = re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+            n = 0
+            while slug in out:
+                n += 1
+                slug = f"{base}-{n}"
+            out.add(slug)
+    return out
+
+
+@pytest.mark.parametrize("page", ["README.md"] + sorted(
+    f"docs/{p.name}" for p in (ROOT / "docs").glob("*.md")))
+def test_links_between_pages_resolve(page):
+    """Sections move between pages as the manual is reorganised."""
+    for n, line in _lines(page):
+        for anchor in re.findall(r"\]\(#([\w-]+)\)", line):
+            assert anchor in _anchors(page), f"{page}:{n}: no heading #{anchor} on this page"
+        for target, anchor in MANUAL_LINK.findall(line):
+            path = ((ROOT / page).parent / target).resolve()
+            assert path.is_file(), f"{page}:{n}: no page {target}"
+            if anchor:
+                rel = str(path.relative_to(ROOT))
+                assert anchor[1:] in _anchors(rel), f"{page}:{n}: {target} has no heading {anchor}"

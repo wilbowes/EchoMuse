@@ -13,8 +13,8 @@ faults worth checking before you file, and
 
 **EchoMuse starts from an unlocked Echo, and
 [firebreak](rooting.md#unlocking-with-firebreak) does the unlock.** bboe, who
-wrote it, helps with unlocking in `#support-device-unlocking` on the
-[Discord](https://discord.gg/vAPHMDvREG). If a run fails or stalls, run
+wrote it, helps with unlocking in
+[#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord. If a run fails or stalls, run
 `uvx firebreak@latest report` and paste what it prints there. R0rt1z2's
 [XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/)
 is the reference for the exploit underneath.

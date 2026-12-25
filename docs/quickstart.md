@@ -17,8 +17,8 @@ what you meant and writes the spoken reply.
 
 - **An unlocked Echo Dot 2nd gen or Echo 2nd gen.** Unlocking isn't part of
   this guide, and EchoMuse doesn't do it. [firebreak](https://github.com/bboe/firebreak)
-  does, and bboe, who wrote it, helps with it in `#support-device-unlocking`
-  on the [Discord](https://discord.gg/vAPHMDvREG). **You unlock at your own
+  does, and bboe, who wrote it, helps with it in
+  [#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord. **You unlock at your own
   risk.** Come back here once the unlock has finished. Either firebreak
   target (`unlock`, its default, or `unlock fireos5`) works with this guide.
   Note which one you used: it decides which button gets you out of trouble

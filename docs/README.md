@@ -1,49 +1,67 @@
-# EchoMuse Documentation
+# EchoMuse manual
 
-User-facing documentation, written to be readable without an engineering
-background. Intended as the seed of a future wiki — screenshots and
-walkthroughs welcome.
+Everything you need to set up, use and look after your Echoes. If you're new,
+start with the [Quick Start](quickstart.md).
 
-| Document | What it covers |
+**Looking for something quickly?**
+
+- My Echo didn't hear me, or woke by itself:
+  [Fixing common problems](fixing-problems.md)
+- What does this reading mean? [Echo Device Card](device-card.md)
+- What does this setting do? [Every setting](configuration.md)
+- Is it listening to me? [Listening and privacy](listening.md)
+- What does that word mean? [Glossary](glossary.md)
+
+## Get started
+
+| Page | What it's for |
 |---|---|
-| [Quickstart](quickstart.md) | Zero to talking to your Dot: controller install, first-run setup, device approval, Home Assistant hookup, everyday use. |
-| [Fixing common problems](fixing-problems.md) | Step-by-step fixes, by symptom: it didn't hear you, it woke by itself, one Echo too loud or quiet, updates and recovery, new WiFi or a new router, quiet hours, whether it's recording, and getting help. |
-| [Echo Device Card](device-card.md) | What every tab and reading on an Echo's card in the dashboard means, and when a number is worth worrying about. |
-| [Configuration Guide](configuration.md) | Every dashboard setting explained in plain language — what it does, when to touch it, and how to tune it. Ends with [what leaves your network](configuration.md#what-leaves-your-network) — there is no telemetry, and the one outbound connection is named. |
-| [Listening and privacy](listening.md) | Exactly when audio leaves an Echo: detecting the wake word on the Echo (the default) or on the controller, what each Echo's status means, and what it is honest to claim. Also the specification the code is held to. |
-| [The Voice Pipeline, Explained](voice-pipeline.md) | How your voice travels from the microphones to Home Assistant and back, stage by stage, with the benefits and caveats of each design choice. |
-| [FAQ](faq.md) | Quick answers and workarounds for the things that come up most — rooting refusals, wizard failures, update problems, wake word tuning, privacy. Check here before filing. |
-| [User Acceptance Testing](uat.md) | A checklist for confirming EchoMuse does what it claims on your hardware, and how to report what doesn't. Includes the known faults not worth re-filing. |
-| [Moving to the Home Assistant add-on](migrate-to-addon.md) | Migrating an existing Docker install to the add-on without losing your devices, settings or Home Assistant entities. Read the part about `tls/` before you start. |
+| [Unlock your Echo](rooting.md) | Getting an Echo ready, and recovering one that won't start. |
+| [Quick Start](quickstart.md) | From a fresh Home Assistant to your first spoken answer. |
+| [Move from Docker to the app](migrate-to-addon.md) | Keeping your Echoes and settings when you switch. |
 
-Writing or editing one of these pages? [style-guide.md](style-guide.md) has the
-rules for wording and GitHub layout, and how to check a page before it merges.
+## Fix a problem
 
-Deeper technical references live elsewhere:
+| Page | What it's for |
+|---|---|
+| [Fixing common problems](fixing-problems.md) | Step-by-step fixes, by what you see or hear. |
+| [Support bundle](support-bundle.md) | What's in the file you send us, and how to check it first. |
 
-- [support-bundle.md](support-bundle.md) — what a support bundle contains,
-  what it deliberately excludes, and how to check before you share one.
-- [rooting.md](rooting.md) — what a device needs before EchoMuse can use it.
-  It covers unlocking with firebreak, where EchoMuse picks up, and what the
-  wizard does for you. The exploit itself is R0rt1z2's work on XDA Forums.
-- [device-controller-interface.md](device-controller-interface.md) — the wire
-  contract a device binary implements: the three WebSocket planes, capability
-  negotiation, `/control` messages, `/data` frames, config push, link auth, and
-  the `crown` board profile. Read this before building bindings for a new board.
-- [boards.md](boards.md) — how the firmware detects its board and finds each
-  part by name, which files describe a board, and what to watch for when
-  trying the firmware on new hardware.
-- [audio-states.md](audio-states.md) — who owns the speaker and what is on the
-  wire: the two audio planes, ducking, flush semantics, and the open questions
-  about how voice, music, announcements and alarms interact.
-- [led-ring-states.md](led-ring-states.md) — the ring's state model: owner
-  priority, link availability, and the button/audio event tables.
-- [SETUP.md](../SETUP.md) — architecture reference: how the mic array, the
-  audio pipeline and the device/controller protocol actually work, plus
-  troubleshooting. Not an onboarding guide.
-- [JOURNAL.md](../JOURNAL.md) — the engineering journal: a long-form,
-  chronological record of what was built, what broke, and what we got wrong.
-- [CLAUDE.md](../CLAUDE.md) — codebase orientation for developers (and AI
-  assistants).
-- [archived/](archived/) — documents kept as a record and no longer current.
-  The v2.2.0 controller design spec is there.
+## Look it up
+
+| Page | What it's for |
+|---|---|
+| [Every setting](configuration.md) | What each setting does and when to change it. |
+| [Echo Device Card](device-card.md) | What each tab and reading on an Echo's card means. |
+| [FAQ](faq.md) | Quick answers to common questions. |
+| [Glossary](glossary.md) | One plain meaning for each word we use. |
+
+## How it works
+
+| Page | What it's for |
+|---|---|
+| [Listening and privacy](listening.md) | Exactly when sound leaves an Echo. |
+| [The voice pipeline](voice-pipeline.md) | What happens between your question and the reply. |
+
+## For contributors
+
+These are written for people working on EchoMuse. You don't need them to use it.
+
+- [Style guide](style-guide.md): how the pages above are written and checked.
+- [User acceptance testing](uat.md): the checklist for trying a release on
+  your own Echo and reporting what you find.
+- [Boards](boards.md): how the firmware recognises an Echo, and trying it on
+  new hardware.
+- [Device and controller interface](device-controller-interface.md): the
+  messages an Echo and the controller exchange.
+- [Ring states](led-ring-states.md) and [audio states](audio-states.md): who
+  controls the ring and the speaker, and when.
+- [Controller modules](controller-modules.md): what each file in the
+  controller does.
+- [Config keys](config-keys.md): every setting's key, default and type,
+  generated from the code.
+- [Provenance](provenance.md): where our audio methods come from.
+- [SETUP.md](../SETUP.md): the architecture reference.
+- [JOURNAL.md](../JOURNAL.md) and [history/](history/): what was built, what
+  broke and what we learned.
+- [archived/](archived/): documents kept as a record and no longer current.
