@@ -25,6 +25,12 @@ const (
 	peripheralTickInt = 250 * time.Millisecond
 )
 
+// HCICommand is one command for the chip.
+type HCICommand struct {
+	Opcode uint16
+	Params []byte
+}
+
 // Peripheral is one advertising session.
 type Peripheral struct {
 	Server *ATTServer
@@ -33,7 +39,9 @@ type Peripheral struct {
 	// after Refresh.
 	Advert func() (adv, scanRsp []byte)
 	// OwnAddr is a random static address, or empty for the chip's own.
-	OwnAddr      []byte
+	OwnAddr []byte
+	// Init is sent after the reset, before anything else.
+	Init         []HCICommand
 	OnConnect    func()
 	OnDisconnect func(reason byte)
 	OnTick       func(time.Time)
@@ -48,6 +56,7 @@ type Peripheral struct {
 	stale   bool // the advertisement no longer says what Advert would
 	credits int
 	unacked int
+	heard   int // PDUs from this client
 	aclLen  int
 	out     [][]byte
 }
@@ -94,6 +103,11 @@ func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
 	p.h, p.up, p.advOn, p.out, p.unacked = h, false, false, nil, 0
 	if _, err := h.Cmd(opReset, nil); err != nil {
 		return err
+	}
+	for _, c := range p.Init {
+		if _, err := h.Cmd(c.Opcode, c.Params); err != nil {
+			return err
+		}
 	}
 	p.aclLen, p.credits = readACLBuffers(h)
 	random := false
@@ -235,9 +249,9 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 			p.Logf("connection failed, status 0x%02x", cc.status)
 			return
 		}
-		p.up, p.handle, p.out = true, cc.handle, nil
+		p.up, p.handle, p.out, p.heard = true, cc.handle, nil, 0
 		p.Server.Reset()
-		p.Logf("client connected, interval %.1fms", cc.intervalMs)
+		p.Logf("client connected, interval %.1fms, latency %d, timeout %dms", cc.intervalMs, cc.latency, cc.timeoutMs)
 		if p.OnConnect != nil {
 			p.OnConnect()
 		}
@@ -254,7 +268,7 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 		p.credits += p.unacked
 		p.up, p.out, p.unacked = false, nil, 0
 		p.Server.Reset()
-		p.Logf("client disconnected, reason 0x%02x", pkt[6])
+		p.Logf("client disconnected, reason 0x%02x, %d packets heard", pkt[6], p.heard)
 		if p.OnDisconnect != nil {
 			p.OnDisconnect(pkt[6])
 		}
@@ -274,6 +288,7 @@ func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
 	if len(pdu) == 0 {
 		return
 	}
+	p.heard++
 	switch cid {
 	case cidATT:
 		if rsp := p.Server.Handle(pdu); rsp != nil {

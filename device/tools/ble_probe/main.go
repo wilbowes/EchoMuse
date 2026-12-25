@@ -42,7 +42,7 @@ func main() {
 	seconds := flag.Int("seconds", 240, "run length")
 	raw := flag.Bool("raw", false, "bench session (-tags bench) instead of the production scanner")
 	scan := flag.Bool("scan", true, "raw mode: enable the LE scan (false = Bluetooth up, idle)")
-	vendor := flag.String("vendor", "", "raw mode: vendor commands after reset, e.g. fc7a:03401f401f0004,fc79:078000060707")
+	vendor := flag.String("vendor", "", "raw and -improv: vendor commands after reset, e.g. fc7a:03401f401f0004,fc79:078000060707")
 	burstOn := flag.Int("burst-on", 0, "raw mode: scan on for this many ms per burst (with -burst-off)")
 	burstOff := flag.Int("burst-off", 0, "raw mode: scan off for this many ms between bursts")
 	trace := flag.String("trace", "", "raw mode: write 'ms addr rssi' per advert to this file")
@@ -59,11 +59,12 @@ func main() {
 	improvFor := flag.Int("improv", 0, "offer Improv Wi-Fi setup for this many seconds; NOTHING is joined, the network sent is only checked")
 	improvPress := flag.Int("improv-press", 5, "with -improv: seconds after a client connects that the action button counts as pressed")
 	improvName := flag.String("improv-name", "EchoMuse test", "with -improv: the name advertised")
+	improvPublic := flag.Bool("improv-public", false, "with -improv: use the chip's own address, not a random static one")
 	hci := flag.String("hci", "", "with -improv: tcp host:port of a virtual controller, in place of the chip")
 	flag.Parse()
 
 	if *improvFor > 0 {
-		runImprov(*improvFor, *improvPress, *improvName, *hci)
+		runImprov(*improvFor, *improvPress, *improvName, *hci, *improvPublic, *vendor)
 		return
 	}
 	if *host != "" {

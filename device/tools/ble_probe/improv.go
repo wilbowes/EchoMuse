@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func improvUUID(last string) bluetooth.UUID {
 // nothing and changes nothing: a network sent to it is checked, and answered
 // after three seconds with success, or with "unable to connect" when it is
 // named "fail". The passphrase is never printed, only its length.
-func runImprov(seconds, press int, name, hci string) {
+func runImprov(seconds, press int, name, hci string, public bool, vendor string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
 
@@ -67,7 +68,21 @@ func runImprov(seconds, press int, name, hci string) {
 		{UUID: service, Chars: []*bluetooth.ServerChar{state, fault, command, result, caps}},
 	}))
 	p.Logf = log.Printf
-	p.OwnAddr = bluetooth.StaticRandomAddr("ble_probe improv " + name)
+	if !public {
+		p.OwnAddr = bluetooth.StaticRandomAddr("ble_probe improv " + name)
+	}
+	for _, v := range strings.Split(vendor, ",") {
+		op, params, ok := strings.Cut(v, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseUint(op, 16, 16)
+		b, err2 := hex.DecodeString(params)
+		if err != nil || err2 != nil {
+			log.Fatalf("-vendor %q: want opcode:params in hex", v)
+		}
+		p.Init = append(p.Init, bluetooth.HCICommand{Opcode: uint16(n), Params: b})
+	}
 	p.Advert = func() (adv, scanRsp []byte) {
 		// The spec wants the service and its data in one advertisement, not
 		// the scan response. With the flags that is all 31 bytes.
@@ -94,13 +109,20 @@ func runImprov(seconds, press int, name, hci string) {
 		}
 	}
 	p.OnTick = svc.Tick
+	session := 0
 	p.OnConnect = func() {
+		session++
+		mine := session
 		later(time.Duration(press)*time.Second, func() {
+			if session != mine || svc.State() != improv.AuthorizationRequired {
+				return // that client has gone
+			}
 			log.Print("(the action button counts as pressed)")
 			svc.Authorize(time.Now())
 		})
 	}
 	p.OnDisconnect = func(byte) {
+		session++
 		svc.Disconnected()
 		if svc.State() == improv.Provisioned {
 			log.Print("done: a network was accepted")
@@ -109,7 +131,7 @@ func runImprov(seconds, press int, name, hci string) {
 	}
 	svc.Start()
 
-	log.Printf("offering Improv as %q for %ds", name, seconds)
+	log.Printf("offering Improv as %q for %ds, public address %v", name, seconds, public)
 	var err error
 	if hci != "" {
 		var c net.Conn
