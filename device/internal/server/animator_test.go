@@ -2,8 +2,11 @@ package server
 
 import (
 	"math"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/wilbowes/EchoMuse/pkg/led"
 )
 
 func TestSpinFrame(t *testing.T) {
@@ -177,5 +180,36 @@ func TestClearProvisionalLeavesALaterRingAlone(t *testing.T) {
 	s.ClearProvisional()
 	if got := ring.last(); got.G != 90 {
 		t.Fatalf("cleared a ring the controller owns: %+v", got)
+	}
+}
+
+// A frame already on its way to the ring when its animation ends must not land
+// after the clear: the goroutine that painted it is gone, so it stayed lit for
+// good. Clearing waits for it, whether the Echo clears the ring itself or the
+// controller's frame replaces the animation.
+func TestAFrameInFlightNeverOutlivesItsAnimation(t *testing.T) {
+	green := AnimSpec{Pattern: "spin", Colors: [][3]uint8{{0, 180, 0}, {0, 180, 0}}, PeriodMs: 10, TTLSec: 30}
+	for name, clear := range map[string]func(*Server){
+		"the Echo ends the session": func(s *Server) { s.ClearProvisional() },
+		"the controller paints":     func(s *Server) { s.StopAnim(); s.SetLEDs(blackFrame(), nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			painting := make(chan struct{})
+			var once sync.Once
+			ring := &recordingRing{before: func(l led.Led) {
+				if l.G != 0 {
+					once.Do(func() { close(painting) })
+					time.Sleep(20 * time.Millisecond)
+				}
+			}}
+			s := testServer(ring)
+			s.StartProvisional(green)
+			<-painting
+			clear(s)
+			time.Sleep(60 * time.Millisecond)
+			if got := ring.last(); got.G != 0 {
+				t.Fatalf("the last frame is still lit: %+v", got)
+			}
+		})
 	}
 }
