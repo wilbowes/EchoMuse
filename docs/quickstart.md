@@ -434,8 +434,14 @@ picker, wait for the ring to settle, and select the button again. After the
 first press it reads **Connect Console** and only opens the picker; it
 doesn't restart the Echo a second time.
 
-> **Only two ring patterns need you:** the ring goes **red and stops**, or
-> **one segment keeps orbiting a full blue ring for more than a minute**.
+> **Two red lights at the bottom of the ring are normal here.** The two
+> pulsing blue segments turn red when emOS has been waiting for WiFi for two
+> minutes. Nothing is broken, even though the wizard says red means a boot
+> stage failed. Don't restore anything: carry on to step 8.
+>
+> **Only two ring patterns need you:** **one red light partway round the
+> ring, not moving**, or **one segment that keeps orbiting a full blue ring
+> for more than a minute**.
 > Anything else means emOS is still starting, so leave it alone. That
 > includes **solid amber**: the Echo has put back its own last good version
 > and is about to restart by itself. It does that while the ring is still
