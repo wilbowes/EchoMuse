@@ -109,6 +109,7 @@ func runImprov(seconds, press int, name, hci string, public bool, vendor string)
 		}
 	}
 	p.OnTick = svc.Tick
+	p.OnRSSI = func(dBm int) { log.Printf("signal %d dBm", dBm) }
 	session := 0
 	p.OnConnect = func() {
 		session++

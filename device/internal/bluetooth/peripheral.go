@@ -23,7 +23,27 @@ const (
 	advIntervalUnits  = 160 // 100ms
 	peripheralOutMax  = 64
 	peripheralTickInt = 250 * time.Millisecond
+
+	opReadRSSI = 0x05<<10 | 0x0005
+
+	// What the Echo asks a client for once a link works. An iPhone picks a
+	// 720ms supervision timeout, which one busy moment on the shared antenna
+	// can outlast. These are inside Apple's limits for accessories (interval
+	// a multiple of 15ms, 15ms apart, timeout 2-6s), or iOS refuses them.
+	peripheralIntervalMin = 24  // 30ms, in 1.25ms units
+	peripheralIntervalMax = 36  // 45ms
+	peripheralTimeout     = 600 // 6s, in 10ms units
 )
+
+// connParamRequest is L2CAP's Connection Parameter Update Request (Vol 3 Part
+// A 4.20), the only way a 4.0 peripheral can ask.
+func connParamRequest(id byte) []byte {
+	b := []byte{0x12, id, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	binary.LittleEndian.PutUint16(b[4:6], peripheralIntervalMin)
+	binary.LittleEndian.PutUint16(b[6:8], peripheralIntervalMax)
+	binary.LittleEndian.PutUint16(b[10:12], peripheralTimeout)
+	return b
+}
 
 // HCICommand is one command for the chip.
 type HCICommand struct {
@@ -46,6 +66,8 @@ type Peripheral struct {
 	OnDisconnect func(reason byte)
 	OnTick       func(time.Time)
 	Logf         func(format string, args ...any)
+	// OnRSSI, when set, is told the link's signal about once a second.
+	OnRSSI func(dBm int)
 
 	calls chan func()
 
@@ -135,6 +157,7 @@ func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
 	}()
 
 	var reasm aclReassembler
+	var rssiAt time.Time
 	tick := time.NewTicker(peripheralTickInt)
 	defer tick.Stop()
 	for {
@@ -148,6 +171,13 @@ func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
 		case now := <-tick.C:
 			if p.OnTick != nil {
 				p.OnTick(now)
+			}
+			if p.up && p.OnRSSI != nil && now.Sub(rssiAt) >= time.Second {
+				rssiAt = now
+				// status is checked by Cmd; then handle(2), RSSI(1, signed).
+				if cc, err := h.Cmd(opReadRSSI, []byte{byte(p.handle), byte(p.handle >> 8)}); err == nil && len(cc.params) >= 3 {
+					p.OnRSSI(int(int8(cc.params[2])))
+				}
 			}
 		case pkt := <-h.link:
 			p.packet(&reasm, pkt)
@@ -239,6 +269,11 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 	}
 	switch pkt[1] {
 	case evtLEMeta:
+		if len(pkt) >= 13 && pkt[3] == leSubeventConnUpdateDone {
+			p.Logf("link updated, status 0x%02x, interval %.1fms, timeout %dms", pkt[4],
+				float64(binary.LittleEndian.Uint16(pkt[7:9]))*1.25, int(binary.LittleEndian.Uint16(pkt[11:13]))*10)
+			return
+		}
 		cc, ok := parseConnComplete(pkt)
 		if !ok {
 			return
@@ -289,12 +324,18 @@ func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
 		return
 	}
 	p.heard++
+	if p.heard == 1 {
+		p.queue(cidLESig, connParamRequest(1))
+	}
 	switch cid {
 	case cidATT:
 		if rsp := p.Server.Handle(pdu); rsp != nil {
 			p.queue(cid, rsp)
 		}
 	case cidLESig:
+		if len(pdu) >= 6 && pdu[0] == 0x13 && pdu[4] != 0 {
+			p.Logf("client refused a longer timeout")
+		}
 		// 0x01 is a reject and 0x13 a response; anything else is not understood.
 		if len(pdu) >= 4 && pdu[0] != 0x01 && pdu[0] != 0x13 {
 			p.queue(cid, []byte{0x01, pdu[1], 2, 0, 0, 0})

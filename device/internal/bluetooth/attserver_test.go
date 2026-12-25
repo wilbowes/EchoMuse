@@ -165,3 +165,15 @@ func FuzzATTServer(f *testing.F) {
 		}
 	})
 }
+
+func TestConnParamRequestIsWithinApplesLimits(t *testing.T) {
+	b := connParamRequest(7)
+	u := func(i int) int { return int(b[i]) | int(b[i+1])<<8 }
+	if len(b) != 12 || b[0] != 0x12 || b[1] != 7 || u(2) != 8 {
+		t.Fatalf("% x", b)
+	}
+	lo, hi, latency, timeout := u(4)*5/4, u(6)*5/4, u(8), u(10)*10
+	if lo%15 != 0 || lo < 15 || hi < lo+15 || latency > 30 || timeout < 2000 || timeout > 6000 || hi*(latency+1)*3 >= timeout {
+		t.Fatalf("interval %d-%dms latency %d timeout %dms", lo, hi, latency, timeout)
+	}
+}
