@@ -17,7 +17,8 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 STYLED = ["README.md", "docs/README.md", "docs/glossary.md", "docs/device-card.md",
-          "docs/fixing-problems.md"]
+          "docs/fixing-problems.md", "docs/talking.md", "docs/ring-and-buttons.md",
+          "docs/music.md"]
 ALERTS = {"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"}
 
 

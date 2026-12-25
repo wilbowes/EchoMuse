@@ -223,9 +223,9 @@ loud it actually is. If you have an automation with a volume threshold in
 it, check that threshold.
 
 The physical buttons step 1dB per press across the audible range, 35
-presses from barely audible to full, rather than spending presses near the
-bottom of a scale where nothing is audible — silencing the device is the mute
-button's job. The cyan ring spans that same range in 36 states, three
+presses from barely audible to full. They don't go all the way to silent; to do
+that, set the volume to 0% in Home Assistant. The mute button is for the
+microphones and doesn't silence the speaker. The cyan ring spans that same range in 36 states, three
 brightnesses for each of its 12 lights, so every press moves it by one.
 
 Home Assistant's percentage covers the same range: 0% is silent, 1% is the
@@ -638,10 +638,6 @@ default. It never shows for volume zero (which is how Home Assistant mutes),
 for a repeat of the current level, or when the level is restored at start-up.
 Older firmware cannot do this, and shows the switch disabled.
 
-The arc and Home Assistant's slider do not agree about what "half" is: 50%
-from Home Assistant lights about a quarter of the ring. That is
-[#783](https://github.com/wilbowes/EchoMuse/issues/783).
-
 ### How a turn ends
 The ring tells you *why* a conversation stopped, using rhythm rather than
 colour (red, orange and cyan already mean mute, no-controller and volume):
@@ -649,6 +645,10 @@ colour (red, orange and cyan already mean mute, no-controller and volume):
 - **One slow throb** — the device was listening and heard nothing.
 - **A few quick blinks** — something went wrong (Home Assistant errored, or
   no speech came back).
+- **All lit for about a second, then dark**: your assistant finished and had
+  nothing to say.
+- **Two orange pulses**: the Echo heard you, but Home Assistant isn't connected
+  to it.
 - **Ring simply goes out** — normal end, or you cancelled it yourself.
 
 The ring also now clears when the audio *actually* finishes, rather than

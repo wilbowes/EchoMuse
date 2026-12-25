@@ -436,9 +436,10 @@ doesn't restart the Echo a second time.
 > **Only two ring patterns need you:** the ring goes **red and stops**, or
 > **one segment keeps orbiting a full blue ring for more than a minute**.
 > Anything else means emOS is still starting, so leave it alone. That
-> includes **solid amber**: the Echo is putting back its own last good
-> version and restarts by itself. Unplugging it while it's amber is the one
-> way to make that worse. Don't keep unplugging and replugging an Echo that
+> includes **solid amber**: the Echo has put back its own last good version
+> and is about to restart by itself. It does that while the ring is still
+> blue, and unplugging it partway through is the one way to make things
+> worse. Don't keep unplugging and replugging an Echo that
 > won't start either; doing that repeatedly is what turns an Echo you can
 > fix over the cable into one that needs its case opened.
 >
@@ -686,6 +687,10 @@ transcripts, recordings, network names and account names;
 
 ## Where next
 
+- [Talk to your Echo](talking.md): asking, interrupting, timers and
+  announcements. A good page to share with everyone at home.
+- [The ring and the buttons](ring-and-buttons.md): what each light means.
+- [Music and speakers](music.md): playing music in one room or several.
 - [Echo Device Card](device-card.md): what every tab and reading on an Echo's card means.
 - [Fixing common problems](fixing-problems.md): step-by-step fixes, from missed wakes to replacing your router.
 - [Configuration](configuration.md): every dashboard setting, including the
@@ -695,4 +700,3 @@ transcripts, recordings, network names and account names;
 - [FAQ](faq.md): Home Assistant entities, muting, music and more.
 - [The voice pipeline](voice-pipeline.md): what happens between the wake
   word and the answer, and what to tune when it mishears.
-- [LED ring states](led-ring-states.md): what every ring colour means.

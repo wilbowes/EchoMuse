@@ -236,7 +236,8 @@ controller declines it (`listen_close`), so the rule lives in one place.
 
 ## Arbitration
 
-First to **hear** wins, not first to arrive. Each claim carries the time its
+The Echo that heard you loudest wins. When levels can't decide it, the first to
+**hear** wins, not the first to arrive. Each claim carries the time its
 audio was **captured**, in the controller's clock, measured so that time spent
 in flight cannot move it. A home WiFi link loses packets, TCP retransmits
 them, and a message can arrive seconds late; arrival time is exactly the
