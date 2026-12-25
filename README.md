@@ -85,11 +85,10 @@ Check the model number before you buy a Dot 3rd gen: the two versions look
 alike and have different hardware inside. The Echo Dot 2nd gen is the
 easiest to start with, because it's the only one with a USB socket.
 
-**Where it's at.** EchoMuse is young and actively developed. The last
-regular firmware release was downloaded more than 3,000 times, and every
-regular release is tested on real
-Echoes before it ships. If you hit a rough edge, tell us: reports from real
-Echoes are how they get smoothed out.
+**Where it's at.** EchoMuse is young and actively developed. Recent firmware
+releases have been downloaded thousands of times, and every regular release is
+tested on real Echoes before it ships. If you hit a rough edge, tell us: reports
+from real Echoes are how they get smoothed out.
 
 EchoMuse is an independent project, not affiliated with Amazon.
 

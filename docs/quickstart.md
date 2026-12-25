@@ -15,7 +15,8 @@ what you meant and writes the spoken reply.
 
 ## What you need
 
-- **An unlocked Echo Dot 2nd gen or Echo 2nd gen.** Unlocking isn't part of
+- **An unlocked Echo:** an Echo Dot 2nd gen, an Echo 2nd gen, or an Echo Dot
+  3rd gen with the model number D9N29T on its base. Unlocking isn't part of
   this guide, and EchoMuse doesn't do it. [firebreak](https://github.com/bboe/firebreak)
   does, and bboe, who wrote it, helps with it in
   [#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord. **You unlock at your own
