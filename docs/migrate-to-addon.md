@@ -1,301 +1,276 @@
-# Moving from the Docker container to the Home Assistant add-on
+# Move from Docker to the app
 
-You are running the EchoMuse controller as a standalone Docker container and
-you want it to run as a Home Assistant add-on instead. This is how to do that
-without losing your devices, your settings, or the Home Assistant entities you
-have already built automations against.
+This guide moves your EchoMuse controller, the program that manages your Echoes,
+from a Docker container into the EchoMuse app in Home Assistant. You keep your
+Echoes, your settings and your Home Assistant automations, and Home Assistant
+sees the same devices as before.
 
-> **Terminology.** Home Assistant is in the middle of renaming "add-ons" to
-> "apps". Depending on your version you may see either word, and the paths in
-> this guide appear in both spellings. They are the same thing.
+The guide is for the person who looks after the controller. You need to be happy
+using a command line, and Home Assistant OS has to run on a 64-bit machine.
 
-**Read the whole page before you start.** The single most important step —
-copying `tls/` — happens early, and skipping it leaves every device unable to
-connect in a way that is not obvious, and putting it right means a visit to each one.
+> [!CAUTION]
+> **Copy the whole `data` folder, including `tls`. If the `tls` folder is
+> missing, none of your paired Echoes can connect, and you have to pair every
+> one again by hand.** Nothing in the dashboard, the EchoMuse web page, tells
+> you why, because the Echoes never get far enough to appear there. Turning off
+> **Require encrypted device connections** doesn't get round it.
+>
+> **Read the whole page before you start,** and don't delete the original folder
+> until every Echo has worked for a few days. It's your way back.
 
----
-
-## What actually has to move
-
-Everything the controller remembers lives in one directory, next to the
-database file. In a standard `docker-compose` install that is
-`controller/data/` on your host:
-
-```
-data/
-├── echomuse.db      ← devices, settings, users, history
-├── tls/             ← the certificate authority your devices trust
-├── oww_models/      ← custom wake word models, if you trained any
-└── recordings/      ← saved utterances, if you turned that on
-```
-
-Copy **the whole directory**. Taking only the database is the most common way
-to get this wrong.
-
-### Why `tls/` is the one that bites
-
-Each device stores a copy of your controller's certificate authority and
-refuses to talk to anything that cannot prove it holds the matching key. That
-CA is generated **once, on first start**, and a fresh controller generates a
-**new one**.
-
-So if you start the add-on with an empty data directory, it creates a CA your
-devices have never seen. They then dial `wss://`, fail to verify it, and drop
-the connection — repeatedly, silently, with nothing in the dashboard to
-explain it, because they never get far enough to appear in the dashboard at
-all.
-
-Turning off `require_device_tls` does **not** rescue this. Devices decide to
-use TLS from the mDNS record the controller advertises, not from that setting.
-
-Recovering means going to each Dot. On firmware v2.17.0 or later, hold its
-action button for 7 seconds (5 before v2.19.0) and approve the pairing request in the dashboard.
-On older firmware, or with `require_device_tls` on, connect it over USB and
-push fresh credentials. Copying four files avoids it.
-
----
+Home Assistant used to call its apps add-ons, and some versions still do.
+They're the same thing.
 
 ## Before you start
 
-**1. Write down your controller version.**
+1. **Check the version.** It's next to the EchoMuse name in the dashboard. The
+   app has to be the same version or newer, because a controller refuses to
+   start with a database from a newer version. You'll see the app's version on
+   its page in step 2, before you install it. If the app is older, start your
+   old controller again and wait for the app to catch up. Going up several
+   versions at once is fine.
+2. **Look for a controller address.** In the dashboard, go to **Settings →
+   Config → 05 Advanced** and find **Controller address**.
 
-It is shown in the dashboard header, or:
+   - If it says "none — mDNS only", there's nothing to do. Your Echoes find the
+     controller by themselves.
+   - If there's an address in the list, select **Add address**. The new entry
+     starts with the old controller's address, so change that to your Home
+     Assistant machine's address and leave the first entry alone. Then select
+     **Save & push to fleet**.
 
-```bash
-docker exec echomuse-controller printenv EM_CONTROLLER_VERSION
-```
+   **Do this while your Echoes are still connected.** An Echo on a separate
+   network may only know the old address, and once the old controller has gone,
+   you can't send it the new one. Your firewall also has to let that network
+   reach the Home Assistant machine on TCP ports 8767 and 8770.
 
-(If that prints `dev` you built the image yourself, and only you know what is
-in it.)
+3. **Find your settings.** They're in a file named `.env`, beside your compose
+   file. This file doesn't move across. You'll type anything you changed into
+   the app in [step 5](#5-enter-your-settings-and-start-the-app).
+4. **Find your data.** It's the folder named in your compose file on the line
+   that ends with `:/app/data`. With the published `docker-compose.deploy.yml`,
+   that's `data`, beside the compose file. If that line doesn't give a folder's
+   path, [ask for help](#if-you-get-stuck). Don't copy anything yet, because the
+   controller is still using it.
 
-The add-on must be the **same version or newer**. Database upgrades only go
-forwards; a controller that meets a database from a newer version refuses to
-start rather than guess. If your container is somehow ahead of the published
-add-on, wait for the add-on to catch up.
+The `data` folder holds these:
 
-Going up several versions at once is fine and expected — the controller
-applies every upgrade it is missing in one start, and takes its own backup
-first (`echomuse.db.pre-v<N>.bak`, beside the database).
-
-**2. Write down your settings.**
-
-Your `.env` file does **not** come across. The add-on has its own options
-screen and you will re-enter these by hand:
-
-| `.env` | Add-on option |
+| Part | What it is |
 |---|---|
-| `SERVER_IP` | **Controller LAN IP address** |
-| `SERVER_HOST` | **Bind address** |
-| `SERVER_PORT` | **Device port** |
-| `SERVER_TLS_PORT` | **Encrypted device port** |
-| `MDNS_NAME` | **mDNS service name** |
-| `REQUIRE_DEVICE_TLS` | **Require encrypted device connections** |
-| `ESPHOME_PROJECT_VERSION` | **ESPHome project version** |
-| `EM_ESPHOME_PORT_BASE` | **ESPHome satellite base port** |
-| `DEBUG` | **Debug logging** |
-| `LOG_LEVELS` | **Per-area log levels** |
-| `EM_EXTRA_CA_CERT` | **Private CA certificate** |
-| `EM_TTS_WAIT_TIMEOUT` | **Reply wait (seconds)** |
+| `echomuse.db` | Your Echoes, settings, users and history |
+| `tls/` | The certificate your Echoes trust |
+| `oww_models/` | Wake words you added, if any |
+| `recordings/` | Saved recordings, if you turned them on |
 
-Two have no option: `DB_PATH` and `API_PORT` are **fixed** in the add-on.
-The database has to live where Home Assistant keeps add-on storage, and the
-dashboard port has to match the one Home Assistant proxies.
+## Move the controller
 
-If you changed `SERVER_PORT` or `SERVER_TLS_PORT` from the default, set the
-same values in the add-on: your devices are configured to reach those ports.
+### 1. Stop the old controller
 
-**`SERVER_IP` will usually change**, because the controller is moving to your
-Home Assistant machine. Set it to that machine's LAN address, not the old
-one. Devices find the controller by mDNS, so they will follow — see
-[Your devices](#your-devices-find-the-new-controller-on-their-own) below.
-
-**3. Take a backup.** You are copying, not moving, so your original data
-directory is your rollback. Do not delete it until you are happy.
-
----
-
-## The steps
-
-### 1. Stop the standalone controller
+In the folder that holds your compose file, run:
 
 ```bash
-cd /path/to/EchoMuse/controller
-docker compose down
+docker compose -f docker-compose.deploy.yml down
 ```
 
-**This is not optional and it is not just tidiness.** Two controllers on one
-network both advertise themselves, and a device takes the first one it finds
-that verifies — there is no way to tell them apart
-([#106](https://github.com/wilbowes/EchoMuse/issues/106)). Leaving the old one
-running means devices attach to whichever answered first, which will look like
-the migration randomly half-worked.
+If your compose file has another name, use that name. This removes the container
+and leaves your `data` folder alone. To check that it has stopped, open the old
+dashboard's address: it shouldn't load.
 
-It also matters for Home Assistant: it only re-points an ESPHome device at a
-new address when the old one has actually gone away.
+> [!WARNING]
+> **Don't skip this, and make sure it stays stopped.** With two controllers on
+> one network, your Echoes connect to whichever answers first, and the move
+> looks as if it half worked. Home Assistant also won't follow an Echo to the
+> new controller while the old one still answers. If something on that computer
+> updates or restarts containers by itself, turn that off for EchoMuse, or the
+> old controller can come back weeks later.
 
-### 2. Install the add-on, then stop it
+Your Echoes pulse slowly in orange from now until the end of step 5. That's
+normal.
 
-Add the repository (**Settings → Apps → Install App → ⋮ → Repositories → Add**):
+### 2. Install the app, start it once and stop it
 
-```
-https://github.com/wilbowes/EchoMuse
-```
+1. In Home Assistant, go to **Settings → Apps → Install app**. Open the **⋮**
+   menu, select **Repositories**, paste `https://github.com/wilbowes/EchoMuse`
+   and select **Add**.
+2. Select the app named **EchoMuse**. Check that its version is the same as your
+   old controller's or newer, then install it. **EchoMuse (Early Access)** is a
+   separate app with separate storage, so don't use that one.
+3. Select **Start**, wait until the **Log** tab shows `Database ready`, then
+   select **Stop**. This first start makes the folder that your data goes into.
 
-Install **EchoMuse**, then **start it once and stop it again**. That first
-start creates the storage directory you are about to copy into. Do not fill in
-options yet, and do not open the dashboard — if you let it run it will
-generate the CA you are about to replace. (No harm done if you do; you are
-overwriting it in the next step.)
+Don't set any options yet, and don't open the dashboard.
 
-### 3. Copy your data in
+### 3. Put your data on the Home Assistant machine
 
-The add-on's storage is not visible from Samba or the File Editor, so this
-step needs shell access to the Home Assistant host. Install the **Advanced SSH
-& Web Terminal** community add-on and turn **Protection mode off** in its
-configuration — without that it cannot see the host filesystem.
+Copy your `data` folder into Home Assistant's `share` folder, and name the copy
+`echomuse-data`. The Samba app is the easiest way, because it shows `share` as a
+network folder.
 
-Find the directory. The path changed when Home Assistant renamed add-ons to
-apps, so check both:
+**You should see** `echomuse.db` and `tls` directly inside `echomuse-data`, with
+no other folder in between. Open `tls` and check that it holds `ca.key`,
+`ca.pem`, `server.key` and `server.pem`. If one is missing, your account on the
+old computer may not be allowed to read it, so copy the folder again as an
+administrator. Copy everything else in `data` too.
 
-```bash
-ls -d /mnt/data/supervisor/apps/data/*controller 2>/dev/null || \
-ls -d /mnt/data/supervisor/addons/data/*controller 2>/dev/null
-```
+> [!WARNING]
+> This folder holds the keys to your Echoes, and perhaps recordings of people in
+> your home. Other apps can read `share`, so you'll delete the copy at the end.
 
-The folder name is a hash followed by `_controller` — the hash is derived from
-the repository URL and differs between installations, so use the wildcard
-rather than copying someone else's path.
+### 4. Copy your data into the app
 
-Get your `data/` directory onto the Home Assistant machine (`scp`, a USB
-stick, a `/share` folder — whatever suits), then:
+The app's own storage isn't visible from Samba or a file editor, so this step
+uses a command line on the Home Assistant machine.
 
-```bash
-DEST=$(ls -d /mnt/data/supervisor/{apps,addons}/data/*controller 2>/dev/null | head -1)
-cp -a /path/to/your/data/. "$DEST"/
-ls -la "$DEST" "$DEST/tls"
-```
+1. Install the **Advanced SSH & Web Terminal** app, turn **Protection mode** off
+   on its page in Home Assistant, and start it. With **Protection mode** off,
+   the terminal has full control of the machine, so type only the commands
+   below.
+2. Open its terminal and find the EchoMuse app's folder:
 
-That last line is the check that matters. You should see `echomuse.db` and a
-`tls/` directory containing **four** files. If `tls/` has fewer, stop and
-find the rest — the server certificate and the CA must match each other.
+   ```bash
+   sudo docker run --rm -v /mnt/data/supervisor:/ha alpine sh -c 'ls -d /ha/*/data/*_controller'
+   ```
 
-### 4. Enter your settings and start it
+   **You should see** one line, such as `/ha/apps/data/1a2b3c4d_controller`. The
+   letters and numbers differ between homes, and the middle part may say
+   `addons`. The first time, that line comes after a few others about
+   downloading `alpine`, a tiny system that runs the command. Those lines are
+   normal, even the one that says `Unable to find image`. If the line you need
+   isn't there, or there's more than one, stop and [ask for
+   help](#if-you-get-stuck).
 
-Fill in the options from step 2 of *Before you start*, remembering to update
-**Controller LAN IP address** to the Home Assistant machine's address. Start the add-on and
-watch its log.
+3. Check that the EchoMuse app is stopped.
 
-`Opening database: /data/echomuse.db` should be followed by your device names
-appearing as they connect. If the add-on is newer than your container you will
-also see `Running N migration(s) from vX`, a `Backed up vX schema to …` line
-before it, and `Schema migrated to vY` after — that is the upgrade doing
-exactly what it should.
+   **The next command replaces the app's data.** If you've already set up Echoes
+   in the app itself, stop here and ask for help, because they'd be lost.
 
-Then open the dashboard from the sidebar. Note the warning about who opens it
-first, in [Signing in changes](#signing-in-changes) below.
+4. Copy your data. Put the line you just saw in place of
+   `/ha/apps/data/1a2b3c4d_controller`:
 
-### 5. Check your devices
+   ```bash
+   sudo docker run --rm -v /mnt/data/supervisor:/ha -e TO=/ha/apps/data/1a2b3c4d_controller alpine sh -c '
+     cd "${TO:?}" && test -f /ha/share/echomuse-data/echomuse.db &&
+     rm -f echomuse.db-wal echomuse.db-shm &&
+     cp -a /ha/share/echomuse-data/. . && ls -l echomuse.db tls'
+   ```
 
-Power-cycle one Dot, or just wait — devices retry on their own. Within a
-minute or two it should appear in the dashboard as connected, showing
-`wss (TLS)` in the **Link** row on its Status tab.
+   **You should see** `echomuse.db`, and these **four** files under `tls`:
+   `ca.key`, `ca.pem`, `server.key` and `server.pem`. If it prints nothing or an
+   error, the copy didn't finish. Check the two folder names and run it again,
+   which is safe, or ask for help.
 
-If it appears as **pending approval** instead of connected, your database did
-not come across. The controller is treating it as a device it has never met.
-Stop, check step 3, and try again — approving it here would create a second
-record for the same hardware on fresh settings.
+> [!CAUTION]
+> **If any of the four is missing, don't start the app.** The files have to
+> match each other. Go back to your original `data` folder and copy it again.
 
----
+### 5. Enter your settings and start the app
 
-## Your devices find the new controller on their own
+1. Open the app's **Configuration** tab. If you never changed anything in `.env`
+   except `SERVER_IP`, leave every option as it is. Otherwise, copy across what
+   you changed:
 
-You do not need to touch any Dot. They discover the controller by mDNS, so
-they follow it to the new machine on their next reconnect. The certificate
-they already hold still verifies, because you copied `tls/`.
+   | In `.env` | In the app |
+   |---|---|
+   | `SERVER_PORT` | **Device port** |
+   | `SERVER_TLS_PORT` | **Encrypted device port** |
+   | `MDNS_NAME` | **mDNS service name** |
+   | `REQUIRE_DEVICE_TLS` | **Require encrypted device connections** |
+   | `ESPHOME_PROJECT_VERSION` | **ESPHome project version** |
+   | `EM_ESPHOME_PORT_BASE` | **ESPHome satellite base port** |
+   | `DEBUG` | **Debug logging** |
+   | `LOG_LEVELS` | **Per-area log levels** |
+   | `EM_EXTRA_CA_CERT` | **Private CA certificate** |
+   | `EM_TTS_WAIT_TIMEOUT` | **Reply wait (seconds)** |
 
-## Home Assistant re-points itself, if you copied the database
+   - **Controller LAN IP address and Bind address:** don't copy `SERVER_IP` or
+     `SERVER_HOST`, because they belong to the old computer. Leave both options
+     as they are, and the app finds its own address. Set **Controller LAN IP
+     address** only if the Home Assistant machine has more than one network
+     connection.
+   - **The two device ports:** if you changed them, use the same numbers here.
+   - **Private CA certificate:** the file goes in Home Assistant's `ssl` folder.
+     [Home Assistant behind a private certificate
+     authority](configuration.md#home-assistant-behind-a-private-certificate-authority)
+     has the steps.
+   - `DB_PATH` and `API_PORT` are fixed in the app, and the `OIDC_` lines aren't
+     needed, because Home Assistant signs you in.
 
-Each EchoMuse device appears in Home Assistant as an ESPHome device on its own
-port. Those port numbers live in the database, so copying it keeps every
-device on the port Home Assistant already knows.
+2. On the **Info** tab, turn on **Start on boot** and **Show in sidebar**, then
+   select **Start**.
+3. Open the **Log** tab.
 
-Home Assistant identifies them by a MAC address derived from the Dot's serial
-number, and when it sees that MAC at a new address it **updates the existing
-entry rather than creating a new one** — provided the old one is no longer
-answering, which is why step 1 mattered. Your entities, their `entity_id`s,
-and every automation built on them survive.
+   **You should see** `Opening database: /data/echomuse.db`, then your Echoes
+   connecting. If the app is newer than your container was, you also see
+   `Running … migration(s)`. That's a normal upgrade, and the controller makes a
+   backup of the database first.
 
-If you did not copy the database, Home Assistant sees unfamiliar devices on
-unfamiliar ports and offers them as new discoveries. Your automations will be
-pointing at entities that no longer exist. This is not recoverable by
-re-approving; restore the database.
+### 6. Open the dashboard yourself, first
 
-## Signing in changes
+**The first person to open EchoMuse from Home Assistant becomes its admin,** and
+everyone after that can look but not change anything. Your old EchoMuse account
+doesn't count, because Home Assistant signs you in now. So open the dashboard
+before you tell anyone that it's there.
 
-On the standalone container you signed in with a local EchoMuse account. Under
-the add-on, Home Assistant has already authenticated you and hands your
-identity to EchoMuse, so there is no login screen and no **Sign out** button —
-signing out would sign you straight back in.
+If someone else got there first, ask them to make you an admin under **Settings
+→ Users**.
 
-**The first person to open the dashboard becomes the admin.** Everyone else in
-your household who opens it gets read-only access.
+### 7. Check your Echoes
 
-**Open it yourself, first, before telling anyone it exists.** Home Assistant
-shows the sidebar entry to admin users, so anyone with an admin Home Assistant
-account can get there before you.
+You don't need to touch the Echoes. They find the controller by themselves
+within a few minutes.
 
-If someone else does, an admin can put it right under **Settings → Users**,
-which lists every account and promotes or demotes it. The catch is that the
-screen is admin-only, so it has to be *them* doing it, on your behalf. The
-last admin cannot be demoted, so there is no way to lock everyone out.
+1. In the dashboard, open each Echo's card and look at its **Status** tab.
 
-Your old local accounts are still in the database and are not deleted, but
-they are not used while you are coming in through Home Assistant.
+   **You should see** these three rows:
 
-Read-only is meaningful here: recordings and transcripts are admin-only, and
-the dashboard offers a root shell to every device.
+   - **Status** is **Online**.
+   - **Link** is **wss (TLS)**.
+   - **Voice assistant** is **HA connected**.
 
----
+   Your devices and automations in Home Assistant are the same ones as before.
 
-## If you want to go back
+2. Ask each Echo something.
+3. When they all work, turn **Protection mode** back on, and delete
+   `echomuse-data` from the `share` folder.
 
-Your original `data/` directory is untouched — the add-on copied from it and
-writes to its own storage. To return to the container: stop the add-on, then
-`docker compose up -d` as before.
+**If an Echo waits under Pending Approval,** don't approve it. The app doesn't
+have your database, and approving the Echo would set it up from scratch. Stop
+the app and do step 4 again.
 
-The one caveat is direction of travel. If the add-on ran long enough to apply
-a database upgrade, the copy *it* has moved forward while your original did
-not. Going back means going back to your original data as it was, and losing
-anything that happened in between. Decide within a day rather than a month.
+**If no Echo appears, or one shows orange lights taking turns,** the `tls`
+folder probably didn't come across. Stop the app, check for the four files and
+do step 4 again. If you've lost the original `tls` folder, each Echo needs
+[pairing again](device-card.md#pairing).
 
----
+**If an Echo is online but says Waiting for HA,** check that the old controller
+is stopped, then restart Home Assistant. Don't delete the Echo's entry in Home
+Assistant, because your automations use it. If it still waits after a few
+minutes, [ask for help](#if-you-get-stuck).
 
-## Gotchas, in one place
+## Go back to Docker
 
-- **Copy `tls/` or nothing works**, in a way that gives you no useful error
-  and needs a visit to every Dot to put right.
-- **Stop the old controller first.** Two controllers on one network are
-  indistinguishable to a device, and Home Assistant will not re-point a device
-  that still answers at its old address.
-- **The add-on must not be older than your container.** Database upgrades are
-  one-way.
-- **`.env` does not migrate.** Re-enter the options by hand, and update
-  `SERVER_IP` to the Home Assistant machine.
-- **Changed `SERVER_PORT` / `SERVER_TLS_PORT`?** Set the same values in the
-  add-on's **Device port** and **Encrypted device port** options.
-- **Open the dashboard yourself first** — the first Home Assistant user
-  through the door becomes the admin.
-- **Early Access is a separate add-on with separate storage.** Installing it
-  is *another* migration with all of the above again, `tls/` included.
-  Switching channels is not a toggle.
-- **`docker compose pull` on the old install can quietly bring it back.** If
-  you have automation that pulls and restarts, disable it, or the two
-  controllers problem returns weeks later when you have forgotten about it.
+Your original `data` folder hasn't changed, so you can go back to it. You can do
+this at any point, including if you get stuck halfway.
+
+1. Stop the app, and turn off **Start on boot**.
+2. In the folder with your compose file, run
+   `docker compose -f docker-compose.deploy.yml up -d`.
+3. Turn **Protection mode** back on for the terminal app, and delete
+   `echomuse-data` from the `share` folder.
+
+Anything that changed in the app is lost, including new Echoes, settings and
+history. An Echo that you paired since the move needs pairing again. So if
+you're going to go back, do it within a day or so.
 
 ## If you get stuck
 
-Open an issue with a support bundle attached (**Settings → Support → Collect
-bundle** in the dashboard, then Download). It contains no recordings, no
-transcripts, no network names
-and no account names — see [support-bundle.md](support-bundle.md) for exactly
-what is and is not in it.
+Ask on our [Discord](https://discord.gg/Bb5GfuV7Sa) or open a [GitHub
+issue](https://github.com/wilbowes/EchoMuse/issues), and say which step you're
+on. If the dashboard opens, attach a [support bundle](support-bundle.md). Never
+post anything from the `data` folder, because it holds the keys to your Echoes.
+
+## Where next
+
+- [Every setting](configuration.md): what each option and setting does.
+- [Fixing common problems](fixing-problems.md): if an Echo doesn't behave after
+  the move.
