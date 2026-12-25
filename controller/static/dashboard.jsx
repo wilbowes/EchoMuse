@@ -3499,6 +3499,23 @@ function _bannerMode(banner) {
 
 const _MODE_NAME = { twrp: 'TWRP recovery', android: 'Android' };
 
+// Whether a reconnected Echo is in the wrong mode for the step. A serial step
+// has no ADB mode: its restore reconnects in TWRP on purpose.
+function _wrongMode(want, got) {
+  return (want === 'twrp' || want === 'android') && got !== 'unknown' && got !== want;
+}
+
+// How to reach TWRP from a running FireOS. The button is only proven on the
+// Dot 2nd gen, so another board is not told to pull its power and hold one.
+function _twrpRoute(board) {
+  const cmd = 'Run `uvx firebreak@latest twrp` on the computer that unlocked the Echo';
+  if (board === 'radar' || board === 'donut')
+    return `${cmd}. If that fails, leave it plugged in and ask on our Discord.`;
+  return `${cmd}, or on an Echo Dot 2nd gen unplug it, hold + (volume up) after `
+       + 'firebreak\'s default unlock or mute after `unlock fireos5`, and plug it back '
+       + 'in with the button held until the ring changes.';
+}
+
 // The userspace a device runs, as the tile and the detail header show it.
 // FireOS native is FireOS 5 only (the FireOS flow refuses anything newer), so
 // the two answers the device can give map to two labels. Null — old firmware,
@@ -6350,14 +6367,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       // against Android, or the reverse.
       const want = STEP_MODE[step];
       const got  = _bannerMode(c.banner);
-      if (want && got !== 'unknown' && got !== want) {
+      if (_wrongMode(want, got)) {
         addLog(`Reconnected in ${_MODE_NAME[got]}, but this step needs ${_MODE_NAME[want]} `
              + `(banner "${c.banner}").`, 'error');
         addLog('Pulling the cable powers the Dot off, and a cold boot comes up in Android.', 'warn');
         if (want === 'twrp') {
-          addLog('To reach TWRP: unplug, hold mute or + (volume up), and plug back '
-               + 'in with it held until the ring changes. Which button depends on '
-               + 'your amonet version — R0rt1z2\'s XDA thread has it.', 'warn');
+          addLog(`To reach TWRP: ${_twrpRoute(provBoard)}`, 'warn');
         }
       }
     } catch (e) {
@@ -7576,9 +7591,11 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         + 'to install EchoMuse — tried the fstab entry, TWRP\'s own mount, and '
         + 'the userdata partition directly as ext4 and f2fs. Nothing has been '
         + 'written and the device is still in TWRP.\n\n'
-        + 'A userdata partition that mounts nowhere usually needs reformatting: '
-        + 'TWRP\'s Wipe → Format Data, which ERASES everything on /data. If you '
-        + 'would rather not, attach the three lines above to a GitHub issue.');
+        + 'The unlock can leave this partition blank, and FireOS formats it on '
+        + 'its first start. Restart the Echo without holding a button, leave it '
+        + 'ten minutes, then run the wizard again. If this comes back, attach '
+        + 'the lines above to a GitHub issue before you format anything: that '
+        + 'ERASES everything on /data.');
     }
     addLog(`  /data mounted`);
 
@@ -9077,9 +9094,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
           `This step runs in ${_MODE_NAME[wantMode]}, but the device is in `
           + `${_MODE_NAME[gotMode]} (banner "${c.banner}"). Nothing has been run. `
           + (wantMode === 'twrp'
-              ? 'Unplug, hold mute or + (volume up), and plug back in with it held '
-                + 'until the ring changes, then Reconnect. Which button depends on '
-                + 'your amonet version — R0rt1z2\'s XDA thread has it.'
+              ? `${_twrpRoute(provBoard)} Then Reconnect.`
               : 'Reboot the device to Android and Reconnect.'));
       }
       if (isEmos) switch (STEPS[stepIdx].id) {
@@ -9337,7 +9352,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {restored && (
               <div style={{ margin: '6px 0 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--ok)', lineHeight: 1.7 }}>
-                  Device restored. Reboot it from TWRP (Reboot → System), then start the wizard again.
+                  Device restored. Unplug it and plug it back in without holding a button, and it starts the software it had before this run.
                 </div>
                 <div><Pill accent onClick={onClose}>Close</Pill></div>
               </div>
@@ -9582,26 +9597,32 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 <div className="em-label" style={{ marginBottom: 6 }}>The ring</div>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)', lineHeight: 1.7 }}>
                   <div><strong>Blue arc growing</strong> — booting.</div>
-                  <div><strong>Two blue segments throbbing at the bottom</strong> — booted, waiting for WiFi (next step).</div>
+                  <div><strong>Two blue segments throbbing at the bottom</strong> — booted, waiting for WiFi (next step). They turn red after two minutes without WiFi. That is normal here: carry on.</div>
                   <div><strong style={{ color: 'var(--ok)' }}>Filling to the top, then white</strong> — on the network. Done.</div>
                   <div><strong style={{ color: 'var(--warn)' }}>Solid amber</strong> — restoring its last good image. Leave it.</div>
-                  <div><strong style={{ color: 'var(--warn)' }}>Red, stopped</strong> — a boot stage failed. Recoverable, below.</div>
+                  <div><strong style={{ color: 'var(--warn)' }}>One red segment partway round, not moving</strong> — a boot stage failed. Recoverable, below.</div>
                   <div><strong style={{ color: 'var(--error)' }}>One segment orbiting a full blue ring for over a minute</strong> — emOS never started. Needs you, below.</div>
                 </div>
                 {/* Kept whatever it costs in length: it asks somebody to act
                     on their own hardware, and the wrong reaction (power
                     cycling) is what makes a recoverable Echo unrecoverable. */}
                 <p style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)', lineHeight: 1.7, margin: '10px 0 0' }}>
-                  <strong>Only two of those need you</strong> — <strong>red, stopped</strong>, or{' '}
-                  <strong>one segment orbiting a full blue ring for more than a minute</strong>.
-                  Anything else means emOS is still starting, so leave it to finish;
-                  power cycling a recoverable Echo is what turns it into a
-                  case-opening job. For either of the two: unplug it, hold{' '}
-                  <strong>mute</strong> or <strong>+</strong> (<a href="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/" target="_blank"
-                  rel="noreferrer">which one depends on your amonet version</a>) and plug it
-                  back in to reach TWRP, reconnect here and use{' '}
-                  <strong>Restore escrowed boot image</strong>. About ten seconds, and /data
-                  is untouched.
+                  <strong>Only two of those need you</strong> — <strong>one red segment
+                  partway round, not moving</strong>, or <strong>one segment orbiting a
+                  full blue ring for more than a minute</strong>. Anything else means emOS
+                  is still starting, so leave it to finish; power cycling a recoverable
+                  Echo is what turns it into a case-opening job.{' '}
+                  {provBoard === 'radar' || provBoard === 'donut' ? (<>
+                    For either of the two, leave it plugged in and ask on
+                    our <a href="https://discord.gg/Bb5GfuV7Sa" target="_blank" rel="noreferrer">Discord</a>.
+                  </>) : (<>
+                    For either of the two, on an Echo Dot 2nd gen: unplug it, hold{' '}
+                    <strong>+</strong> after firebreak's default unlock
+                    or <strong>mute</strong> after <strong>unlock fireos5</strong>, and plug
+                    it back in with the button held until the ring changes. Reconnect here
+                    and use <strong>Restore escrowed boot image</strong>. About ten seconds,
+                    and /data is untouched.
+                  </>)}
                 </p>
               </div>
             )}
