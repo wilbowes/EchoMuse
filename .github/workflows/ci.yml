@@ -197,6 +197,8 @@ jobs:
           node controller/tests/wifi_ssid.test.mjs
           node controller/tests/wake_sensitivity.test.mjs
           node controller/tests/wake_slots.test.mjs
+          node controller/tests/pickup_preset.test.mjs
+          node controller/tests/config_copy.test.mjs
           node controller/tests/login_lcd.test.mjs
           node controller/tests/oidc_login.test.mjs
           node controller/tests/delete_ha_warning.test.mjs

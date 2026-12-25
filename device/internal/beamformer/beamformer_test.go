@@ -210,6 +210,27 @@ func TestWakeMicSelectsUnlockedChannel(t *testing.T) {
 	}
 }
 
+// The dashboard's Pickup pictures light the microphone each preset uses: Front
+// sends 180 (6 o'clock) and Rear 0. On seven mics both fall between two, and
+// the first wins. config_copy.test.mjs holds the pictures to the same pairs.
+func TestFrontAndRearMicrophones(t *testing.T) {
+	donut := board.MicArray{Channels: 4, Centre: -1, EchoRef: -1,
+		Perimeter: []board.Mic{{Ch: 1, Angle: 90}, {Ch: 2, Angle: 180}, {Ch: 3, Angle: 270}, {Ch: 0, Angle: 0}}}
+	for _, c := range []struct {
+		name        string
+		mics        board.MicArray
+		front, rear int // MK numbers
+	}{{"biscuit", biscuit, 4, 1}, {"donut", donut, 2, 4}} {
+		b := New(c.mics)
+		if got := b.nearestDirection(180) + 1; got != c.front {
+			t.Errorf("%s: Front uses MK%d, want MK%d", c.name, got, c.front)
+		}
+		if got := b.nearestDirection(0) + 1; got != c.rear {
+			t.Errorf("%s: Rear uses MK%d, want MK%d", c.name, got, c.rear)
+		}
+	}
+}
+
 // MicChannels hands the canceller every microphone, in channel order, at the
 // mic gain, and the entry for the microphone in use IS what Process returned
 // (#814). OutputChannel must name that microphone in every state, or the
