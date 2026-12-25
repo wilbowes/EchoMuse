@@ -10,14 +10,12 @@ import (
 )
 
 const (
-	// offlineFor is how long an Echo is without a network before it offers.
-	// Longer than a router takes to restart, or an access point to update.
-	offlineFor = 5 * time.Minute
+	// openFor is how long one hold of the button offers for: time to find a
+	// phone and open the app.
+	openFor = 10 * time.Minute
 	// backFor is how long a network has to be back before the offer ends, so
 	// a flapping one does not take it away from somebody using it.
 	backFor = 10 * time.Second
-	// retryAfter is the wait after the Bluetooth chip refused.
-	retryAfter = time.Minute
 )
 
 // Ring is what the ring says about setup while the Echo has no controller.
@@ -29,7 +27,9 @@ const (
 	RingOpen         // pressed: it will take a network, or is joining one
 )
 
-// Setup decides when to offer.
+// Setup offers when somebody asks it to, by holding the button on an Echo with
+// no network. Never by itself: a router that dies would have every Echo in the
+// house offering at once (Wil, 2026-12-25).
 type Setup struct {
 	// Online reports whether the Echo is on a network, Configured whether it
 	// was ever given one. A new Echo is the wizard's, not ours.
@@ -43,29 +43,44 @@ type Setup struct {
 	mu      sync.Mutex
 	current *Offer
 
-	offline time.Time // since when; zero while online
-	online  time.Time // since when; zero while offline
-	notTill time.Time
+	asked  time.Time // the last hold; the zero time once it is used up
+	online time.Time // since when; zero while offline
 }
 
-// step takes one look at the network and says whether to start or stop
-// offering. active and st describe the offer that is up, if one is.
+// Ask is the button held. It says whether it was for us: an Echo that is on a
+// network, or was never given one, has nothing to offer.
+func (s *Setup) Ask() bool {
+	if s.Online() || !s.Configured() {
+		return false
+	}
+	s.mu.Lock()
+	s.asked = time.Now()
+	s.mu.Unlock()
+	return true
+}
+
+// step takes one look and says whether to start or stop offering. active and
+// st describe the offer that is up, if one is.
 func (s *Setup) step(now time.Time, active bool, st improv.State) (start, stop bool) {
+	s.mu.Lock()
+	open := !s.asked.IsZero() && now.Sub(s.asked) < openFor
+	s.mu.Unlock()
 	if s.Online() {
-		s.offline = time.Time{}
 		if s.online.IsZero() {
 			s.online = now
 		}
-		// A network that arrived through the offer is not a reason to end
-		// it: the phone has still to read the answer.
-		busy := st == improv.Provisioning || st == improv.Provisioned
-		return false, active && !busy && now.Sub(s.online) >= backFor
+	} else {
+		s.online = time.Time{}
 	}
-	s.online = time.Time{}
-	if s.offline.IsZero() {
-		s.offline = now
+	if !active {
+		return open && s.online.IsZero(), false
 	}
-	return !active && now.Sub(s.offline) >= offlineFor && !now.Before(s.notTill) && s.Configured(), false
+	// A network that arrived through the offer is not a reason to end it:
+	// the phone has still to read the answer.
+	if st == improv.Provisioning || st == improv.Provisioned {
+		return false, false
+	}
+	return false, !open || !s.online.IsZero() && now.Sub(s.online) >= backFor
 }
 
 // Run watches until ctx ends.
@@ -90,15 +105,13 @@ func (s *Setup) Run(ctx context.Context) {
 			s.Radio(false)
 			if err != nil {
 				log.Printf("[setup] Bluetooth setup stopped: %v", err)
-				s.notTill = time.Now().Add(retryAfter)
 			} else {
 				log.Println("[setup] Bluetooth setup closed")
 			}
-			// Whatever ended it, the wait starts over.
-			s.offline = time.Time{}
-			if err != nil {
-				s.offline = time.Now().Add(-offlineFor)
-			}
+			// However it ended, the next one needs another hold.
+			s.mu.Lock()
+			s.asked = time.Time{}
+			s.mu.Unlock()
 		case now := <-tick.C:
 			var st improv.State
 			if o := s.get(); o != nil {
@@ -106,11 +119,11 @@ func (s *Setup) Run(ctx context.Context) {
 			}
 			start, stop := s.step(now, done != nil, st)
 			if stop {
-				log.Println("[setup] the network is back")
+				log.Println("[setup] closing: the network is back, or time is up")
 				cancel()
 			}
 			if start {
-				log.Printf("[setup] no network for %s: offering WiFi setup over Bluetooth", offlineFor)
+				log.Printf("[setup] button held with no network: offering WiFi setup over Bluetooth for %s", openFor)
 				s.Radio(true)
 				o := s.Offer()
 				octx, stopOffer := context.WithCancel(ctx)

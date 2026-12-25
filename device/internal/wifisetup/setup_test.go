@@ -16,54 +16,59 @@ func watch(n *net) *Setup {
 	return &Setup{Online: func() bool { return n.online }, Configured: func() bool { return n.configured }}
 }
 
-func TestOffersOnlyAfterFiveMinutesOffline(t *testing.T) {
-	n := &net{configured: true}
-	s := watch(n)
-	for d := time.Duration(0); d < offlineFor; d += time.Second {
-		if start, _ := s.step(t0.Add(d), false, 0); start {
-			t.Fatalf("offered after %s", d)
+func TestNeverOffersUnasked(t *testing.T) {
+	s := watch(&net{configured: true})
+	if start, _ := s.step(t0, false, 0); start {
+		t.Fatal("offered at once")
+	}
+	if start, _ := s.step(t0.Add(24*time.Hour), false, 0); start {
+		t.Fatal("offered after a day with no network")
+	}
+}
+
+func TestAHoldOffersUntilTimeIsUp(t *testing.T) {
+	s := watch(&net{configured: true})
+	if !s.Ask() {
+		t.Fatal("did not take the hold")
+	}
+	now := s.asked
+	if start, _ := s.step(now, false, 0); !start {
+		t.Fatal("did not offer")
+	}
+	if _, stop := s.step(now.Add(openFor-1), true, improv.AuthorizationRequired); stop {
+		t.Fatal("closed early")
+	}
+	if _, stop := s.step(now.Add(openFor), true, improv.Provisioning); stop {
+		t.Fatal("closed while joining")
+	}
+	if _, stop := s.step(now.Add(openFor), true, improv.Authorized); !stop {
+		t.Fatal("never closed")
+	}
+}
+
+func TestAHoldIsNotOursOnANetworkOrOnANewEcho(t *testing.T) {
+	for _, n := range []*net{{online: true, configured: true}, {}} {
+		if s := watch(n); s.Ask() || !s.asked.IsZero() {
+			t.Errorf("%+v: took the hold", *n)
 		}
-	}
-	if start, _ := s.step(t0.Add(offlineFor), false, 0); !start {
-		t.Fatal("never offered")
-	}
-}
-
-func TestARouterRestartStartsTheWaitOver(t *testing.T) {
-	n := &net{configured: true}
-	s := watch(n)
-	s.step(t0, false, 0)
-	n.online = true
-	s.step(t0.Add(4*time.Minute), false, 0)
-	n.online = false
-	s.step(t0.Add(4*time.Minute+time.Second), false, 0)
-	if start, _ := s.step(t0.Add(offlineFor+time.Minute), false, 0); start {
-		t.Fatal("counted the time before the network came back")
-	}
-}
-
-func TestANewEchoIsLeftToTheWizard(t *testing.T) {
-	s := watch(&net{})
-	s.step(t0, false, 0)
-	if start, _ := s.step(t0.Add(time.Hour), false, 0); start {
-		t.Fatal("offered on an Echo that never had a network")
 	}
 }
 
 func TestTheOldNetworkComingBackEndsTheOffer(t *testing.T) {
 	n := &net{configured: true}
 	s := watch(n)
-	s.step(t0, true, improv.AuthorizationRequired)
+	s.Ask()
+	now := s.asked
 	n.online = true
-	if _, stop := s.step(t0.Add(time.Second), true, improv.Authorized); stop {
+	if _, stop := s.step(now.Add(time.Second), true, improv.Authorized); stop {
 		t.Fatal("ended on the first sight of it")
 	}
-	if _, stop := s.step(t0.Add(time.Second+backFor), true, improv.Authorized); !stop {
+	if _, stop := s.step(now.Add(time.Second+backFor), true, improv.Authorized); !stop {
 		t.Fatal("did not end")
 	}
 	// The network the phone just gave it is not the old one coming back.
 	for _, st := range []improv.State{improv.Provisioning, improv.Provisioned} {
-		if _, stop := s.step(t0.Add(time.Hour), true, st); stop {
+		if _, stop := s.step(now.Add(time.Minute), true, st); stop {
 			t.Fatalf("state %d: ended before the phone had its answer", st)
 		}
 	}
@@ -97,7 +102,7 @@ func TestTheRadioGoesBack(t *testing.T) {
 	defer cancel()
 	events := make(chan string, 8)
 	s := watch(&net{configured: true})
-	s.offline = time.Now().Add(-offlineFor)
+	s.Ask()
 	s.Radio = func(take bool) {
 		if take {
 			events <- "take"
@@ -120,7 +125,7 @@ func TestTheRadioGoesBack(t *testing.T) {
 	}
 	select {
 	case e := <-events:
-		t.Fatalf("%s straight after a failure", e)
+		t.Fatalf("%s with no second hold", e)
 	case <-time.After(1500 * time.Millisecond):
 	}
 }

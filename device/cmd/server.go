@@ -402,12 +402,18 @@ func main() {
 		}
 	}()
 
-	// A 7 s hold of the action button asks to pair, unless the Echo is on
-	// the encrypted link (client/pairing.go, #841). The white flash says the
-	// hold registered: on a connected device nothing else changes on the
-	// ring until an admin approves.
-	pairHold := client.NewPairHold(controlClient.PairingNeeded, func() {
+	// A 7 s hold of the action button asks for whatever stands between this
+	// Echo and a controller: a network when it has none (internal/wifisetup),
+	// else pairing, unless it is on the encrypted link (client/pairing.go,
+	// #841). The white flash says the hold registered: on a connected device
+	// nothing else changes on the ring until an admin approves.
+	pairHold := client.NewPairHold(func() bool {
+		return controlClient.PairingNeeded() || !wifi.Online()
+	}, func() {
 		s.Flash(150, 150, 150, 400*time.Millisecond)
+		if wifiSetup.Ask() {
+			return
+		}
 		controlClient.StartPairing()
 	})
 
