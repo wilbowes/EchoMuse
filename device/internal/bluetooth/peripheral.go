@@ -111,6 +111,7 @@ func AdvStructure(typ byte, data []byte) []byte {
 
 // RunHCI opens the chip and serves until ctx ends. Nothing else may own it.
 func (p *Peripheral) RunHCI(ctx context.Context) error {
+	ensureBluedroidDisabled()
 	f, err := openHCI()
 	if err != nil {
 		return fmt.Errorf("open %s: %w", devPath(), err)
@@ -132,8 +133,14 @@ func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
 		}
 	}
 	p.aclLen, p.credits = readACLBuffers(h)
-	random := false
-	if len(p.OwnAddr) == 6 {
+	random, factory := false, false
+	if want := factoryBdAddr(); want != nil {
+		if _, err := h.Cmd(opMTKWriteBdAddr, bdAddrParams(want)); err == nil {
+			cc, err := h.Cmd(opReadBdAddr, nil)
+			factory = err == nil && formatBdAddr(cc.params) == formatBdAddr(bdAddrParams(want))
+		}
+	}
+	if !factory && len(p.OwnAddr) == 6 {
 		if _, err := h.Cmd(opLESetRandomAddr, p.OwnAddr); err != nil {
 			p.Logf("random address refused, using the public one: %v", err)
 		} else {

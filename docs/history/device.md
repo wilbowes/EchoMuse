@@ -1834,6 +1834,30 @@ The plane is chosen **per batch** in `cmd/server.go`, not once at
 registration: the control connection can drop and re-register against a
 different controller without the scanner callback being rebuilt.
 
+### New WiFi over Bluetooth, for an Echo that lost its own (2026-12-25)
+
+- **The Echo as a peripheral works on the MT6625/27** (15LE, emOS 32-bit, HA's
+  iOS app, `ble_probe -improv`): found, a network received, "unable to
+  connect" and success both shown by the app. Improv needs a plain ATT server
+  and 31 bytes of advertisement; nothing of BlueZ.
+- **Across the house it did not work**: 52 links in under two minutes, none
+  carrying a packet (37 ended 0x3E, 15 0x08). Close to, it did. Not pursued:
+  whoever sets an Echo up stands next to it (Wil). Unexplained: on one link
+  the Echo read the phone at -59 dBm for a second and at about -97 from then
+  on, how far away is not recorded.
+- **An iPhone picks a 720 ms supervision timeout** and lost the link in the
+  second its network arrived, coming back two minutes later to read the
+  outcome. So the outcome outlives the link, and the Echo asks for 6 s once a
+  link works, which iOS granted; that link held 2.5 minutes at -90 to -107.
+- **The error goes out before the state** on a failed join: the iOS app sends
+  its network again the moment it reads Authorized.
+- **iOS keeps the first name it saw for an address**, so an Echo's name must
+  not change with its state. HA lists one Echo twice: its server's scan by
+  address, the phone's own by name.
+- **Improv is cleartext.** Neither the iOS, Android, browser nor Python client
+  has pairing code of its own; whether they cope with an attribute that
+  demands encryption is untested.
+
 ### Each Echo's own Bluetooth address (#1136, 2026-11-07)
 
 Amazon writes each Echo's address into idme and its own stack loads it after

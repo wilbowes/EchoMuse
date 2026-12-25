@@ -39,6 +39,7 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/wakeword"
 	"github.com/wilbowes/EchoMuse/internal/wakeword/shadow"
 	"github.com/wilbowes/EchoMuse/internal/wifi"
+	"github.com/wilbowes/EchoMuse/internal/wifisetup"
 	"github.com/wilbowes/EchoMuse/pkg/board"
 	pkgbuttons "github.com/wilbowes/EchoMuse/pkg/buttons"
 	"github.com/wilbowes/EchoMuse/pkg/led"
@@ -365,6 +366,15 @@ func main() {
 	})
 	applyBleConfig(bleScanner, bleBridge)
 
+	// An Echo that has lost its network takes a new one from a phone, over
+	// Bluetooth (internal/wifisetup).
+	hardware := "unknown board"
+	if layout.Board != nil {
+		hardware = layout.Board.ID
+	}
+	wifiSetup := newWifiSetup(deviceID, client.Version, hardware, s, bleScanner, bleBridge)
+	go wifiSetup.Run(ctx)
+
 	// The BLE scan costs this device's WiFi dearly (see Scanner.Yield), so it
 	// stops whenever the link carries something that cannot wait: the user's
 	// words going up (a button turn, or a private-listening session), a reply
@@ -409,6 +419,11 @@ func main() {
 		// forwarded, so it does not also reach HA as a long press.
 		if event.ClickType == pkgbuttons.DotClick && pairHold.Event(event.Down) {
 			log.Println("[cmd] action button release ended a pairing hold — not forwarded")
+			return
+		}
+		// The press that lets a phone in, on an Echo with no network. On the
+		// release, so a pairing hold is not also taken for one.
+		if event.ClickType == pkgbuttons.DotClick && !event.Down && wifiSetup.Press() {
 			return
 		}
 		// Inert without a controller session: the dot cannot start a turn
@@ -518,7 +533,7 @@ func main() {
 		// are swallowed by the mute suppression on a muted device.
 		s.SetLinkDown(true)
 		sendspinLinkDown(pcmSpeaker)
-		go pulseOrange(pulseCtx, s)
+		go pulseOrange(pulseCtx, s, wifiSetup.Ring)
 	})
 
 	// Pending approval — slow white pulse
@@ -1714,7 +1729,9 @@ func syncListenState(dc *client.DataClient, cc *client.ControlClient, force bool
 
 func applyBleConfig(scanner *bluetooth.Scanner, bridge *bluetooth.Bridge) {
 	snap := config.Get().Snapshot()
-	proxy := snap.BleProxyEnabled != nil && *snap.BleProxyEnabled
+	bleOwner.mu.Lock()
+	defer bleOwner.mu.Unlock()
+	proxy := snap.BleProxyEnabled != nil && *snap.BleProxyEnabled && !bleOwner.setup
 	scanner.SetEnabled(proxy)
 	sendspinProxy(scanner.Enabled())
 	// Connections live inside the scan session, so they need the proxy on.
@@ -1747,7 +1764,10 @@ func pulsePhase(start time.Time, period time.Duration) float64 {
 // Started ONCE per disconnection, not once per reconnect attempt — see
 // pulseKind at the OnDisconnected call site. Cancelling and relaunching this
 // resets the phase to mid-brightness, which is visible as a stutter.
-func pulseOrange(ctx context.Context, s *server.Server) {
+//
+// While the Echo offers WiFi setup, that is what the ring shows instead: it is
+// a step on from "no controller", and the one its owner can act on.
+func pulseOrange(ctx context.Context, s *server.Server, setup func() wifisetup.Ring) {
 	const (
 		minBr  = 0.05
 		maxBr  = 0.6
@@ -1762,6 +1782,10 @@ func pulseOrange(ctx context.Context, s *server.Server) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if leds := setupRing(setup(), start); leds != nil {
+				s.SetLEDs(leds, nil)
+				continue
+			}
 			t := pulsePhase(start, period)
 			br := minBr + (maxBr-minBr)*(0.5+0.5*math.Sin(2*math.Pi*t))
 			s.SetLEDs(allLEDs(uint8(255*br), uint8(40*br), 0), nil)
