@@ -252,6 +252,7 @@ class SessionRouter:
         self.active: int | None = None
         self._pending: dict[int, _Pending] = {}
         self._closed: list[int] = []
+        self._ended: list[int] = []   # those of _closed that really ended
         self.dropped = 0          # frames discarded: closed or expired
 
     def frame(self, session: int, pcm: bytes, now: float) -> list[bytes]:
@@ -276,8 +277,16 @@ class SessionRouter:
 
         Any previously active session is closed: the Echo has moved on, so
         its stragglers belong to nobody.
+
+        A session that has ended stays ended. The Echo can close one while its
+        wake is still being arbitrated, and it never reuses the number, so
+        making it active again only pointed the turn at audio that had stopped.
+        One whose early frames merely expired here may still be live on the
+        Echo, and does open.
         """
         self._expire(now)
+        if self.has_ended(session):
+            return []
         if self.active is not None and self.active != session:
             self._remember_closed(self.active)
         self.active = session
@@ -295,7 +304,13 @@ class SessionRouter:
         if p:
             self.dropped += len(p.frames)
         self._remember_closed(target)
+        self._ended = [*self._ended, target][-CLOSED_MEMORY:]
         return target
+
+    def has_ended(self, session: int) -> bool:
+        """True if `session` was closed, here or on the Echo; unlike
+        `is_closed`, not for one whose waiting frames only expired."""
+        return session in self._ended
 
     def is_closed(self, session: int) -> bool:
         """True if `session` has ended, here or on the Echo."""
