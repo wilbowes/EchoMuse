@@ -16,6 +16,7 @@
 // time.
 
 import { readFileSync } from "fs";
+import { createHash } from "crypto";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 
@@ -35,6 +36,7 @@ function liftFunction(name) {
 
 const classifyBootSlots = eval(`(${liftFunction("classifyBootSlots")})`);
 const chooseBootSlots = eval(`(${liftFunction("chooseBootSlots")})`);
+const bootImageIntact = eval(`(async ${liftFunction("bootImageIntact")})`);
 
 let fails = 0;
 function check(what, cond) {
@@ -142,6 +144,101 @@ const ALL = ["stock", "ours", "empty", "weird"];
     if (r.donor === "b" && r.donorDev !== "/dev/block/mmcblk0p11") { console.log(`FAIL  donorDev ${a}/${b}`); fails++; }
   }
   check("the copy never lands on the target, and a stock B is never overwritten", true);
+}
+
+// ── a slot with a good header and a cut-short body ───────────────────────────
+//
+// A write puts the header down first, so a copy to slot B that lost power, or
+// failed its read-back twice, still says ANDROID! with a stock cmdline. It read
+// as the kept stock image, and the next run overwrote slot A.
+//
+// The image is built here from the AOSP mkbootimg layout, not from
+// bootImageIntact's own arithmetic: SHA-1(kernel, len, ramdisk, len, second,
+// len), 20 bytes at offset 576 in a 32-byte field.
+function stockImage({ page = 2048, kernel = 300001, ramdisk = 120007, second = 0,
+                      cmdline = "bootopt=64S3,32N2,64N2", tail = 256 } = {}) {
+  const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+  const fill = (n, k) => Buffer.from(Array.from({ length: n }, (_, i) => (i * k + (i >> 8)) & 255 | 1));
+  const pad = b => Buffer.concat([b, Buffer.alloc((page - b.length % page) % page)]);
+  const parts = [fill(kernel, 7), fill(ramdisk, 13), fill(second, 29)];
+  const h = createHash("sha1");
+  for (const p of parts) { h.update(p); h.update(u32(p.length)); }
+  const hdr = Buffer.alloc(page);
+  hdr.write("ANDROID!", 0);
+  hdr.writeUInt32LE(kernel, 8); hdr.writeUInt32LE(ramdisk, 16); hdr.writeUInt32LE(second, 24);
+  hdr.writeUInt32LE(page, 36);
+  hdr.write(cmdline, 64);
+  h.digest().copy(hdr, 576);
+  const body = Buffer.concat([hdr, ...parts.map(pad), fill(tail, 3)]);
+  return new Uint8Array(Buffer.concat([body, Buffer.alloc(1048576 - body.length)]));
+}
+{
+  const good = stockImage();
+  check("a complete stock image is intact", await bootImageIntact(good));
+  check("...at a 4096-byte page, and with a second image",
+        await bootImageIntact(stockImage({ page: 4096, second: 5000 })));
+  check("...in a view that does not start at byte 0 of its buffer", await (() => {
+    const w = new Uint8Array(good.length + 17); w.set(good, 17);
+    return bootImageIntact(w.subarray(17));
+  })());
+  const patched = good.slice();
+  patched.set(Buffer.from(" androidboot.selinux=permissive"), 64 + 23);
+  check("our permissive cmdline does not break it: the id does not cover it",
+        await bootImageIntact(patched));
+
+  // Cut at the start, inside each part and one byte short, over zeros and over
+  // what an earlier, different image left there.
+  const other = stockImage({ kernel: 290000, ramdisk: 130000 });
+  const end = 2048 + Math.ceil(300001 / 2048) * 2048 + 120007;
+  let trusted = [];
+  for (const cut of [2048, 4096, 150000, 303104, 400000, end - 1]) {
+    for (const under of [new Uint8Array(good.length), other]) {
+      const half = under.slice(); half.set(good.subarray(0, cut));
+      if (await bootImageIntact(half)) trusted.push(cut);
+    }
+  }
+  check(`a copy cut short anywhere is not intact ${trusted}`, trusted.length === 0);
+
+  const noId = good.slice(); noId.fill(0, 576, 608);
+  check("an empty id proves nothing", !(await bootImageIntact(noId)));
+  const huge = good.slice(); new DataView(huge.buffer).setUint32(8, 0xfffffff0, true);
+  check("a size past the end of the slot is not intact", !(await bootImageIntact(huge)));
+  check("a truncated read is not intact", !(await bootImageIntact(good.subarray(0, 600))));
+  check("nothing read is not intact", !(await bootImageIntact(null)));
+}
+{
+  const r = chooseBootSlots(classifyBootSlots(probe("stock", "partial")), "_a");
+  check("stock/partial -> copy A over B again before writing A",
+        r.ok && r.donor === "a" && r.preserveDev === "/dev/block/mmcblk0p11"
+        && /incomplete copy/.test(r.reason));
+  const r2 = chooseBootSlots(classifyBootSlots(probe("partial", "stock")), "_a");
+  check("partial/stock -> build from B, never from the cut-short A",
+        r2.ok && r2.donor === "b" && r2.preserveDev === "");
+  for (const [a, b, slot] of [["ours", "partial", "B"], ["partial", "empty", "A"],
+                              ["partial", "partial", "A and slot B"]]) {
+    const x = chooseBootSlots(classifyBootSlots(probe(a, b)), "_a");
+    check(`${a}/${b} refuses and names slot ${slot}`,
+          !x.ok && x.reason.includes(`slot ${slot} is incomplete`));
+  }
+}
+{
+  // The wiring: every slot is proven BEFORE the plan is made, and the bytes
+  // escrowed are the bytes proven.
+  const esc = liftFunction("runEscrowBoot");
+  const proof = esc.indexOf("await bootImageIntact(bytes)");
+  check("the slots are proven before the plan is chosen",
+        proof > 0 && esc.indexOf("slots[x].state = 'partial'") > proof
+        && esc.indexOf("chooseBootSlots(slots") > esc.indexOf("slots[x].state = 'partial'"));
+  check("the escrow is the proven copy", esc.includes("held[plan.donor]"));
+}
+{
+  // Cancelling a boot write only hides it: the write carries on.
+  check("Cancel step is not offered while the boot partition is written",
+        /\{running && !bootWrite && \([\s\S]{0,200}Cancel step/.test(src)
+        && (src.match(/>Cancel step</g) || []).length === 1);
+  const bw = src.slice(src.indexOf("const bootWrite ="), src.indexOf(";", src.indexOf("const bootWrite =")));
+  check("...in the flash, the FireOS patch, Magisk and a restore",
+        ["restoring", "'flash_emos'", "'patch_boot'", "'install_magisk'"].every(x => bw.includes(x)));
 }
 
 // ── the flash and escrow use the plan ────────────────────────────────────────
