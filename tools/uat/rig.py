@@ -41,6 +41,8 @@ STATE = Path(os.environ.get("UAT_STATE", Path.home() / ".echomuse-uat"))
 CONTAINER = "em-uat"
 BROWSER = "em-uat-browser"
 PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright/python:v1.49.1-noble"
+# The site's custom wake models (*.onnx), installed by `up`. Never in the repo.
+MODELS = Path(os.environ.get("UAT_WAKE_MODELS", STATE / "models"))
 HOST_IP = os.environ.get("UAT_HOST_IP", "")  # the rig host's LAN address; required
 PORT, TLS_PORT, API_PORT = 8767, 8770, 8778
 API = f"http://127.0.0.1:{API_PORT}"
@@ -192,6 +194,24 @@ def _hex(text: str) -> str:
 
 # ─── Commands ────────────────────────────────────────────────────────────────
 
+def upload_models() -> list[str]:
+    """Install every .onnx in UAT_WAKE_MODELS on the controller just started,
+    which has an empty model folder; the baseline's wake word is one of them."""
+    done = []
+    for f in sorted(MODELS.glob("*.onnx")):
+        edge = os.urandom(12).hex()
+        body = (f'--{edge}\r\nContent-Disposition: form-data; name="model"; '
+                f'filename="{f.name}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+                ).encode() + f.read_bytes() + f"\r\n--{edge}--\r\n".encode()
+        req = urllib.request.Request(
+            API + "/api/oww_models/upload", method="POST", data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={edge}",
+                     "Authorization": f"Bearer {_state()['token']}"})
+        urllib.request.urlopen(req, timeout=60).read()
+        done.append(f.name)
+    return done
+
+
 def _host_ip() -> str:
     if not HOST_IP:
         sys.exit("rig: set UAT_HOST_IP to this host's LAN address")
@@ -221,6 +241,7 @@ def up(image: str) -> None:
     res = api("POST", "/api/setup",
               {"token": one_time, "username": "uat", "password": password}, token="")
     _save_state(image=image, username="uat", password=password, token=res["token"])
+    print(f"wake models: {', '.join(upload_models()) or 'none in ' + str(MODELS)}")
     import baseline
     baseline.apply(api)
     print(f"controller up: {image}, dashboard {API}, admin 'uat' (password in {STATE}), "
