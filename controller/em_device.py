@@ -941,8 +941,19 @@ class Device:
 
     async def mic_start_turn(self):
         """Start mic for a voice turn — signals device to lock the best directional mic."""
+        await self._start_locked_mic()
+
+    async def mic_start_follow_up(self, seconds: int) -> int | None:
+        """Return the negotiated window, or None for legacy turn defaults."""
+        if "no_speech_timeout_s" not in (self.capabilities or []):
+            await self.mic_start_turn()
+            return None
+        await self._start_locked_mic(no_speech_timeout_s=seconds)
+        return seconds
+
+    async def _start_locked_mic(self, **options):
         self.mic_gated = True
-        await self.send_control({"type": "mic_start", "lock_mic": True})
+        await self.send_control({"type": "mic_start", "lock_mic": True, **options})
 
     async def mic_stop(self):
         await self.send_control({"type": "mic_stop"})
