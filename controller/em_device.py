@@ -10,7 +10,6 @@ import asyncio
 import collections
 import json
 import logging
-import os
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
