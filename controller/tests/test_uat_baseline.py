@@ -3,6 +3,8 @@ short, reasoned list of exceptions, with every Echo following the fleet."""
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 import em_db
 from em_config_sections import STATE_KEYS
 
@@ -38,10 +40,13 @@ def test_hash_follows_the_defaults():
 class FakeController:
     def __init__(self, fleet, devices):
         self.fleet, self.devices, self.posts = dict(fleet), devices, []
+        self.models = [{"path": SPEC["exceptions"]["owwModel"]["value"]}]
 
     def __call__(self, method, path, body=None):
         if method == "POST":
             self.posts.append((path, body))
+        if path == "/api/oww_models":
+            return {"models": self.models}
         if path == "/api/devices":
             return [{"device_id": d, "connected": True} for d in self.devices]
         if path == "/api/global/config":
@@ -87,4 +92,24 @@ def test_apply_writes_nothing_at_baseline():
     baseline.apply(api)
     api.posts.clear()
     baseline.apply(api)
+    assert api.posts == []
+
+
+def test_the_wake_model_is_found_where_this_controller_keeps_it():
+    """The add-on's path resolved to nothing on the rig, so its turns ran on
+    whatever copy each Echo already had."""
+    api = _drifted()
+    name = Path(SPEC["exceptions"]["owwModel"]["value"]).name
+    api.models = [{"path": "/app/data/oww_models/other.onnx"},
+                  {"path": f"/app/data/oww_models/{name}"}]
+    baseline.apply(api)
+    assert api.fleet["owwModel"] == f"/app/data/oww_models/{name}"
+    assert baseline.check(api)[1] == []
+
+
+def test_a_controller_without_the_model_is_refused():
+    api = _drifted()
+    api.models = []
+    with pytest.raises(SystemExit, match="has no"):
+        baseline.apply(api)
     assert api.posts == []
