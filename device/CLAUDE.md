@@ -20,10 +20,10 @@ cd device && docker build -t echomuse-compiler compiler/
 go test ./...                                     # host, pure-Go logic only
 ```
 
-- **GoTinyAlsa stays on the fork** until upstream has its playback fix
-  (WriteFrames blocks signals around `pcm_write`, #707) — else a
-  signal-interrupted write silently drops the rest of the buffer (clicks).
-  It also carries `GetAudioStreamChunked` (fork #4, #1139). **Merge fork PRs
+- **GoTinyAlsa stays on the fork** for `GetAudioStreamChunked` (fork #4,
+  #1139), which upstream does not have. Any other base must block signals
+  around `pcm_write` in WriteFrames (#711; upstream since 2026-10-03), else a
+  signal-interrupted write silently drops the rest of the buffer (clicks). **Merge fork PRs
   with a merge commit, never squash**: the pinned commit must stay reachable
   from the fork's master.
 - **The compiler base (`compiler/Dockerfile`, NDK 21.4.7075529) is pinned by
@@ -405,8 +405,8 @@ FireOS flow while it exists, the wizard over USB/ADB.
 - **Unresolved (#117, #141): a plug degrades the whole audio subsystem.** Read
   #117 and JOURNAL 2026-08-12 first; codec, SoC and mixer state are IDENTICAL
   audible vs silent — **do not look there again**. Open: whether
-  `Ext_Speaker_Amp_Switch` gates the internal driver; only a **positive**
-  `skew` shows lost audio (healthy devices drift negative).
+  `Ext_Speaker_Amp_Switch` gates the internal driver; a **positive**
+  `skew` is lost audio, a negative one repeated audio (#1238); healthy is 0.
 - **No stereo**: the device duplicates L=R; the downmix is the controller's.
 - `tinymix` and the codec regmap (`/sys/kernel/debug/regmap/2-0018/registers`)
   exist. **Never `tinyplay` while the server runs** (wedges the device).

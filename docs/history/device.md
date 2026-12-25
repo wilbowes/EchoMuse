@@ -16,15 +16,16 @@ The Echo Dot runs FireOS 5 (API 22). Standard Go cross-compilation won't work �
 # fork, NOT upstream Binozo. It carries two GetAudioStream fixes: the
 # defer-in-loop leak (v2.9.2) and a fresh slice per read (fork PR #1, #607 —
 # one reused buffer meant queued batches were overwritten by the next read),
-# both now upstream (Binozo/GoTinyAlsa#2). It also carries a PLAYBACK fix
-# upstream does not have: WriteFrames blocks signals around pcm_write (fork
-# PR #2, #707). tinyalsa's pcm_write ignores the partial count a
+# both now upstream (Binozo/GoTinyAlsa#2). It also carries a PLAYBACK fix,
+# upstream since 2026-10-03 (Binozo/GoTinyAlsa#3): WriteFrames blocks signals around pcm_write (fork
+# PR #2, #711). tinyalsa's pcm_write ignores the partial count a
 # signal-interrupted WRITEI returns, so the rest of the buffer was silently
 # dropped — ~15 audible clicks an hour per device, on every playback path,
-# before; 0 after. Don't repoint it upstream until that one is there too.
+# before; 0 after.
 # Fork PR #4 (2026-11-08) added GetAudioStreamChunked for the donut loopback
 # (#1139), merged with a merge commit so 990b29c, the commit EchoMuse pins,
 # stays reachable from the fork's master; a squash would orphan the pin.
+# Upstream does not have that one, which is why the fork stays.
 git submodule update --init
 
 # Build the compiler Docker image (from device/)
@@ -1596,6 +1597,8 @@ Two traps for whoever picks this up:
   minutes and reached -14.8s in one uptime with `stalls=0`. That growth is
   step-shaped, so steps do not distinguish drift from overruns either. The
   field is named `skew` and says `lost`/`capture fast` for this reason.
+  **Superseded by #1238 (2026-11-20):** the surplus was stale periods read
+  twice, not a fast clock. Healthy is 0ppm, and the label now says `repeated`.
 
 **Stereo is not supported and the device end is not the blocker.** ALSA is
 already opened with two channels and `PumpPeriod` duplicates L=R; the mono

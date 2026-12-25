@@ -21,7 +21,7 @@
 //	go run ./tools/aec_replay -in C1.s24 -out out/C1 -mics 0:6,12.6:2,30:6,32:3 -per-mic
 //
 // -tail sets the software tap's length only. On the hardware reference, which
-// is all this tool uses, the canceller keeps its own 64ms.
+// is all this tool uses, the canceller keeps its own 80ms.
 //
 // There is no playback-level option: since #638 the volume is applied in
 // software before the loopback, so the reference already carries it. A
@@ -53,7 +53,7 @@ const (
 func main() {
 	in := flag.String("in", "", "raw capture (.s24)")
 	out := flag.String("out", "", "output directory")
-	tail := flag.Int("tail", 300, "speex filter tail for the software tap, ms; no effect here, the hardware reference keeps 64")
+	tail := flag.Int("tail", 300, "speex filter tail for the software tap, ms; no effect here, the hardware reference keeps 80")
 	gainDb := flag.Float64("gain", 24, "mic gain, dB (micGainDb)")
 	load := flag.String("load", "", "start from a saved echo path (aec.ExportState) instead of cold")
 	save := flag.String("save", "", "write the echo path learnt by the end of this run")
