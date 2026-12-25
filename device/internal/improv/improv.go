@@ -287,13 +287,15 @@ func (s *Service) Joined(now time.Time, ok bool, url string) {
 		return
 	}
 	if !ok {
+		// The error first: the HA iOS app sends its network again the moment
+		// it reads Authorized, so the other order costs a second try.
+		s.fail(UnableToConnect)
 		if s.gone {
 			s.setState(AuthorizationRequired)
 		} else {
 			s.authUntil = now.Add(authFor)
 			s.setState(Authorized)
 		}
-		s.fail(UnableToConnect)
 		return
 	}
 	s.setState(Provisioned)

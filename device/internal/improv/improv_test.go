@@ -109,7 +109,11 @@ func TestAFailedJoinNeedsNoSecondPress(t *testing.T) {
 	if r.State() != Provisioning {
 		t.Fatal("the timeout cut a join short")
 	}
+	r.seen = nil
 	r.Joined(late, false, "")
+	if len(r.seen) != 2 || r.seen[0] != ErrorChanged {
+		t.Fatalf("told the client %v; the error has to come first", r.seen)
+	}
 	if r.State() != Authorized || r.Error() != UnableToConnect {
 		t.Fatalf("state %d error %d", r.State(), r.Error())
 	}
