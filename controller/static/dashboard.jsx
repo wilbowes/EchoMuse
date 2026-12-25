@@ -45,6 +45,11 @@ function isIngress() {
   return document.baseURI.includes('/hassio_ingress/');
 }
 
+// The commands for the setup our docs publish, which names its compose file:
+// without -f, compose looks for docker-compose.yml and finds nothing.
+const CTRL_UPDATE_COMMAND = 'docker compose -f docker-compose.deploy.yml pull\n'
+  + 'docker compose -f docker-compose.deploy.yml up -d';
+
 // Why WebUSB is unavailable, or null when it is fine.
 //
 // The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
@@ -2327,7 +2332,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   button used to be a default-weight pill reading "Approve
                   Device", which read as an acknowledgement rather than a
                   decision — say what it does, then size it like it matters. */}
-              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--text),var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
+              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
                 <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--text2)', lineHeight: 1.5, marginBottom: 'var(--space-7)' }}>
                   Approving adds this device to your fleet: it receives the fleet
                   configuration, gets a voice satellite Home Assistant can drive,
@@ -2655,6 +2660,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 stockSoundCapable={device.connected && !!device.stockSoundCapable}
                 wakeMicCapable={!device.connected || !!device.wakeMicCapable}
                 board={device.board || ''}
+                androidBluetooth={device.baseOs !== 'emos'}
                 sendspinCapable={!device.connected || !!device.sendspinCapable}
                 sendspinPanel={device.connected && device.sendspinCapable
                   ? <SendspinPairing deviceId={device.device_id} status={device.sendspin} isAdmin={isAdmin}/>
@@ -9029,7 +9035,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     try { await c.shell('su -c reboot'); } catch {}
     await c.close();
     setAdb(null);
-    addLog('Device rebooting. It will appear in the controller dashboard within ~30s via mDNS.', 'ok');
+    addLog('Device rebooting. It will appear in the controller dashboard within ~30s.', 'ok');
   }
 
   async function runStep(stepIdx, useLatest) {
@@ -9769,8 +9775,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {isDone && (
               <div style={{ margin: '6px 0 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--ok)', lineHeight: 1.7 }}>
-                  Provisioning complete. The device has rebooted and will discover the controller via mDNS,
-                  appearing in the dashboard as a pending device within ~30s.
+                  Provisioning complete. The device has rebooted and will appear in the dashboard
+                  as a pending device within ~30s.
                 </div>
                 <div><Pill accent onClick={onClose}>Done</Pill></div>
               </div>
@@ -10310,7 +10316,10 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             wakeMicCapable = true, board = '',
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null, overrides = null }) {
+                            sshPanel = null, overrides = null,
+                            androidBluetooth = true }) {
+  // androidBluetooth defaults TRUE: the warning it shows is about something
+  // that cannot be undone, so only an Echo known to run emOS goes without it.
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -10670,7 +10679,10 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
-        chips={<ScopeChip tone="controller">Controller</ScopeChip>}
+        chips={<>
+          {onDeviceMode(config) !== 'off' && <ScopeChip tone="device">Device</ScopeChip>}
+          {onDeviceMode(config) !== 'on' && <ScopeChip tone="controller">Controller</ScopeChip>}
+        </>}
         desc="The words this Echo wakes to. It listens for them itself unless Wake word detection below says the controller does. Sensitivity sets how sure it must be; when the controller listens, near-misses are counted on the Activity tab."
         scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
@@ -10752,7 +10764,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>
               <Toggle label="Barge-in" sub={(config.aecEnabled ?? true)
                   ? 'wake word interrupts playback'
-                  : 'wake word interrupts playback — turn on Echo cancel (AEC) under 03 Microphones first'} value={config.bargeInEnabled ?? false} onChange={v => set('bargeInEnabled', v)}/>
+                  : 'wake word interrupts playback — turn on Echo cancel (AEC) under 03 Microphones first'} value={config.bargeInEnabled ?? true} onChange={v => set('bargeInEnabled', v)}/>
               <Slider label="Barge threshold" sub="wake confidence needed during playback — raise it if a response cuts itself short"
                 value={bargeTrack} min={BARGE_T_MIN} max={BARGE_T_MAX} step={BARGE_T_STEP}
                 formatValue={() => bargeT.toFixed(2)}
@@ -10876,14 +10888,14 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             <Slider label="Mic gain" sub="fixed gain on the 24-bit capture, pre-16-bit stream" value={config.micGainDb ?? 24} min={0} max={42} unit="dB" onChange={v => set('micGainDb', v)}/>
             <Slider label="Beam angle" sub="-1 = auto (onset-ratio selection)" value={config.beamAngle ?? -1} min={-1} max={359} step={1} onChange={v => set('beamAngle', v)}/>
             <Toggle label="Beamforming" sub="perimeter mic lock during turns" value={config.beamformingEnabled ?? true} onChange={v => set('beamformingEnabled', v)}/>
-            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? false} onChange={v => set('aecEnabled', v)}/>
+            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? true} onChange={v => set('aecEnabled', v)}/>
             <Toggle label="Noise suppression" sub="DTLN denoise on speech-to-text audio only — helps fans/hum, not TV speech" value={config.nsAsr ?? false} onChange={v => set('nsAsr', v)}/>
             <Slider label="AEC delay"
               sub={hwEchoRef
                 ? 'not used — this device has a hardware echo reference'
                 : 'playback write-to-ear latency compensation'}
               disabled={hwEchoRef}
-              value={config.aecDelayMs ?? 250} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
+              value={config.aecDelayMs ?? 0} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
             <Slider label="AEC tail"
               sub={hwEchoRef
                 ? 'fixed at 80ms — this device has a hardware echo reference'
@@ -11083,15 +11095,16 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         {subHeader('Speech gate')}
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-2) var(--space-10)', ...inputStyle }}>
           <Slider label="Threshold" sub="RMS above this = speech (pre-gain units)" value={config.vadThreshold ?? 0.001} min={0.0001} max={0.02} step={0.0001} onChange={v => set('vadThreshold', v)}/>
-          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 160} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
-          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 800} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
+          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 32} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
+          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 900} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
         </div>
       </Stage>
 
       {/* 06 BLUETOOTH */}
       <Stage n="06" title="Bluetooth"
         chips={<><ScopeChip tone="device">Device</ScopeChip><ScopeChip tone="controller">Controller</ScopeChip></>}
-        desc="Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant. Enabling permanently switches the Dot's Bluetooth chip away from Android's stack (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)."
+        desc={'Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant.'
+          + (androidBluetooth ? " On an Echo running FireOS 5, turning it on permanently takes the Bluetooth chip from Android (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)." : '')}
         scope={scopeEl('bluetooth')} dim={secStyle('bluetooth')}
         after={(config.bleProxyConnections ?? false) ? blePanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
@@ -12165,13 +12178,15 @@ function App() {
               }}>{ctrlRelease.notes}</pre>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
                             marginTop:'var(--space-7)', lineHeight:1.6 }}>
-                Update it yourself, from wherever your compose file lives:
+                {isIngress()
+                  ? 'Update EchoMuse in Home Assistant, as you would any other app.'
+                  : 'Update it yourself, in the folder that holds your compose file:'}
               </div>
-              <pre style={{
+              {!isIngress() && <pre style={{
                 fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--lcd-green)',
                 background:'rgba(0,0,0,0.35)', border:'1px solid rgba(0,0,0,0.5)',
                 borderRadius:'var(--radius-md)', padding:'var(--space-5) var(--space-6)', margin:'var(--space-4) 0 0', overflowX:'auto',
-              }}>docker compose pull &amp;&amp; docker compose up -d</pre>
+              }}>{CTRL_UPDATE_COMMAND}</pre>}
               {ctrlRelease.release_url && (
                 <a href={ctrlRelease.release_url} target="_blank" rel="noreferrer"
                    style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',

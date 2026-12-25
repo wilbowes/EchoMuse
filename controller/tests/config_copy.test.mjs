@@ -66,5 +66,33 @@ check("Speex denoise is disabled where it does nothing",
 check("the Advanced section does not say wake-word turns stream continuously",
       !/Wake-word turns stream continuously/.test(src));
 
+// A key missing from the config shows the shipped default, not a number of the
+// page's own: AEC and barge-in read as off, and AEC delay as 250ms. Python
+// literals, so only the plain scalars are compared.
+const db = read("controller", "em_db.py");
+const defaults = db.slice(db.indexOf("DEFAULT_DEVICE_CONFIG"));
+const form = lift("DeviceConfigForm");
+let compared = 0;
+for (const [, key, shown] of form.matchAll(/config\.(\w+) \?\? (true|false|-?[\d.]+)\b/g)) {
+  const d = (defaults.match(new RegExp(`^    "${key}":\\s*(True|False|-?[\\d.]+)`, "m")) || [])[1];
+  if (d === undefined) continue;
+  compared++;
+  const same = /^[TF]/.test(d) ? d.toLowerCase() === shown : Number(d) === Number(shown);
+  check(`${key} unset shows ${shown}, the default is ${d}`, same);
+}
+check(`fallbacks compared (${compared})`, compared >= 10);
+
+// Which side runs the wake word is a setting, so the badge follows it.
+check("02 Wake word's badge follows the detection mode",
+      /title="Wake word"\s+chips=\{<>\s+\{onDeviceMode\(config\) !== 'off' && <ScopeChip tone="device">/.test(form));
+check("the Android Bluetooth warning is dropped only for a known emOS Echo",
+      form.includes("androidBluetooth = true") && src.includes("androidBluetooth={device.baseOs !== 'emos'}"));
+
+// The update notice: the published compose file by name, and none under ingress.
+check("the Docker update command names the published compose file",
+      /CTRL_UPDATE_COMMAND = 'docker compose -f docker-compose\.deploy\.yml pull/.test(src)
+      && src.includes("{!isIngress() && <pre"));
+check("no message promises mDNS discovery", !/within ~30s via mDNS|discover the controller via mDNS/.test(src));
+
 console.log(fails ? "\nFAILED" : "\nall ok");
 process.exit(fails ? 1 : 0);
