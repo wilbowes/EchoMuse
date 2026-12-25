@@ -183,10 +183,13 @@ covers exactly when audio leaves an Echo.
   setup only.** The Echo Dot 2nd gen has a micro-USB socket, so any cable
   that carries data will do. The Echo 2nd gen and the Echo Dot 3rd gen have
   no USB socket: their USB contacts are on the circuit board, and you reach
-  them by soldering on a cable or using a dock with spring pins. The wizard
-  talks to the Echo over USB from the browser,
-  and only Chrome and Edge can do that. Phones and tablets can't run the
-  wizard.
+  them by soldering on a cable or using a dock with spring pins. clabs shares
+  3D-printable docks for
+  [the Echo 2nd gen](https://makerworld.com/models/3403080) and
+  [the Echo Dot 3rd gen](https://makerworld.com/models/3394784).
+
+  The wizard talks to the Echo over USB from the browser, and only Chrome and
+  Edge can do that. Phones and tablets can't run the wizard.
 
 ### Unlocking comes first
 
