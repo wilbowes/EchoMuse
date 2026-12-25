@@ -1671,16 +1671,15 @@ def test_an_announcement_clears_the_cancel_flag_before_playing():
     An announcement is a new action; nothing that set the flag earlier has any
     claim on it.
     """
-    src = (CONTROLLER / "em_controller.py").read_text()
-    fn = re.search(r"async def _standalone_play\(.*?\n(?=        async def )",
-                   src, re.S)
-    assert fn, "_standalone_play not found"
+    src = (CONTROLLER / "em_playback.py").read_text()
+    fn = re.search(r"async def play_standalone\(.*", src, re.S)
+    assert fn, "play_standalone not found"
     body = fn.group(0)
 
     # The literal calls, not the prose: this function's comments name
     # _run_post_turn_playback before either call happens.
-    clear = body.find("_d.cancel_event.clear()")
-    play = body.find("await em_playback.run_post_turn_playback(")
+    clear = body.find("device.cancel_event.clear()")
+    play = body.find("await run_post_turn_playback(")
     assert clear != -1, (
         "an announcement no longer clears cancel_event — a cancelled turn "
         "will silently kill every announcement that follows it"
@@ -1694,11 +1693,10 @@ def test_an_announcement_reports_whether_it_actually_played():
     cancels mid-playback means they did not, and `return True` regardless
     would make the reply decorative.
     """
-    src = (CONTROLLER / "em_controller.py").read_text()
-    fn = re.search(r"async def _standalone_play\(.*?\n(?=        async def )",
-                   src, re.S)
+    src = (CONTROLLER / "em_playback.py").read_text()
+    fn = re.search(r"async def play_standalone\(.*", src, re.S)
     body = fn.group(0)
-    assert "-> bool" in body, "_standalone_play must report whether it played"
+    assert "-> bool" in body, "play_standalone must report whether it played"
     assert re.search(r"return not .*cancel_event\.is_set\(\)", body), (
         "the return value must reflect whether playback was cancelled"
     )

@@ -116,6 +116,7 @@ class Device:
         self._data_gone_frames: int = 0
         self._data_gone_logged: bool = False
         self.voice_lock   = asyncio.Lock()
+        self.speaker_turn = asyncio.Lock()   # a timer chime or an announcement (#373)
         self.cancel_event = asyncio.Event()
         self.mic_queue:   asyncio.Queue[bytes] = asyncio.Queue(maxsize=64)
         self.voice_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=256)

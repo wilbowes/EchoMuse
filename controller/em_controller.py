@@ -577,48 +577,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         await api.notify_device_connected(device_id)
         _device_ref = device
         async def _standalone_play(pcm_bytes: bytes, _d=_device_ref) -> bool:
-            # Same acoustic-feedback guard as voice turns: announcements
-            # play outside a turn, so the always-on OWW stream is live —
-            # stop it for the duration and put it back after. An active
-            # media session pauses for the announcement and resumes.
-            #
-            # cancel_event is cleared first, exactly as a voice turn does.
-            # It is set by a cancel (a button press during a turn, a mute)
-            # and was ONLY ever cleared when the next voice turn started —
-            # so a cancelled turn left it set and _run_post_turn_playback
-            # then abandoned every subsequent announcement at "Cancelled
-            # during playback", silently, until a turn happened to run.
-            # Measured on Test Device 01 on 2026-08-17: a turn cancelled at
-            # 12:02:32 killed the next seven announcements over three
-            # minutes. An announcement is a new action and nothing that set
-            # that flag earlier has any claim on it.
-            _d.cancel_event.clear()
-            await em_player.interrupt(_d.device_id)
-            await _d.mic_stop()
-            # The ring a spoken reply gets (#779): an announcement, and the
-            # opening message of a conversation HA starts, played with the
-            # ring dark. The length is known here, so one TTL covers it.
-            ring = em_scenes.announcement_ring(
-                capable=_d.led_anim_capable,
-                turn_running=_d.voice_lock.locked(),
-                alarm_ringing=_d.timer_alarm_ringing)
-            if ring:
-                meter = dict(_d.led_scene["meter_anim"])
-                meter["ttlSec"] = em_scenes.meter_ttl(
-                    len(pcm_bytes) / (em_wire.SPEAKER_RATE * 2))
-                await _d.send_led_anim(meter)
-            try:
-                await em_playback.run_post_turn_playback(_d, pcm_bytes)
-            finally:
-                if ring:
-                    await em_leds.leds_off(_d)
-                await _d.mic_start()
-                await em_player.resume_interrupted(_d.device_id)
-            # Whether the audio actually reached the speaker. Something that
-            # cancelled mid-playback (a mute, a button) means the user did
-            # not hear it, and telling HA it finished successfully would be
-            # untrue — it is the one thing the announcement reply reports.
-            return not _d.cancel_event.is_set()
+            return await em_playback.play_standalone(_d, pcm_bytes)
         async def _send_volume_set(level: int, _d=_device_ref) -> None:
             await _d.send_control({"type": "volume_set", "level": level})
         async def _ring_alarm(_d=_device_ref) -> None:

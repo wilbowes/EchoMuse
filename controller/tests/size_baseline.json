@@ -5,10 +5,10 @@
  },
  "functions": {
   "em_barge_watcher.barge_watcher": 293,
-  "em_controller.handle_control": 580,
+  "em_controller.handle_control": 538,
   "em_db.record_device_stats": 206,
-  "em_device.Device.__init__": 398,
-  "em_device_view.merge_device": 183,
+  "em_device.Device.__init__": 399,
+  "em_device_view.merge_device": 182,
   "em_esphome.EchoMuseSatellite._handle_voice_event": 230,
   "em_esphome.EchoMuseSatellite._stream_mic_audio": 398,
   "em_esphome.EchoMuseSatellite.handle_message": 364,
