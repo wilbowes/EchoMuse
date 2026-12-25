@@ -48,3 +48,18 @@ def test_push_log_queues_one_write_and_pushes_one_event(monkeypatch):
     assert {k: event["entry"][k] for k in ("level", "source", "message")} == \
         {"level": "warn", "source": "device", "message": "hello"}
     assert isinstance(event["entry"]["ts"], int)
+
+
+def test_the_live_feed_never_carries_what_someone_said(monkeypatch):
+    """/turns gives transcripts to admins only; this feed goes to everyone."""
+    sent = []
+
+    async def broadcast(clients, text, on_stuck=None):
+        sent.append(json.loads(text))
+    monkeypatch.setattr(em_events.em_broadcast, "broadcast", broadcast)
+    monkeypatch.setattr(em_events, "clients", {object()})
+    turn = {"outcome": "ok", "total_ms": 900, "stt_text": "turn on the lamp"}
+    asyncio.run(em_events.push({"type": "turn_complete", "device_id": "d", "turn": turn}))
+    assert sent == [{"type": "turn_complete", "device_id": "d",
+                     "turn": {"outcome": "ok", "total_ms": 900}}]
+    assert turn["stt_text"], "the caller's record, kept for the database, must not change"

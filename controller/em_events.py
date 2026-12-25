@@ -30,6 +30,18 @@ def _abort(ws) -> None:
         t.abort()
 
 
+def _without_words(event: dict) -> dict:
+    """
+    The event with what someone said taken out. Every signed-in account gets
+    this feed, and a transcript is admin only (em_routes_activity
+    ._redact_turns_for). The dashboard reads it from /turns, never from here.
+    """
+    turn = event.get("turn")
+    if not isinstance(turn, dict) or "stt_text" not in turn:
+        return event
+    return {**event, "turn": {k: v for k, v in turn.items() if k != "stt_text"}}
+
+
 async def push(event: dict) -> None:
     """
     Broadcast a JSON event to all connected /api/events clients.
@@ -39,7 +51,8 @@ async def push(event: dict) -> None:
     """
     if not clients:
         return
-    await em_broadcast.broadcast(clients, json.dumps(event), on_stuck=_abort)
+    await em_broadcast.broadcast(clients, json.dumps(_without_words(event)),
+                                 on_stuck=_abort)
 
 
 async def push_log(
