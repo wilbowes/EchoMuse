@@ -7,7 +7,7 @@
       "n": 1,
       "label": "Time, no date",
       "target": {
-        "selector": "xpath=//div[normalize-space(text())=\"Device logs\"]/following-sibling::div[1]/span[1]"
+        "selector": "xpath=//div[normalize-space(text())=\"Device and controller logs\"]/following-sibling::div[1]/span[1]"
       },
       "label_drawn": false
     },
@@ -19,7 +19,7 @@
         "nth": 0,
         "exact": true
       },
-      "label_drawn": true
+      "label_drawn": false
     },
     {
       "n": 3,
@@ -35,7 +35,7 @@
       "n": 4,
       "label": "Message",
       "target": {
-        "selector": "xpath=//div[normalize-space(text())=\"Device logs\"]/following-sibling::div[1]/span[4]"
+        "selector": "xpath=//div[normalize-space(text())=\"Device and controller logs\"]/following-sibling::div[1]/span[4]"
       },
       "label_drawn": true
     }
