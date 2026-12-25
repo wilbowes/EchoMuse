@@ -133,31 +133,21 @@ def test_dashboard_paths_are_ingress_safe():
         "config.yaml must set the env var that gates ingress-only mode"
 
 
-def test_addon_default_threshold_matches_the_controller():
+def test_options_the_database_overrides_are_not_offered():
     """
-    A fresh add-on install is the ONLY case where a shipped default is
-    visible — an existing deployment stores every key already, so
-    DEFAULT_DEVICE_CONFIG never gets consulted. That makes config.yaml's
-    copy of the wake threshold the one users actually meet, and a stale
-    one silently ships the value the default was changed away from.
-
-    Shipped as 0.3 while em_db said 0.5 (#144), which is exactly the drift
-    this pins. Parsed rather than imported: CI installs pytest/numpy/scipy
-    only, so there is no yaml module here.
+    The wake word, its sensitivity and device approval were app options that
+    did nothing: the database holds all three from first start, so the option
+    was a fallback never reached. The dashboard sets them.
     """
-    import sys
-    sys.path.insert(0, str(CONTROLLER))
-    from em_db import DEFAULT_DEVICE_CONFIG
-
-    config = (CONTROLLER / "config.yaml").read_text()
-    match = re.search(r"^\s*oww_threshold:\s*([0-9.]+)", config, re.M)
-    assert match, "config.yaml has no oww_threshold option"
-    assert float(match.group(1)) == DEFAULT_DEVICE_CONFIG["owwThreshold"], (
-        f"config.yaml ships oww_threshold {match.group(1)} but "
-        f"em_db.DEFAULT_DEVICE_CONFIG says "
-        f"{DEFAULT_DEVICE_CONFIG['owwThreshold']} — a fresh add-on install "
-        f"would get the stale value"
-    )
+    retired = ("oww_model", "oww_threshold", "device_approval")
+    for name in ("config.yaml", "translations/en.yaml"):
+        text = (CONTROLLER / name).read_text()
+        for key in retired:
+            assert not re.search(rf"^\s*{key}:", text, re.M), f"{name} offers {key}"
+    # Saved by an older version, they must not be reported as drift.
+    start = (CONTROLLER / "em_start.py").read_text()
+    block = re.search(r"RETIRED_OPTIONS = \{(.*?)\}", start, re.S).group(1)
+    assert all(f'"{key}"' in block for key in retired)
 
 
 def test_addon_default_reply_wait_matches_the_controller():

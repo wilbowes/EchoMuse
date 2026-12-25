@@ -181,7 +181,6 @@ MDNS_NAME    = os.environ.get("MDNS_NAME", "echomuse")
 DB_PATH      = os.environ.get("DB_PATH", "echomuse.db")
 
 # Device approval mode — overridden by system_config after db.init()
-DEVICE_APPROVAL = os.environ.get("DEVICE_APPROVAL", "strict")
 
 
 PING_INTERVAL_SEC = 5.0
@@ -345,7 +344,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
 
         loop         = asyncio.get_event_loop()
         approval_mode = await loop.run_in_executor(
-            None, db.get_config, "device_approval", DEVICE_APPROVAL
+            None, db.get_config, "device_approval", "strict"
         )
         row          = await loop.run_in_executor(None, db.get_device, device_id)
 

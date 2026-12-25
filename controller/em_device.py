@@ -14,6 +14,7 @@ import os
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
+import em_db
 import em_esphome as esphome
 import em_events
 import em_limiter
@@ -44,8 +45,9 @@ RTT_EXCURSION_MS = 200
 
 
 # Wake word
-OWW_MODEL     = os.environ.get("OWW_MODEL", "hey_jarvis")
-OWW_THRESHOLD = float(os.environ.get("OWW_THRESHOLD", "0.5"))
+# Until the first config is applied; the stored config always holds both.
+OWW_MODEL     = em_db.DEFAULT_DEVICE_CONFIG["owwModel"]
+OWW_THRESHOLD = em_db.DEFAULT_DEVICE_CONFIG["owwThreshold"]
 
 
 # How long a speaker stream will wait, IN TOTAL, for a dropped data connection
@@ -181,7 +183,7 @@ class Device:
         # caching a snapshot at startup, so config changes take effect
         # without requiring a device reconnect.
         self.oww_threshold: float = OWW_THRESHOLD
-        self.oww_model:     str   = f"{OWW_MODEL}_v0.1"
+        self.oww_model:     str   = OWW_MODEL
         self.oww_model2: str = ""                  # second wake word (#112); "" = one
         self.oww_threshold2: float = OWW_THRESHOLD
         # Multi-device wake arbitration window (ms, 0 = off). Only
@@ -993,7 +995,7 @@ class Device:
         """The controller-side copies of the wake words the Echo was sent:
         what the controller-side wake path scores, and what a wake names."""
         self.oww_threshold  = float(config.get("owwThreshold", OWW_THRESHOLD))
-        self.oww_model      = config.get("owwModel", f"{OWW_MODEL}_v0.1")
+        self.oww_model      = config.get("owwModel", OWW_MODEL)
         self.oww_model2     = (config.get("owwModel2") or "").strip()
         self.oww_threshold2 = float(config.get("owwThreshold2", self.oww_threshold))
 
