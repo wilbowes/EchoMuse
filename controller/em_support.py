@@ -166,6 +166,13 @@ _LOG_DROP = (
 # plain forms are the fallback for text that is not repr (device shell
 # output, exception text via _scrub), where a value ending in a backslash
 # would otherwise never close.
+# A line longer than this is dropped whole before any pattern runs. _QUOTED
+# is quadratic on a long unterminated run of escaped quotes (CodeQL
+# py/polynomial-redos), and cutting the line short instead could split a quoted
+# secret so that no pattern matches it. Log and shell lines are far shorter.
+LINE_MAX = 4000
+LINE_DROPPED = "<line of {n} characters dropped>"
+
 _QUOTED = re.compile(
     r"'(?:[^'\\]|\\.)*'" r'|"(?:[^"\\]|\\.)*"' r"|'[^']*'" r'|"[^"]*"'
 )
@@ -185,9 +192,11 @@ _IPV6 = re.compile(
 # An SSID is 0-32 arbitrary bytes, so nothing after one of these can be told
 # apart from it: the rest of the line goes. `scan_ssid=1` and `bssid=` are not
 # names. A raw 64-hex psk is not quoted, so _QUOTED never sees it.
-_SSID_FIELD = re.compile(r"(?<![a-z_])ssid=(.*)$", re.I)
-_PSK_FIELD = re.compile(r"(?<![a-z_])psk=.*$", re.I)
-_JOINING = re.compile(r"\bJoining (.+)…$")
+# No `$`: a log entry can hold several lines, and an anchor there both misses
+# a name on any line but the last and goes quadratic looking for it.
+_SSID_FIELD = re.compile(r"(?<![a-z_])ssid=(.*)", re.I)
+_PSK_FIELD = re.compile(r"(?<![a-z_])psk=.*", re.I)
+_JOINING = re.compile(r"\bJoining (.*)")
 
 # Below this a name is left to the shape rules: replacing every "a" in a log
 # destroys it and hides nothing.
@@ -426,6 +435,9 @@ def sanitise_log(lines: list[str], accounts: dict[str, str] | None = None,
     out = []
     for ln in lines:
         if any(marker in ln for marker in _LOG_DROP):
+            continue
+        if len(ln) > LINE_MAX:
+            out.append(LINE_DROPPED.format(n=len(ln)))
             continue
         if named is not None:
             ln = named.sub("<host>", ln)
@@ -759,6 +771,9 @@ def _scrub(text: str, named: re.Pattern | None = None) -> list[str]:
     """
     out = []
     for ln in (text or "").splitlines():
+        if len(ln) > LINE_MAX:
+            out.append(LINE_DROPPED.format(n=len(ln)))
+            continue
         if named is not None:
             ln = named.sub("<network>", ln)
         ln = _JOINING.sub("Joining <network>…", ln)
@@ -875,10 +890,12 @@ def _known_networks(selected: str | None, lines: list[str]) -> re.Pattern | None
     """
     names = {selected or ""}
     for ln in lines:
+        if len(ln) > LINE_MAX:      # dropped whole by _scrub
+            continue
         for rx in (_SSID_FIELD, _JOINING):
             m = rx.search(ln)
             if m:
-                names.add(m.group(1).strip().strip('"'))
+                names.add(m.group(1).strip().rstrip("…").strip('"'))
     names |= {n.encode("utf-8", "replace").hex() for n in names if len(n) >= _MIN_NAME}
     return _name_pattern(names)
 

@@ -868,6 +868,20 @@ def test_the_controller_address_stays_out_of_a_bundle():
     assert bundle["device_log_tail"][0].endswith("(attempt 1/3): <host>:8767")
 
 
+def test_a_name_is_cut_on_every_line_of_an_entry():
+    """One log entry can hold several lines, as an exception's does."""
+    psk = "ab" * 32
+    out = S.sanitise_log([f"Traceback\nssid=Harbour-Media\npsk={psk}\nValueError"])
+    assert out == ["Traceback\nssid=<network>\npsk=<redacted>\nValueError"]
+
+
+def test_an_overlong_line_is_dropped_whole_not_cut():
+    long_line = "'" + "\\'" * S.LINE_MAX
+    dropped = S.LINE_DROPPED.format(n=len(long_line))
+    assert S.sanitise_log([long_line, "next"]) == [dropped, "next"]
+    assert _diag(transcript=[long_line])["transcript"] == [dropped]
+
+
 def test_ipv6_goes_and_clock_times_stay():
     out = S.sanitise_log(["10:00:01 [INFO] peer fe80::1ff:fe23:4567:890a%wlan0 joined",
                           "from 2001:db8:0:1:2:3:4:5 at 23:59:59",
