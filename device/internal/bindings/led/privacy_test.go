@@ -28,6 +28,7 @@ func TestFindPrivacy(t *testing.T) {
 	}{
 		{"neither (FireOS 5)", nil, "", false},
 		{"amz_privacy", map[string]string{amz + "/privacy_state": "0\n"}, amz, false},
+		{"on the keypad itself (Echo Spot)", map[string]string{"soc/10010000.keypad/privacy_state": "0\n"}, "soc/10010000.keypad", false},
 		{"latch unmuted", map[string]string{latch + "/state": "0\n"}, latch, true},
 		{"latch muted", map[string]string{latch + "/state": "1\n"}, latch, true},
 		{"unknown state", map[string]string{latch + "/state": "on\n"}, "", false},
