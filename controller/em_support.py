@@ -879,7 +879,7 @@ def _known_networks(selected: str | None, lines: list[str]) -> re.Pattern | None
             m = rx.search(ln)
             if m:
                 names.add(m.group(1).strip().strip('"'))
-    names |= {n.encode().hex() for n in names if len(n) >= _MIN_NAME}
+    names |= {n.encode("utf-8", "replace").hex() for n in names if len(n) >= _MIN_NAME}
     return _name_pattern(names)
 
 

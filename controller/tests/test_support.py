@@ -832,6 +832,11 @@ def test_a_network_the_echo_already_knew_is_removed_too():
     assert "Bob" not in blob and "WiFi" not in blob and "Harbour" not in blob
 
 
+def test_a_name_that_is_not_valid_text_still_makes_a_file():
+    d = _diag(transcript=["Joining Caf\udce9 Net…"], selected_ssid="Caf\udce9 Net")
+    assert d["transcript"] == ["Joining <network>…"]
+
+
 def test_a_very_short_network_name_does_not_shred_the_log():
     d = _diag(transcript=["Joining a…", "a stage at a time"], selected_ssid="a")
     assert d["transcript"] == ["Joining <network>…", "a stage at a time"]
