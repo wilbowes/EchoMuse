@@ -1,0 +1,312 @@
+package bluetooth
+
+// The Echo as a Bluetooth peripheral: it advertises, one client connects, and
+// an ATTServer answers it. One goroutine owns the session; anything from
+// outside reaches it through Do.
+//
+// Links are not encrypted: a pairing request is refused by SMP's own means.
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"time"
+)
+
+const (
+	opLESetAdvParams  = 0x08<<10 | 0x0006
+	opLESetAdvData    = 0x08<<10 | 0x0008
+	opLESetScanRsp    = 0x08<<10 | 0x0009
+	opLESetAdvEnable  = 0x08<<10 | 0x000A
+	advMax            = 31
+	advIntervalUnits  = 160 // 100ms
+	peripheralOutMax  = 64
+	peripheralTickInt = 250 * time.Millisecond
+)
+
+// Peripheral is one advertising session.
+type Peripheral struct {
+	Server *ATTServer
+	// Advert returns the advertisement and the scan response, 31 bytes each
+	// at most. It is asked again whenever the Echo is about to advertise and
+	// after Refresh.
+	Advert func() (adv, scanRsp []byte)
+	// OwnAddr is a random static address, or empty for the chip's own.
+	OwnAddr      []byte
+	OnConnect    func()
+	OnDisconnect func(reason byte)
+	OnTick       func(time.Time)
+	Logf         func(format string, args ...any)
+
+	calls chan func()
+
+	h       *hciHost
+	handle  uint16
+	up      bool
+	advOn   bool
+	stale   bool // the advertisement no longer says what Advert would
+	credits int
+	unacked int
+	aclLen  int
+	out     [][]byte
+}
+
+// NewPeripheral builds a session around a server.
+func NewPeripheral(s *ATTServer) *Peripheral {
+	return &Peripheral{Server: s, calls: make(chan func(), 16), Logf: func(string, ...any) {}}
+}
+
+// Do runs f on the session's goroutine, soon.
+func (p *Peripheral) Do(f func()) { p.calls <- f }
+
+// Refresh asks for the advertisement to be built again. Session goroutine.
+func (p *Peripheral) Refresh() { p.stale = true }
+
+// Notify sends c's value to a client that subscribed. Session goroutine.
+func (p *Peripheral) Notify(c *ServerChar) {
+	if !p.up {
+		return
+	}
+	if pdu := p.Server.Notify(c); pdu != nil {
+		p.queue(cidATT, pdu)
+	}
+}
+
+// AdvStructure is one length-type-value entry of an advertisement.
+func AdvStructure(typ byte, data []byte) []byte {
+	return append([]byte{byte(len(data) + 1), typ}, data...)
+}
+
+// RunHCI opens the chip and serves until ctx ends. Nothing else may own it.
+func (p *Peripheral) RunHCI(ctx context.Context) error {
+	f, err := openHCI()
+	if err != nil {
+		return fmt.Errorf("open %s: %w", devPath(), err)
+	}
+	return p.Run(ctx, f)
+}
+
+// Run serves over rw, which it closes.
+func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
+	defer rw.Close()
+	h := newHCIHost(rw)
+	p.h, p.up, p.advOn, p.out, p.unacked = h, false, false, nil, 0
+	if _, err := h.Cmd(opReset, nil); err != nil {
+		return err
+	}
+	p.aclLen, p.credits = readACLBuffers(h)
+	random := false
+	if len(p.OwnAddr) == 6 {
+		if _, err := h.Cmd(opLESetRandomAddr, p.OwnAddr); err != nil {
+			p.Logf("random address refused, using the public one: %v", err)
+		} else {
+			random = true
+		}
+	}
+	if _, err := h.Cmd(opLESetAdvParams, advParams(random)); err != nil {
+		return err
+	}
+	if err := p.advertise(); err != nil {
+		return err
+	}
+	defer func() {
+		if p.up {
+			// 0x13: remote user terminated connection.
+			_, _ = h.Cmd(opDisconnect, []byte{byte(p.handle), byte(p.handle >> 8), 0x13})
+		}
+		if p.advOn {
+			_, _ = h.Cmd(opLESetAdvEnable, []byte{0})
+		}
+	}()
+
+	var reasm aclReassembler
+	tick := time.NewTicker(peripheralTickInt)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-h.dead:
+			return fmt.Errorf("hci: %w", h.err)
+		case f := <-p.calls:
+			f()
+		case now := <-tick.C:
+			if p.OnTick != nil {
+				p.OnTick(now)
+			}
+		case pkt := <-h.link:
+			p.packet(&reasm, pkt)
+		}
+		if err := p.flush(); err != nil {
+			return err
+		}
+		if !p.up && (!p.advOn || p.stale) {
+			if err := p.advertise(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// readACLBuffers is the size and number of packets the chip will hold.
+func readACLBuffers(h *hciHost) (size, num int) {
+	if cc, err := h.Cmd(opLEReadBufferSize, nil); err == nil && len(cc.params) >= 3 {
+		if l, n := int(binary.LittleEndian.Uint16(cc.params[0:2])), int(cc.params[2]); l > 0 && n > 0 {
+			return l, n
+		}
+	}
+	// No LE buffers of its own: LE shares the BR/EDR ones (the MT6627).
+	if cc, err := h.Cmd(opReadBufferSize, nil); err == nil && len(cc.params) >= 5 {
+		if l, n := int(binary.LittleEndian.Uint16(cc.params[0:2])), int(binary.LittleEndian.Uint16(cc.params[3:5])); l > 0 && n > 0 {
+			return l, n
+		}
+	}
+	return 27, 1
+}
+
+func advParams(random bool) []byte {
+	b := make([]byte, 15)
+	binary.LittleEndian.PutUint16(b[0:2], advIntervalUnits)
+	binary.LittleEndian.PutUint16(b[2:4], advIntervalUnits)
+	b[4] = 0x00 // ADV_IND: connectable, undirected
+	if random {
+		b[5] = 0x01
+	}
+	b[13] = 0x07 // all three advertising channels
+	return b
+}
+
+// advData is the fixed 32-byte form the two set-data commands take.
+func advData(b []byte) ([]byte, error) {
+	if len(b) > advMax {
+		return nil, fmt.Errorf("advertisement is %d bytes; the limit is %d", len(b), advMax)
+	}
+	out := make([]byte, 1+advMax)
+	out[0] = byte(len(b))
+	copy(out[1:], b)
+	return out, nil
+}
+
+func (p *Peripheral) advertise() error {
+	adv, rsp := p.Advert()
+	for _, d := range []struct {
+		op uint16
+		b  []byte
+	}{{opLESetAdvData, adv}, {opLESetScanRsp, rsp}} {
+		params, err := advData(d.b)
+		if err != nil {
+			return err
+		}
+		if _, err := p.h.Cmd(d.op, params); err != nil {
+			return err
+		}
+	}
+	p.stale = false
+	if p.advOn {
+		return nil
+	}
+	if _, err := p.h.Cmd(opLESetAdvEnable, []byte{1}); err != nil {
+		return err
+	}
+	p.advOn = true
+	return nil
+}
+
+func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
+	if len(pkt) >= 5 && pkt[0] == h4TypeACL {
+		if h, cid, pdu, ok := reasm.Feed(pkt); ok && p.up && h == p.handle {
+			p.l2cap(cid, pdu)
+		}
+		return
+	}
+	if len(pkt) < 4 || pkt[0] != h4TypeEvent {
+		return
+	}
+	switch pkt[1] {
+	case evtLEMeta:
+		cc, ok := parseConnComplete(pkt)
+		if !ok {
+			return
+		}
+		// The chip stops advertising when a connection is made or fails.
+		p.advOn = false
+		if cc.status != 0 {
+			p.Logf("connection failed, status 0x%02x", cc.status)
+			return
+		}
+		p.up, p.handle, p.out = true, cc.handle, nil
+		p.Server.Reset()
+		p.Logf("client connected, interval %.1fms", cc.intervalMs)
+		if p.OnConnect != nil {
+			p.OnConnect()
+		}
+	case evtDisconnectComplete:
+		if len(pkt) < 7 || pkt[3] != 0 {
+			return
+		}
+		h := binary.LittleEndian.Uint16(pkt[4:6]) & 0x0FFF
+		reasm.Drop(h)
+		if !p.up || h != p.handle {
+			return
+		}
+		// What the chip still held for the link is gone without a word.
+		p.credits += p.unacked
+		p.up, p.out, p.unacked = false, nil, 0
+		p.Server.Reset()
+		p.Logf("client disconnected, reason 0x%02x", pkt[6])
+		if p.OnDisconnect != nil {
+			p.OnDisconnect(pkt[6])
+		}
+	case evtNumCompletedPackets:
+		body := pkt[4:]
+		for i := 0; i < int(pkt[3]) && len(body) >= 4; i, body = i+1, body[4:] {
+			if p.up && binary.LittleEndian.Uint16(body[0:2])&0x0FFF == p.handle {
+				n := min(int(binary.LittleEndian.Uint16(body[2:4])), p.unacked)
+				p.unacked -= n
+				p.credits += n
+			}
+		}
+	}
+}
+
+func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
+	if len(pdu) == 0 {
+		return
+	}
+	switch cid {
+	case cidATT:
+		if rsp := p.Server.Handle(pdu); rsp != nil {
+			p.queue(cid, rsp)
+		}
+	case cidLESig:
+		// 0x01 is a reject and 0x13 a response; anything else is not understood.
+		if len(pdu) >= 4 && pdu[0] != 0x01 && pdu[0] != 0x13 {
+			p.queue(cid, []byte{0x01, pdu[1], 2, 0, 0, 0})
+		}
+	case cidSMP:
+		if pdu[0] == 0x01 { // Pairing Request → Pairing Failed: Not Supported
+			p.queue(cid, []byte{0x05, 0x05})
+		}
+	}
+}
+
+func (p *Peripheral) queue(cid uint16, pdu []byte) {
+	if len(p.out) >= peripheralOutMax {
+		p.Logf("client is not taking data; dropped a packet")
+		return
+	}
+	p.out = append(p.out, fragmentACL(p.handle, cid, pdu, p.aclLen)...)
+}
+
+func (p *Peripheral) flush() error {
+	for p.up && len(p.out) > 0 && p.credits > 0 {
+		if err := p.h.write(p.out[0]); err != nil {
+			return err
+		}
+		p.out = p.out[1:]
+		p.credits--
+		p.unacked++
+	}
+	return nil
+}

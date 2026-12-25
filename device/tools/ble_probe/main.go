@@ -56,8 +56,16 @@ func main() {
 	notify := flag.Bool("notify", false, "GATT probe: with -discover, subscribe to notifications")
 	write := flag.String("write", "", "GATT probe: with -discover, uuid-substring:hex to write")
 	host := flag.String("host", "", "connect through the firmware's own scanner and connection manager: addr/type[,addr/type]; uses -hold and -write")
+	improvFor := flag.Int("improv", 0, "offer Improv Wi-Fi setup for this many seconds; NOTHING is joined, the network sent is only checked")
+	improvPress := flag.Int("improv-press", 5, "with -improv: seconds after a client connects that the action button counts as pressed")
+	improvName := flag.String("improv-name", "EchoMuse test", "with -improv: the name advertised")
+	hci := flag.String("hci", "", "with -improv: tcp host:port of a virtual controller, in place of the chip")
 	flag.Parse()
 
+	if *improvFor > 0 {
+		runImprov(*improvFor, *improvPress, *improvName, *hci)
+		return
+	}
 	if *host != "" {
 		runHost(*host, *hold, *write)
 		return
