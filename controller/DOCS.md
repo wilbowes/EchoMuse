@@ -1,12 +1,13 @@
 # EchoMuse
 
 Runs the EchoMuse controller — wake word detection, fleet dashboard, and
-Home Assistant integration for rooted Echo Dot 2nd Gen devices — as a Home
-Assistant add-on instead of a separate docker-compose deployment.
+Home Assistant integration for unlocked Amazon Echoes (Echo Dot 2nd and 3rd
+gen, and Echo 2nd gen) — as a Home Assistant app instead of a separate
+docker-compose deployment.
 
 ## Installation
 
-1. Install the add-on and start it. **Controller LAN IP address** can be
+1. Install the app and start it. **Controller LAN IP address** can be
    left empty — the address devices are told to dial is detected from this
    host, and the one in use is logged at startup. Set it explicitly only if
    this machine has more than one network interface.
@@ -14,8 +15,8 @@ Assistant add-on instead of a separate docker-compose deployment.
    Assistant user; there is no separate account or setup token. The first
    person to open it becomes the EchoMuse admin, and anyone after that gets
    read-only access until an admin promotes them.
-3. Use the dashboard's **provisioning wizard** (USB, Chrome) to set up a
-   rooted Echo Dot. It finds this controller automatically — no manual IP
+3. Use the dashboard's **provisioning wizard** (USB, Chrome) to set up an
+   unlocked Echo. It finds this controller automatically — no manual IP
    entry on the device side.
 4. Approve the device in the dashboard once it appears as pending. Home
    Assistant then discovers it automatically via the built-in ESPHome
@@ -23,7 +24,7 @@ Assistant add-on instead of a separate docker-compose deployment.
 
 ### The provisioning wizard needs a secure browser context
 
-WebUSB — which the wizard uses to talk to the Dot over the cable — is only
+WebUSB — which the wizard uses to talk to the Echo over the cable — is only
 available on a secure origin. If you reach Home Assistant over plain
 `http://`, the wizard's first step will say so and name the exact origin to
 allow. Either serve Home Assistant over HTTPS, or add that origin to
@@ -41,12 +42,12 @@ you turn it on per device.
 
 ## Configuration
 
-Every option is explained inline in the add-on's Configuration tab. For the
-full picture — rooting a device, the voice pipeline, every configuration
+Every option is explained inline in the app's Configuration tab. For the
+full picture — unlocking an Echo, the voice pipeline, every configuration
 knob — see the project's own docs:
 
 - [Quickstart](https://github.com/wilbowes/EchoMuse/blob/main/docs/quickstart.md)
 - [Configuration reference](https://github.com/wilbowes/EchoMuse/blob/main/docs/configuration.md)
-- [Rooting a device](https://github.com/wilbowes/EchoMuse/blob/main/docs/rooting.md)
+- [Unlocking an Echo](https://github.com/wilbowes/EchoMuse/blob/main/docs/rooting.md)
 
-**Note**: restart the add-on after changing configuration.
+**Note**: restart the app after changing configuration.

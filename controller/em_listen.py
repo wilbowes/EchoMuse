@@ -385,7 +385,8 @@ class CaptureClock:
     it was captured.
 
     The minimum is over a sliding window, so it follows the Echo's sample
-    clock drifting against ours (~345ppm measured, ~10ms over the window).
+    clock drifting against ours. (The 345ppm once measured was repeated audio,
+    fixed in #1238; it is 0 on a healthy Echo.)
     Sequence numbers restart with each stream; a restart resets the clock.
     """
 
