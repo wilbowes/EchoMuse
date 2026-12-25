@@ -166,7 +166,7 @@ _LOG_DROP = (
 # plain forms are the fallback for text that is not repr (device shell
 # output, exception text via _scrub), where a value ending in a backslash
 # would otherwise never close.
-# A line longer than this is dropped whole before any pattern runs. _QUOTED
+# A line longer than this is dropped whole before _QUOTED sees it. _QUOTED
 # is quadratic on a long unterminated run of escaped quotes (CodeQL
 # py/polynomial-redos), and cutting the line short instead could split a quoted
 # secret so that no pattern matches it. Log and shell lines are far shorter.
@@ -235,6 +235,8 @@ def _clean(ln: str) -> str:
     """The substitutions every published line gets, whatever it came from."""
     ln = _PSK_FIELD.sub("psk=<redacted>", ln)
     ln = _SSID_FIELD.sub("ssid=<network>", ln)
+    if len(ln) > LINE_MAX:
+        return LINE_DROPPED.format(n=len(ln))
     # Quotes before URLs: a URL pattern run first would eat a closing quote
     # and leave the line malformed.
     ln = _QUOTED.sub("<redacted>", ln)
@@ -435,9 +437,6 @@ def sanitise_log(lines: list[str], accounts: dict[str, str] | None = None,
     out = []
     for ln in lines:
         if any(marker in ln for marker in _LOG_DROP):
-            continue
-        if len(ln) > LINE_MAX:
-            out.append(LINE_DROPPED.format(n=len(ln)))
             continue
         if named is not None:
             ln = named.sub("<host>", ln)
@@ -771,9 +770,6 @@ def _scrub(text: str, named: re.Pattern | None = None) -> list[str]:
     """
     out = []
     for ln in (text or "").splitlines():
-        if len(ln) > LINE_MAX:
-            out.append(LINE_DROPPED.format(n=len(ln)))
-            continue
         if named is not None:
             ln = named.sub("<network>", ln)
         ln = _JOINING.sub("Joining <network>…", ln)

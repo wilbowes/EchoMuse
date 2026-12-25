@@ -880,6 +880,7 @@ def test_an_overlong_line_is_dropped_whole_not_cut():
     dropped = S.LINE_DROPPED.format(n=len(long_line))
     assert S.sanitise_log([long_line, "next"]) == [dropped, "next"]
     assert _diag(transcript=[long_line])["transcript"] == [dropped]
+    assert S.redact_config({"owwModel": long_line}) == {"owwModel": dropped}
 
 
 def test_ipv6_goes_and_clock_times_stay():
