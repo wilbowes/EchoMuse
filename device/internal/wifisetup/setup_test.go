@@ -10,10 +10,10 @@ import (
 
 var t0 = time.Unix(5000, 0)
 
-type net struct{ online, configured bool }
+type net struct{ reached, configured bool }
 
 func watch(n *net) *Setup {
-	return &Setup{Online: func() bool { return n.online }, Configured: func() bool { return n.configured }}
+	return &Setup{Reached: func() bool { return n.reached }, Configured: func() bool { return n.configured }}
 }
 
 func TestNeverOffersUnasked(t *testing.T) {
@@ -46,20 +46,20 @@ func TestAHoldOffersUntilTimeIsUp(t *testing.T) {
 	}
 }
 
-func TestAHoldIsNotOursOnANetworkOrOnANewEcho(t *testing.T) {
-	for _, n := range []*net{{online: true, configured: true}, {}} {
+func TestAHoldIsNotOursWithAControllerOrOnANewEcho(t *testing.T) {
+	for _, n := range []*net{{reached: true, configured: true}, {}} {
 		if s := watch(n); s.Ask() || !s.asked.IsZero() {
 			t.Errorf("%+v: took the hold", *n)
 		}
 	}
 }
 
-func TestTheOldNetworkComingBackEndsTheOffer(t *testing.T) {
+func TestTheControllerComingBackEndsTheOffer(t *testing.T) {
 	n := &net{configured: true}
 	s := watch(n)
 	s.Ask()
 	now := s.asked
-	n.online = true
+	n.reached = true
 	if _, stop := s.step(now.Add(time.Second), true, improv.Authorized); stop {
 		t.Fatal("ended on the first sight of it")
 	}
@@ -128,5 +128,29 @@ func TestTheRadioGoesBack(t *testing.T) {
 	case e := <-events:
 		t.Fatalf("%s with no second hold", e)
 	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+// One phone at a time is all the Echo can hold, so one that connects and does
+// nothing must not keep the owner's out.
+func TestAnIdlePhoneIsLetGo(t *testing.T) {
+	o := NewOffer(OfferConfig{Name: "x"})
+	o.since = t0
+	if o.idle(t0.Add(idleClient - 1)) {
+		t.Fatal("too soon")
+	}
+	if !o.idle(t0.Add(idleClient)) {
+		t.Fatal("kept")
+	}
+	for _, st := range []improv.State{improv.Provisioning, improv.Provisioned} {
+		o.state.Store(uint32(st))
+		if o.idle(t0.Add(time.Hour)) {
+			t.Fatalf("state %d: let go of a phone that is waiting for an answer", st)
+		}
+	}
+	o.since = time.Time{}
+	o.state.Store(uint32(improv.AuthorizationRequired))
+	if o.idle(t0.Add(time.Hour)) {
+		t.Fatal("nobody is connected")
 	}
 }

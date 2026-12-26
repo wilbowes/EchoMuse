@@ -107,6 +107,31 @@ int main(void)
            && has(CONF, "network={ssid=\"new\"}\n")
            && access(CONF ".undo", F_OK) != 0);
 
+    /* net_wait: when the boot stops waiting, and whose mark it may undo. */
+    struct { const char *label; int up, old, gone, made, release, undo; } w[] = {
+        /* Turns: `up` the network came, `gone` the mark that was there at
+         * boot (`old`) went, `made` a new one appeared. 0 = never. */
+        { "a network at once: neither",               1,  0, 0,  0,  0,  0 },
+        { "a network at 100s: neither",               20, 0, 0,  0,  0,  0 },
+        { "no network: the firmware starts at 2 min", 0,  0, 0,  0,  24, 0 },
+        { "a mark left by the last boot is undone",   0,  1, 0,  0,  24, 36 },
+        { "a mark the firmware dealt with is not",    0,  1, 25, 0,  24, 0 },
+        { "a join under way at 3 min is left alone",  0,  0, 0,  34, 24, 0 },
+        { "nor one after the firmware cleared a mark", 0, 1, 25, 34, 24, 0 },
+    };
+    for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) {
+        struct netwait nw = {0};
+        int release = 0, undo = 0, twice = 0;
+        for (int t = 1; t <= 200; t++) {
+            int old = w[i].old && !(w[i].gone && t >= w[i].gone);
+            int new = w[i].made && t >= w[i].made && t < w[i].made + 9;
+            int todo = net_wait(&nw, w[i].up && t >= w[i].up, old || new);
+            if (todo & NET_DO_RELEASE) { twice += release != 0; release = t; }
+            if (todo & NET_DO_UNDO)    { twice += undo != 0; undo = t; }
+        }
+        expect(w[i].label, release == w[i].release && undo == w[i].undo && !twice);
+    }
+
     if (failures) {
         printf("\n%d failure(s)\n", failures);
         return 1;

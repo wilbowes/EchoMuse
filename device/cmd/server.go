@@ -372,7 +372,13 @@ func main() {
 	if layout.Board != nil {
 		hardware = layout.Board.ID
 	}
-	wifiSetup := newWifiSetup(deviceID, client.Version, hardware, s, bleScanner, bleBridge)
+	// A controller that answers without letting this Echo in (pending, or
+	// credentials refused) shows the network is right: it needs pairing.
+	var answered atomic.Bool
+	reached := func() bool {
+		return wifi.Online() && (controlClient.IsConnected() || answered.Load())
+	}
+	wifiSetup := newWifiSetup(deviceID, client.Version, hardware, reached, s, bleScanner, bleBridge)
 	go wifiSetup.Run(ctx)
 
 	// The BLE scan costs this device's WiFi dearly (see Scanner.Yield), so it
@@ -403,16 +409,16 @@ func main() {
 	}()
 
 	// A 7 s hold of the action button asks for whatever stands between this
-	// Echo and a controller: a network when it has none (internal/wifisetup),
-	// else pairing, unless it is on the encrypted link (client/pairing.go,
+	// Echo and a controller. With none answering, that may be the network
+	// (internal/wifisetup); on a network it may as well be pairing, unless it is on the encrypted link (client/pairing.go,
 	// #841). The white flash says the hold registered: on a connected device
 	// nothing else changes on the ring until an admin approves.
 	pairHold := client.NewPairHold(func() bool {
 		return controlClient.PairingNeeded() || !wifi.Online()
 	}, func() {
 		s.Flash(150, 150, 150, 400*time.Millisecond)
-		if wifiSetup.Ask() {
-			return
+		if wifiSetup.Ask() && !wifi.Online() {
+			return // nobody to pair with
 		}
 		controlClient.StartPairing()
 	})
@@ -510,6 +516,7 @@ func main() {
 	go pcmSpeaker.WatchJackRouting(ctx)
 
 	controlClient.OnDisconnected(func() {
+		answered.Store(false)
 		// A turn stream belongs to the controller that started it; the next
 		// data connection restores the wake stream, never the turn.
 		dataClient.DropTurnIntent()
@@ -544,6 +551,7 @@ func main() {
 
 	// Pending approval — slow white pulse
 	controlClient.OnPending(func() {
+		answered.Store(true)
 		if pulseKind == "white" {
 			return
 		}
@@ -566,6 +574,7 @@ func main() {
 	// alternating odd and even LEDs, so it reads differently: this one the
 	// owner can fix, by holding the action button 7 s to pair.
 	controlClient.OnRefused(func() {
+		answered.Store(true)
 		s.StopAnim()
 		if pulseKind == "refused" {
 			return

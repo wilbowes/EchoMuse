@@ -2483,16 +2483,59 @@ static const char *wpa_conf(void)
  * second path is where firmware before 2026-11 put it).
  *
  * The firmware undoes an unconfirmed change itself, in RecoverIfPending at
- * start, but it starts only after /run/net-up. A new network that gives no
+ * start, but it used to start only once there was a network. One that gives no
  * address therefore stranded the Echo for good: no address, so no firmware,
  * so no undo (#1163, 2026-11-19). So init puts the old conf back when a boot
  * has had no network for WIFI_UNDO_TURNS with a change still pending, and
  * leaves the marker and backup: the firmware, once up, restores the same
  * bytes again, clears both and reports the failed change to the controller. */
+/* The boot is over, with a network or without: the ring is free. */
+#ifndef BOOT_DONE
+#define BOOT_DONE        "/run/boot-done"
+#endif
 #define WIFI_PENDING     "/data/local/etc/echomuse/wifi_pending"
 #define WIFI_BAK         EMOS_WPA_CONF ".echomuse-bak"
 #define WIFI_BAK_OLD     ANDROID_WPA_CONF ".echomuse-bak"
 #define WIFI_UNDO_TURNS  36             /* 5s turns: three minutes */
+
+/* What a boot with no network does about it, one 5s turn at a time.
+ *
+ * The firmware used to wait for the network however long that took, so an
+ * Echo plugged in where its network is not never started it, and the button
+ * that gives it a new one (device/internal/wifisetup) did nothing: moving
+ * house is exactly that. So after NET_WAIT_TURNS the ring is handed over and
+ * the firmware starts regardless.
+ *
+ * From then on a WiFi change can be the firmware's, made this boot, and
+ * undoing it here would pull the conf out from under a join in progress. Only
+ * a mark that was already there when the boot began is init's to act on, and
+ * once it has gone it does not count again. */
+#define NET_WAIT_TURNS   24             /* 5s turns: two minutes */
+#define NET_DO_RELEASE   1
+#define NET_DO_UNDO      2
+
+struct netwait { int turns, released, undone, stale; };
+
+static int net_wait(struct netwait *w, int netup, int pending)
+{
+    int todo = 0;
+    if (w->turns == 0)
+        w->stale = pending;
+    if (!pending)
+        w->stale = 0;
+    if (netup)
+        return 0;
+    w->turns++;
+    if (!w->released && w->turns >= NET_WAIT_TURNS) {
+        w->released = 1;
+        todo |= NET_DO_RELEASE;
+    }
+    if (!w->undone && w->stale && w->turns >= WIFI_UNDO_TURNS) {
+        w->undone = 1;
+        todo |= NET_DO_UNDO;
+    }
+    return todo;
+}
 
 /* Copy the backup over `conf`, owner and mode taken from `cur` (the conf the
  * supplicant reads now, so it can still read this one), through a temp file
@@ -2884,7 +2927,7 @@ static void net_main(void)
      * exist and are not working, which is a fault worth showing. Waiting with
      * NO conf is not a fault and never turns it red -- see below. */
     int nocarrier = 0, said_fail = 0, said_noconf = 0;
-    int offline = 0, undone = 0;                /* see wifi_undo */
+    struct netwait nw = {0};
 
     for (;;) {
         pid_t d;
@@ -2942,10 +2985,16 @@ static void net_main(void)
             nocarrier = 0;
         }
 
+        int todo = net_wait(&nw, netup, access(WIFI_PENDING, F_OK) == 0);
+        if (todo & NET_DO_RELEASE) {
+            netlog("no network after %ds: starting the firmware without it\n",
+                   NET_WAIT_TURNS * 5);
+            led_stop();
+            close(open(BOOT_DONE, O_WRONLY | O_CREAT, 0644));
+        }
         /* No network this boot for three minutes, with a WiFi change still
          * unconfirmed: back to the network it replaced (wifi_undo). Once. */
-        if (!netup && !undone && ++offline >= WIFI_UNDO_TURNS) {
-            undone = 1;
+        if (todo & NET_DO_UNDO) {
             int u = wifi_undo(WIFI_PENDING, WIFI_BAK, WIFI_BAK_OLD,
                               EMOS_WPA_CONF, conf);
             if (u != 0)
@@ -2977,14 +3026,13 @@ static void net_main(void)
                                                   * supervision loop and may
                                                   * run many times. */
             dry = 0;
-            /* Credentials present and still no carrier: say so. A red head is
-             * the only channel left when the network is the broken thing.
-             * Once, and the loop keeps trying -- it is a clue, not a halt. */
+            /* Credentials present and still no carrier: say so in the log.
+             * Once, and the loop keeps trying. The ring is the firmware's by
+             * now (net_wait), and it says "no controller". */
             if (++nocarrier >= WIFI_FAIL_TURNS && !said_fail) {
                 said_fail = 1;
                 netlog("no carrier after %ds with %s - giving up quietly\n",
                        WIFI_FAIL_TURNS * 5, conf);
-                led_fail();
             }
         } else {
             nudges = 0;
@@ -3024,11 +3072,13 @@ static void net_main(void)
                 if (!netup) {
                     netup = 1;
                     /* Fully up: the head comes home to the bottom, the ring
-                     * fills from there to the top, brightens and fades. */
-                    led_finish();
-                    /* Ring handed back and the network is up: services that
-                     * wait on the boot completing may now start. */
-                    close(open("/run/net-up", O_WRONLY | O_CREAT, 0644));
+                     * fills from there to the top, brightens and fades. Not
+                     * when the firmware already has it. */
+                    if (!nw.released)
+                        led_finish();
+                    /* Ring handed back: services that wait on the boot
+                     * completing may now start. */
+                    close(open(BOOT_DONE, O_WRONLY | O_CREAT, 0644));
                     /* The boot is confirmed: the device is reachable, which
                      * is the property that makes it fixable without hands.
                      * An image on trial waits for the controller instead —
@@ -3533,16 +3583,15 @@ int main(int argc, char **argv)
     svc_add("net", NULL, NULL, NULL);       /* forked in-process, see below */
     svc_add("syslogd", syslogd, NULL, NULL);
     svc_add("klogd", klogd, NULL, NULL);
-    /* EchoMuse waits for the network stage to finish, and the wait is about
-     * the LED RING as much as connectivity. The firmware claims the ring the
+    /* EchoMuse waits for the network stage to finish or give up (net_wait),
+     * and the wait is about the LED RING. The firmware claims the ring the
      * moment it starts, so a server starting mid-boot drives the same twelve
      * LEDs as the boot progress bar and the two fight — the identical
      * two-writer conflict, over the same i2C device, that the kernel's
-     * boot_animation caused. Waiting for /run/net-up means the ring has
-     * finished and faded before the firmware touches it, and EchoMuse has a
-     * controller to reach when it does start. */
+     * boot_animation caused. Waiting for BOOT_DONE means the ring has
+     * finished before the firmware touches it. */
     svc_add("echomuse", echomuse, "/data/local/bin/start_server.sh",
-            "/run/net-up");
+            BOOT_DONE);
     /* `req` is given even though start_console() supplies its own argv: the
      * supervisor's absent-check reads req, falling back to argv[0], and this
      * service has neither. Without it an unexecutable shell is respawned every

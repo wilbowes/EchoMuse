@@ -21,10 +21,10 @@ var bleOwner struct {
 }
 
 // newWifiSetup wires internal/wifisetup to this Echo.
-func newWifiSetup(deviceID, version, hardware string, s *server.Server, scanner *bluetooth.Scanner, bridge *bluetooth.Bridge) *wifisetup.Setup {
+func newWifiSetup(deviceID, version, hardware string, reached func() bool, s *server.Server, scanner *bluetooth.Scanner, bridge *bluetooth.Bridge) *wifisetup.Setup {
 	name := "EchoMuse " + deviceID[max(0, len(deviceID)-4):]
 	return &wifisetup.Setup{
-		Online:     wifi.Online,
+		Reached:    reached,
 		Configured: wifi.Configured,
 		Radio: func(take bool) {
 			bleOwner.mu.Lock()

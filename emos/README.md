@@ -641,11 +641,16 @@ millisecond, so 10 is lit and superseded immediately.
 
 ### When a stage fails
 
-**Three things turn the head red** — `led_fail()` has three callers:
-mounting `/system` (2), mounting `/data` (4), and a WiFi conf that has given
-no carrier for two minutes (11). The head turns red at the point it reached
-and **the ring stops**, including the throb: a device that is stuck should
-look stuck. After the WiFi failure the network loop keeps trying.
+**Two things turn the head red** — `led_fail()` has two callers: mounting
+`/system` (2) and mounting `/data` (4). The head turns red at the point it
+reached and **the ring stops**, including the throb: a device that is stuck
+should look stuck.
+
+**No network is not a failed stage.** After two minutes without one the boot
+ring goes out and the firmware starts anyway, showing its own orange pulse,
+while the network loop keeps trying. Up to emos-v0.12 the head turned red
+there and the firmware never started, so an Echo moved to another house could
+not be given a new network.
 
 Everything else fails by *hanging* rather than by reporting, and that looks
 different: the head simply stays where it is. A hang before `/data` is mounted
@@ -701,8 +706,10 @@ reparent to init and nobody else collects them), respawns with backoff, and on
   than one still retrying slowly.
 - `req` means "must exist or give up, reported once"; `after` means "wait for
   this and keep waiting". EchoMuse uses both: it is absent on a device where it
-  is not installed, and it waits on `/run/net-up` so the boot ring has finished
-  before the firmware claims the same twelve LEDs.
+  is not installed, and it waits on `/run/boot-done` so the boot ring has
+  finished before the firmware claims the same twelve LEDs. That comes with the
+  network, or after two minutes without one (`net_wait`): an Echo plugged in
+  where its network is not has to run the firmware to be given another.
 - EchoMuse is started through `start_server.sh`, not directly, because that
   script owns the A/B slot symlink and fast-exit backoff the OTA system depends
   on. Starting the binary would silently bypass firmware rollback.

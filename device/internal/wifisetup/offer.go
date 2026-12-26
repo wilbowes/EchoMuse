@@ -19,6 +19,10 @@ import (
 // two minutes to come back and read it (2026-12-25).
 const keepAnswer = 3 * time.Minute
 
+// idleClient is how long a phone may stay connected with nothing asked of it:
+// long enough to find a password and type it.
+const idleClient = 3 * time.Minute
+
 // Offer is one session of Improv: it advertises until a network is joined or
 // its context ends.
 type Offer struct {
@@ -26,7 +30,7 @@ type Offer struct {
 
 	svc     *improv.Service
 	state   atomic.Uint32 // improv.State, for readers outside the session
-	client  bool
+	since   time.Time     // the client connected, or was last let in; zero with none
 	expires time.Time
 	cancel  context.CancelFunc
 }
@@ -121,9 +125,9 @@ func NewOffer(c OfferConfig) *Offer {
 			p.Notify(result)
 		}
 	}
-	p.OnConnect = func() { o.client = true }
+	p.OnConnect = func() { o.since = time.Now() }
 	p.OnDisconnect = func(reason byte) {
-		o.client = false
+		o.since = time.Time{}
 		svc.Disconnected()
 		// 0x13 is the phone leaving of its own accord. Any other way it went,
 		// it may not have heard the answer yet.
@@ -133,6 +137,10 @@ func NewOffer(c OfferConfig) *Offer {
 	}
 	p.OnTick = func(now time.Time) {
 		svc.Tick(now)
+		if o.idle(now) {
+			o.since = now // once per wait, should the chip not answer
+			p.Drop()
+		}
 		if !o.expires.IsZero() && now.After(o.expires) {
 			o.cancel()
 		}
@@ -154,9 +162,21 @@ func (o *Offer) Run(ctx context.Context, serve func(context.Context) error) erro
 	return err
 }
 
+// idle reports whether the client has had long enough. Session goroutine.
+func (o *Offer) idle(now time.Time) bool {
+	st := o.State()
+	return !o.since.IsZero() && now.Sub(o.since) >= idleClient &&
+		st != improv.Provisioning && st != improv.Provisioned
+}
+
 // Press is the action button.
 func (o *Offer) Press() {
-	o.Peripheral.Do(func() { o.svc.Authorize(time.Now()) })
+	o.Peripheral.Do(func() {
+		if !o.since.IsZero() {
+			o.since = time.Now()
+		}
+		o.svc.Authorize(time.Now())
+	})
 }
 
 // State is where the offer is, from any goroutine.

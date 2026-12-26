@@ -13,7 +13,7 @@ const (
 	// openFor is how long one hold of the button offers for: time to find a
 	// phone and open the app.
 	openFor = 10 * time.Minute
-	// backFor is how long a network has to be back before the offer ends, so
+	// backFor is how long a controller has to be back before the offer ends, so
 	// a flapping one does not take it away from somebody using it.
 	backFor = 10 * time.Second
 )
@@ -28,12 +28,16 @@ const (
 )
 
 // Setup offers when somebody asks it to, by holding the button on an Echo with
-// no network. Never by itself: a router that dies would have every Echo in the
+// no controller. Never by itself: a router that dies would have every Echo in the
 // house offering at once (Wil, 2026-12-25).
 type Setup struct {
-	// Online reports whether the Echo is on a network, Configured whether it
-	// was ever given one. A new Echo is the wizard's, not ours.
-	Online     func() bool
+	// Reached reports whether a controller answers, Configured whether the
+	// Echo was ever given a network. A new Echo is the wizard's, not ours.
+	//
+	// It is the controller and not the network that counts: an Echo sent to a
+	// network its controller is not on (a guest one, say) is online, and with
+	// nothing on offer there it could never be sent anywhere else.
+	Reached    func() bool
 	Configured func() bool
 	// Radio takes Bluetooth from the proxy (true) and gives it back.
 	Radio func(take bool)
@@ -43,14 +47,14 @@ type Setup struct {
 	mu      sync.Mutex
 	current *Offer
 
-	asked  time.Time // the last hold; the zero time once it is used up
-	online time.Time // since when; zero while offline
+	asked   time.Time // the last hold; the zero time once it is used up
+	reached time.Time // since when; zero while no controller answers
 }
 
-// Ask is the button held. It says whether it was for us: an Echo that is on a
-// network, or was never given one, has nothing to offer.
+// Ask is the button held. It says whether it was for us: an Echo that has its
+// controller, or was never given a network, has nothing to offer.
 func (s *Setup) Ask() bool {
-	if s.Online() || !s.Configured() {
+	if s.Reached() || !s.Configured() {
 		return false
 	}
 	s.mu.Lock()
@@ -65,22 +69,22 @@ func (s *Setup) step(now time.Time, active bool, st improv.State) (start, stop b
 	s.mu.Lock()
 	open := !s.asked.IsZero() && now.Sub(s.asked) < openFor
 	s.mu.Unlock()
-	if s.Online() {
-		if s.online.IsZero() {
-			s.online = now
+	if s.Reached() {
+		if s.reached.IsZero() {
+			s.reached = now
 		}
 	} else {
-		s.online = time.Time{}
+		s.reached = time.Time{}
 	}
 	if !active {
-		return open && s.online.IsZero(), false
+		return open && s.reached.IsZero(), false
 	}
 	// A network that arrived through the offer is not a reason to end it:
 	// the phone has still to read the answer.
 	if st == improv.Provisioning || st == improv.Provisioned {
 		return false, false
 	}
-	return false, !open || !s.online.IsZero() && now.Sub(s.online) >= backFor
+	return false, !open || !s.reached.IsZero() && now.Sub(s.reached) >= backFor
 }
 
 // Run watches until ctx ends.
@@ -119,11 +123,11 @@ func (s *Setup) Run(ctx context.Context) {
 			}
 			start, stop := s.step(now, done != nil, st)
 			if stop {
-				log.Println("[setup] closing: the network is back, or time is up")
+				log.Println("[setup] closing: the controller is back, or time is up")
 				cancel()
 			}
 			if start {
-				log.Printf("[setup] button held with no network: offering WiFi setup over Bluetooth for %s", openFor)
+				log.Printf("[setup] button held with no controller: offering WiFi setup over Bluetooth for %s", openFor)
 				s.Radio(true)
 				o := s.Offer()
 				octx, stopOffer := context.WithCancel(ctx)

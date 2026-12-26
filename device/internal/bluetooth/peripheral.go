@@ -103,6 +103,14 @@ func (p *Peripheral) Do(f func()) { p.calls <- f }
 // Refresh asks for the advertisement to be built again. Session goroutine.
 func (p *Peripheral) Refresh() { p.stale = true }
 
+// Drop ends the client's link; OnDisconnect follows. Session goroutine.
+func (p *Peripheral) Drop() {
+	if p.up {
+		p.Logf("letting go of an idle client")
+		_, _ = p.h.Cmd(opDisconnect, []byte{byte(p.handle), byte(p.handle >> 8), 0x13})
+	}
+}
+
 // Notify sends c's value to a client that subscribed. Session goroutine.
 func (p *Peripheral) Notify(c *ServerChar) {
 	if !p.up {
