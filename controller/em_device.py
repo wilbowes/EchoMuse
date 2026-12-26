@@ -10,6 +10,7 @@ import asyncio
 import collections
 import json
 import logging
+import time
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
@@ -26,6 +27,7 @@ import em_playstart
 import em_rttlog
 import em_scenes
 import em_shadow
+import em_speechgate
 import em_tap_burst
 import em_tasks
 import em_tcp
@@ -149,6 +151,7 @@ class Device:
 
         # Transient state — read by em_device_view.merge_device()
         self.speaking  = False
+        self.spoke_at: float | None = None   # monotonic, when speaking last cleared
         self.muted     = False
         # HA's wake word picker (#286); seeded from the DB at connect.
         self.wake_word_enabled = True
@@ -477,6 +480,16 @@ class Device:
             or self.speaking
             or em_player.is_playing(self.device_id)
         )
+
+    def speech_scoring(self) -> str:
+        """How the speech gate scores a turn starting now (em_speechgate). A
+        turn has already ducked or paused our own music, so its state is read
+        as Home Assistant sees it; Sendspin's comes from the Echo."""
+        playing = (self.speaking or self.speaker_busy > 0
+                   or em_player.reported_state(self.device_id) == em_player.PLAYING
+                   or (self.sendspin or {}).get("state") == "playing")
+        since = None if self.spoke_at is None else time.monotonic() - self.spoke_at
+        return em_speechgate.scoring_for(playing=playing, since_spoke_s=since)
 
     # ── Playback completion ──────────────────────────────────────────
     #
@@ -1035,6 +1048,8 @@ class Device:
         if self.speaking == value:
             return
         self.speaking = value
+        if not value:
+            self.spoke_at = time.monotonic()
         if value:
             # Mutually exclusive phases. Leaving `thinking` set meant the tile
             # FELL BACK to Thinking the moment speaking cleared, instead of

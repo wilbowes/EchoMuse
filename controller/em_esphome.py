@@ -1789,7 +1789,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # open, speech_seen comes from the gate rather than the RMS check,
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
-        vad = em_speechgate.new_turn()
+        vad = em_speechgate.new_turn(device.speech_scoring(), device.noise_floor)
         gate = em_speechgate.SpeechGate() if vad is not None else None
         # Whether the early beam lock in the gate branch below has fired
         # this turn: at most one per turn, however many frames clear the
@@ -1954,7 +1954,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     frames = gate.push(payload, prob)
                     if gate.open and not speech_seen:
                         speech_seen = True
-                        log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f}")
+                        log.info(f"[{self._log_name}] Speech gate {gate.summary()}, p={prob:.2f} ({vad.scoring} x{vad.gain:.1f})")
                         em_tasks.spawn(device.beam_lock())
                     elif not gate.open and not early_locked and _is_speech(payload):
                         # The stream this loop is scoring can be the quiet one
@@ -2049,7 +2049,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # — which is why #137 spent nine days on two theories that a
             # single number would have settled.
             if gate is not None and not gate.open:
-                log.info(f"[{self._log_name}] Speech gate {gate.summary()}")
+                log.info(f"[{self._log_name}] Speech gate {gate.summary()} ({vad.scoring} x{vad.gain:.1f})")
             ns_reporter = denoiser if denoiser is not None else ns_reporter
             if ns_reporter is not None:
                 log.info(f"[{self._log_name}] NS: {ns_reporter.zero_report()}")

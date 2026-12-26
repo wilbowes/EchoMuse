@@ -49,6 +49,9 @@ class FakeDevice:
         self.noise_floor = 0.01
         self.beam_locks = 0
 
+    def speech_scoring(self):
+        return em_speechgate.QUIET
+
     async def beam_lock(self):
         self.beam_locks += 1
 
@@ -60,6 +63,8 @@ class HeldScorer:
 
     def __init__(self):
         self.probs = []
+
+    scoring, gain = em_speechgate.QUIET, 1.0
 
     def prob(self, _frame: bytes) -> float:
         self.probs.append(0.03)
@@ -73,7 +78,7 @@ def frame(amplitude: int) -> bytes:
 
 def test_rms_speech_while_the_gate_still_holds_locks_the_beam(monkeypatch):
     scorer = HeldScorer()
-    monkeypatch.setattr(em_speechgate, "new_turn", lambda: scorer)
+    monkeypatch.setattr(em_speechgate, "new_turn", lambda *_a: scorer)
 
     async def main():
         s = satellite()
@@ -93,7 +98,7 @@ def test_rms_speech_while_the_gate_still_holds_locks_the_beam(monkeypatch):
 
 
 def test_frames_below_the_noise_floor_never_lock_the_beam(monkeypatch):
-    monkeypatch.setattr(em_speechgate, "new_turn", HeldScorer)
+    monkeypatch.setattr(em_speechgate, "new_turn", lambda *_a: HeldScorer())
 
     async def main():
         s = satellite()
@@ -112,7 +117,7 @@ def test_frames_below_the_noise_floor_never_lock_the_beam(monkeypatch):
 
 
 def test_the_early_lock_does_not_disarm_the_no_speech_timeout(monkeypatch):
-    monkeypatch.setattr(em_speechgate, "new_turn", HeldScorer)
+    monkeypatch.setattr(em_speechgate, "new_turn", lambda *_a: HeldScorer())
     # The real verdict with the 5s window shortened, so the test does not
     # wait it out. What is proved is the input: RMS speech under a held gate
     # must not count as speech_seen, or a quiet omni stream the gate never
