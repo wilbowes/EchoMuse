@@ -38,6 +38,11 @@ Lives on the controller, not the device, so it covers both listening modes,
 every trigger (wake, button, follow-up) and any board built against the wire
 spec. Privacy is unaffected: this runs after the Echo's own gate has opened.
 
+Two ways of scoring, chosen per turn by `scoring_for` (#1293). Whispers sit
+right at the bar of the one the numbers above came from: 23 of 30 passed at
+1 m, against 30 of 30 scored the way Silero is normally run. That way also
+passes more ducked-music residue, so it is used only when the Echo was silent.
+
 Fails open. Without the model the turn streams exactly as before.
 
 `SpeechGate` is pure and tested; `Silero` needs onnxruntime and is not.
@@ -46,6 +51,7 @@ Fails open. Without the model the turn streams exactly as before.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from collections import deque
@@ -69,10 +75,45 @@ MAX_HOLD_S = 8.0
 RELEASE_LEAD_S = 1.2
 FRAME_S = 0.08
 
-# 640 samples (40ms) per model call, two per 80ms frame. The frame's
+# RESIDUE: 640 samples (40ms) per model call, two per 80ms frame. The frame's
 # probability is their mean, which is how openwakeword's wrapper scores and
 # what the thresholds above were measured with.
 CHUNK = 640
+# QUIET: the 512 samples Silero is trained on, the frame scoring as its best
+# chunk. Frames are not a whole number of these, so the rest is carried over.
+QUIET_CHUNK = 512
+RESIDUE, QUIET = "residue", "quiet"
+# Silero misses speech that is quiet in absolute terms. Of 20 whispers at about
+# -45 dBFS in a room at -54 (15LE, 2026-12-26), replaying the recordings opened
+# 14 as they were and 20 with 6 dB added; live, 8 of 10 fresh ones. So a QUIET
+# turn is scored as if its room sat at QUIET_FLOOR_DBFS, against the floor the
+# Echo reports (-54 to -49 that night). Following the room matters: 6 dB in one
+# at -39 opened on its own noise. Only what is scored is raised, never what HA
+# is sent.
+QUIET_FLOOR_DBFS = -45.0
+QUIET_GAIN_MAX_DB = 6.0
+# How long after the Echo last spoke its own sound may still be in the room
+# and in the echo canceller. Generous: a whispered follow-up straight after a
+# reply is judged as it always was.
+SETTLE_S = 2.0
+
+
+def scoring_for(*, playing: bool, since_spoke_s: float | None) -> str:
+    """How to score a turn: QUIET only when the Echo was making no sound.
+    `playing` is music from any source, or a reply still sounding;
+    `since_spoke_s` is None if it has not spoken since it connected."""
+    if playing or (since_spoke_s is not None and since_spoke_s < SETTLE_S):
+        return RESIDUE
+    return QUIET
+
+
+def gain_for(scoring: str, noise_floor: float) -> float:
+    """Linear gain on what Silero hears. `noise_floor` is the room's RMS, 0..1;
+    0 is not measured yet, which gets none."""
+    if scoring != QUIET or noise_floor <= 0:
+        return 1.0
+    db = QUIET_FLOOR_DBFS - 20 * math.log10(noise_floor)
+    return 10 ** (min(max(db, 0.0), QUIET_GAIN_MAX_DB) / 20)
 
 
 class SpeechGate:
@@ -161,24 +202,35 @@ class Silero:
     """Per-turn Silero state over the shared session. Not thread-safe: one
     turn scores its frames in order, one at a time."""
 
-    def __init__(self, session):
+    def __init__(self, session, scoring: str = RESIDUE, gain: float = 1.0):
         self._sess = session
+        self.scoring = scoring
+        self.gain = gain
+        self._chunk = QUIET_CHUNK if scoring == QUIET else CHUNK
+        self._rest = np.zeros(0, dtype=np.float32)
         self._h = np.zeros((2, 1, 64), dtype=np.float32)
         self._c = np.zeros((2, 1, 64), dtype=np.float32)
         self._sr = np.array(16000, dtype=np.int64)
 
     def prob(self, frame: bytes) -> float:
         x = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32767.0
+        if self.gain != 1.0:
+            x = np.clip(x * self.gain, -1.0, 1.0)
+        if self.scoring == QUIET:
+            x = np.concatenate([self._rest, x])
+            self._rest = x[len(x) - len(x) % self._chunk:]
         ps = []
-        for i in range(0, len(x) - CHUNK + 1, CHUNK):
+        for i in range(0, len(x) - self._chunk + 1, self._chunk):
             out, self._h, self._c = self._sess.run(
-                None, {"input": x[None, i:i + CHUNK], "h": self._h,
+                None, {"input": x[None, i:i + self._chunk], "h": self._h,
                        "c": self._c, "sr": self._sr})
             ps.append(float(out[0][0]))
-        return float(np.mean(ps)) if ps else 0.0
+        if not ps:
+            return 0.0
+        return max(ps) if self.scoring == QUIET else float(np.mean(ps))
 
 
-def new_turn() -> Silero | None:
+def new_turn(scoring: str = RESIDUE, noise_floor: float = 0.0) -> Silero | None:
     """A scorer for one turn, or None if the model is unavailable."""
     sess = _get_session()
-    return Silero(sess) if sess is not None else None
+    return Silero(sess, scoring, gain_for(scoring, noise_floor)) if sess is not None else None

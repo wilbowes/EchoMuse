@@ -279,7 +279,7 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_config_sections.py` | Section scoping, `STATE_KEYS`, `FLEET_KEYS` |
 | `em_recordings.py` | Utterance WAVs; ownership-checked `resolve` |
 | `em_turnclock.py` | **No-speech measured from the first real audio frame**, not turn start; `FIRST_AUDIO_GRACE` |
-| `em_speechgate.py` | Holds turn audio until Silero hears speech; all triggers and modes; fails open |
+| `em_speechgate.py` | Holds turn audio until Silero hears speech; all triggers and modes; fails open. Scored the sensitive way only when the Echo was silent (`Device.speech_scoring`): it passes whispers, and music residue |
 | `em_wakelevel.py` | Wake level; same definition as `device/internal/client/wakelevel.go`, shared vector |
 | `em_endpoints.py` | `controller.json`; fleet sync removes only `managed_by` files, the wizard any |
 | `em_wifi.py` | SSID/PSK rules mirroring `ssid.go` and `_ssidProblem`/`_pskProblem` |
