@@ -1883,6 +1883,14 @@ different controller without the scanner callback being rebuilt.
   supplicant output buffered across restarts, so which try got which reason is
   not certain. A join Wil believed correct was refused twice on the
   first retry; a typo was not excluded.
+- **Rescued from a cold start with no network** (15LE, 2026-12-26, emOS
+  emos-v0.13-dev.1 installed as a trial over the network, build
+  20261226-0152-dev): power pulled with the conf naming a network that does
+  not exist. The firmware started 131 s into the boot, the button and the
+  phone did the rest, on the network 14 s after the press and registered
+  within 45 s of that. Before this, emOS never started the firmware without a
+  network, and every earlier test had cut the WiFi of a running Echo, which
+  hid it.
 - **SSIDs are case-sensitive and people type them by hand**: two of six tries
   were a real network's name without its capitals, 45 s each and the same
   "unable to connect".
