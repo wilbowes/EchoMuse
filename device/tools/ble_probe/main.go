@@ -60,11 +60,12 @@ func main() {
 	improvPress := flag.Int("improv-press", 5, "with -improv: seconds after a client connects that the action button counts as pressed")
 	improvName := flag.String("improv-name", "EchoMuse test", "with -improv: the name advertised")
 	improvPublic := flag.Bool("improv-public", false, "with -improv: use the chip's own address, not a random static one")
+	improvEnc := flag.Int("improv-encrypt", 0, "with -improv: 0 only if the client asks, 1 suggest encryption, 2 require it")
 	hci := flag.String("hci", "", "with -improv: tcp host:port of a virtual controller, in place of the chip")
 	flag.Parse()
 
 	if *improvFor > 0 {
-		runImprov(*improvFor, *improvPress, *improvName, *hci, *improvPublic, *vendor)
+		runImprov(*improvFor, *improvPress, *improvName, *hci, *improvPublic, *vendor, *improvEnc)
 		return
 	}
 	if *host != "" {

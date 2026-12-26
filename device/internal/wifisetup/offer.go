@@ -31,11 +31,23 @@ type Offer struct {
 	cancel  context.CancelFunc
 }
 
+// Encryption of the link the passphrase comes over. A client that pairs of its
+// own accord gets it whatever this says.
+type Encryption int
+
+const (
+	EncryptIfAsked Encryption = iota // the standard: Improv says nothing about it
+	EncryptSuggest                   // the Echo suggests it, and takes a network either way
+	EncryptRequire                   // no network is taken without it
+)
+
 // OfferConfig is what an Offer needs from the Echo.
 type OfferConfig struct {
 	Name     string   // advertised, and Device Info's fourth string
 	Info     []string // firmware name, version, hardware
 	Identify func()
+	// Encryption is how hard to try for a link nobody can listen to.
+	Encryption Encryption
 	// Join joins a network and says how it went. It may block.
 	Join func(ssid []byte, pass string) error
 }
@@ -56,7 +68,8 @@ func NewOffer(c OfferConfig) *Offer {
 	state := &bluetooth.ServerChar{UUID: improvUUID(1), Props: rn, Read: read(func() byte { return byte(svc.State()) })}
 	fault := &bluetooth.ServerChar{UUID: improvUUID(2), Props: rn, Read: read(func() byte { return byte(svc.Error()) })}
 	command := &bluetooth.ServerChar{UUID: improvUUID(3), Props: bluetooth.PropWrite,
-		Write: func(b []byte) byte { svc.Write(time.Now(), b); return 0 }}
+		Encrypted: c.Encryption == EncryptRequire,
+		Write:     func(b []byte) byte { svc.Write(time.Now(), b); return 0 }}
 	result := &bluetooth.ServerChar{UUID: improvUUID(4), Props: rn, Read: svc.Result}
 	caps := &bluetooth.ServerChar{UUID: improvUUID(5), Props: bluetooth.PropRead, Read: read(svc.Capabilities)}
 
@@ -71,6 +84,7 @@ func NewOffer(c OfferConfig) *Offer {
 		{UUID: improvUUID(0), Chars: []*bluetooth.ServerChar{state, fault, command, result, caps}},
 	}))
 	o.Peripheral = p
+	p.AskEncryption = c.Encryption == EncryptSuggest
 	p.Logf = func(f string, a ...any) { log.Printf("[setup] "+f, a...) }
 	p.Advert = func() (adv, scanRsp []byte) {
 		// Improv wants the service and its data in one advertisement, not the
@@ -82,7 +96,9 @@ func NewOffer(c OfferConfig) *Offer {
 	}
 
 	svc.Join = func(ssid, pass string) {
+		encrypted := p.Server.Encrypted
 		go func() {
+			log.Printf("[setup] network received, link encrypted: %v", encrypted)
 			err := c.Join([]byte(ssid), pass)
 			if err != nil {
 				log.Printf("[setup] not joined: %v", err)

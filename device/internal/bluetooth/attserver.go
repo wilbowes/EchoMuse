@@ -24,11 +24,14 @@ const (
 	attErrReadNotPermit = 0x02
 	attErrWriteNotPerm  = 0x03
 	attErrInvalidPDU    = 0x04
-	attErrInvalidOffset = 0x07
-	attErrPrepQueueFull = 0x09
-	attErrInvalidLength = 0x0D
-	attErrGroupType     = 0x10
-	uuidCCCD            = 0x2902
+	// Insufficient Authentication: the code for a link with no key yet
+	// (Vol 3 Part C 10.3.1).
+	attErrAuthentication = 0x05
+	attErrInvalidOffset  = 0x07
+	attErrPrepQueueFull  = 0x09
+	attErrInvalidLength  = 0x0D
+	attErrGroupType      = 0x10
+	uuidCCCD             = 0x2902
 
 	attServerMTU = 247
 	attMaxValue  = 512
@@ -48,6 +51,9 @@ type ServerChar struct {
 	Props byte
 	Read  func() []byte
 	Write func([]byte) byte
+	// Encrypted refuses writes on a link that is not. The refusal is what
+	// makes a client pair, so none needs to know about it beforehand.
+	Encrypted bool
 
 	value uint16
 	cccd  uint16
@@ -65,6 +71,7 @@ type serverAttr struct {
 	end   uint16 // last handle of the group, for a service declaration
 	read  func() []byte
 	write func([]byte) byte
+	enc   bool
 }
 
 type preparedWrite struct {
@@ -78,6 +85,8 @@ type ATTServer struct {
 	chars    []*ServerChar
 	mtu      int
 	prepared []preparedWrite
+	// Encrypted is whether the link is, as the chip last said.
+	Encrypted bool
 }
 
 // UUID128 turns the canonical big-endian bytes into ATT's order.
@@ -104,7 +113,7 @@ func NewATTServer(services []ServerService) *ATTServer {
 				val.read = c.Read
 			}
 			if c.Props&PropWrite != 0 {
-				val.write = c.Write
+				val.write, val.enc = c.Write, c.Encrypted
 			}
 			s.attrs = append(s.attrs, serverAttr{typ: UUID16(uuidCharacteristic), read: fixed(d)}, val)
 			if c.Props&PropNotify != 0 {
@@ -139,7 +148,7 @@ func cccdAttr(c *ServerChar) serverAttr {
 
 // Reset starts over for a new client.
 func (s *ATTServer) Reset() {
-	s.mtu, s.prepared = attDefaultMTU, nil
+	s.mtu, s.prepared, s.Encrypted = attDefaultMTU, nil, false
 	for _, c := range s.chars {
 		c.on = false
 	}
@@ -232,6 +241,8 @@ func (s *ATTServer) Handle(p []byte) []byte {
 			return fail(h, attErrInvalidHandle)
 		} else if a.write == nil {
 			return fail(h, attErrWriteNotPerm)
+		} else if a.enc && !s.Encrypted {
+			return fail(h, attErrAuthentication)
 		}
 		held := len(p) - 5
 		for _, w := range s.prepared {
@@ -275,6 +286,8 @@ func (s *ATTServer) write(h uint16, v []byte) byte {
 		return attErrInvalidHandle
 	case a.write == nil:
 		return attErrWriteNotPerm
+	case a.enc && !s.Encrypted:
+		return attErrAuthentication
 	case len(v) > attMaxValue:
 		return attErrInvalidLength
 	}

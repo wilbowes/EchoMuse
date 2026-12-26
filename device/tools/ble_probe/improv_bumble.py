@@ -6,7 +6,7 @@ implementation that is not ours. No Bluetooth hardware is used.
 
     pip install bumble
     CGO_ENABLED=0 go build -o /tmp/ble_probe ./tools/ble_probe
-    python improv_bumble.py /tmp/ble_probe
+    python improv_bumble.py /tmp/ble_probe      # and again with 2: encryption required
 """
 import asyncio
 import sys
@@ -93,12 +93,12 @@ async def long_write(peer, handle, value, step):
     await peer.gatt_client.send_request(att.ATT_Execute_Write_Request(flags=1))
 
 
-async def main(probe):
+async def main(probe, mode):
     link = LocalLink()
     async with await open_transport(f"tcp-server:127.0.0.1:{PORT}") as wire:
         Controller("echo", host_source=wire.source, host_sink=wire.sink, link=link)
         proc = await asyncio.create_subprocess_exec(
-            probe, "-improv", "50", "-improv-press", "1", "-hci", f"127.0.0.1:{PORT}")
+            probe, "-improv", "50", "-improv-press", "1", "-improv-encrypt", str(mode), "-hci", f"127.0.0.1:{PORT}")
         phone_ctl = Controller("phone", link=link)
         phone = Device.with_hci("phone", hci.Address("F0:F1:F2:F3:F4:F5"), phone_ctl, phone_ctl)
         phone_ctl.host = phone.host
@@ -115,11 +115,8 @@ async def main(probe):
             await write(wifi(b"home", b"password"))
             await until("refused before the press", lambda: errors[-1:] == [b"\x04"])
             await until("the press reaches the phone", lambda: states[-1:] == [b"\x02"])
-            try:
-                await asyncio.wait_for(conn.pair(), 5)
-                sys.exit("FAIL paired")
-            except Exception as e:
-                print("ok   pairing refused:", type(e).__name__)
+            await asyncio.wait_for(conn.pair(), 5)
+            await until("a client that pairs is encrypted", lambda: conn.is_encrypted)
             await long_write(peer, c[char(3)].handle, wifi(b"fail", b"password" * 4), 18)
             await until("joining, from a long write", lambda: states[-1:] == [b"\x03"])
             await until("failure reported", lambda: errors[-1:] == [b"\x03"])
@@ -134,10 +131,29 @@ async def main(probe):
             await until("empty result", lambda: results[-1:] == [b"\x01\x00\x01"])
             await conn.disconnect()
 
+        async def required(peer, conn, c, write, states, errors, results):
+            from bumble.core import ProtocolError
+            await until("the press reaches the phone", lambda: states[-1:] == [b"\x02"])
+            try:
+                await write(wifi(b"home", b"password"))
+                sys.exit("FAIL took a passphrase in the clear")
+            except ProtocolError as e:
+                expect("refused in the clear, asking to pair", e.error_code, 5)
+            await asyncio.wait_for(conn.pair(), 5)
+            await until("encrypted", lambda: conn.is_encrypted)
+            await write(wifi(b"home", b"password"))
+            await until("joined over it", lambda: states[-1:] == [b"\x04"])
+            await conn.disconnect()
+
+        if mode == 2:
+            print("-- encryption required"); await session(phone, None, required)
+            return expect("probe exits cleanly", await asyncio.wait_for(proc.wait(), 10), 0)
         print("-- default MTU"); await session(phone, None, first)
         print("-- MTU 517"); await session(phone, 517, second)
         expect("probe exits cleanly", await asyncio.wait_for(proc.wait(), 10), 0)
 
 
-asyncio.run(asyncio.wait_for(main(sys.argv[1]), 55))
+MODE = int(sys.argv[2]) if len(sys.argv) > 2 else 0  # -improv-encrypt
+PORT += MODE
+asyncio.run(asyncio.wait_for(main(sys.argv[1], MODE), 55))
 print("PASS")

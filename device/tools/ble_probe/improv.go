@@ -20,13 +20,14 @@ import (
 // it is checked, and answered after three seconds with success, or with
 // "unable to connect" when it is named "fail". The passphrase is never
 // printed, only its length.
-func runImprov(seconds, press int, name, hci string, public bool, vendor string) {
+func runImprov(seconds, press int, name, hci string, public bool, vendor string, encrypt int) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
 	o := wifisetup.NewOffer(wifisetup.OfferConfig{
-		Name:     name,
-		Info:     []string{"EchoMuse", "bench", "Echo Dot"},
-		Identify: func() { log.Print("identify: the ring would flash now") },
+		Name:       name,
+		Encryption: wifisetup.Encryption(encrypt),
+		Info:       []string{"EchoMuse", "bench", "Echo Dot"},
+		Identify:   func() { log.Print("identify: the ring would flash now") },
 		Join: func(ssid []byte, pass string) error {
 			log.Printf("network received: %q, passphrase of %d characters", ssid, len(pass))
 			time.Sleep(3 * time.Second)

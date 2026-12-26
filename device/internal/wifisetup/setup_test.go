@@ -90,6 +90,7 @@ func TestPressIsOnlyForUsWhileOffering(t *testing.T) {
 			t.Errorf("state %d: ring %d", st, s.Ring())
 		}
 	}
+	o.state.Store(uint32(improv.Provisioned))
 	if s.Press() {
 		t.Fatal("took a press with a network already joined")
 	}

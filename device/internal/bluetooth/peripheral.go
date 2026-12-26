@@ -4,7 +4,8 @@ package bluetooth
 // an ATTServer answers it. One goroutine owns the session; anything from
 // outside reaches it through Do.
 //
-// Links are not encrypted: a pairing request is refused by SMP's own means.
+// A client that pairs gets an encrypted link (smp.go). AskEncryption has the
+// Echo suggest it, and ServerChar.Encrypted insists.
 
 import (
 	"context"
@@ -24,7 +25,11 @@ const (
 	peripheralOutMax  = 64
 	peripheralTickInt = 250 * time.Millisecond
 
-	opReadRSSI = 0x05<<10 | 0x0005
+	opReadRSSI       = 0x05<<10 | 0x0005
+	opLELTKReply     = 0x08<<10 | 0x001A
+	opLELTKNoKey     = 0x08<<10 | 0x001B
+	evtEncChange     = 0x08
+	leSubeventLTKReq = 0x05
 
 	// What the Echo asks a client for once a link works. An iPhone picks a
 	// 720ms supervision timeout, which one busy moment on the shared antenna
@@ -61,11 +66,13 @@ type Peripheral struct {
 	// OwnAddr is a random static address, or empty for the chip's own.
 	OwnAddr []byte
 	// Init is sent after the reset, before anything else.
-	Init         []HCICommand
-	OnConnect    func()
-	OnDisconnect func(reason byte)
-	OnTick       func(time.Time)
-	Logf         func(format string, args ...any)
+	Init      []HCICommand
+	OnConnect func()
+	// AskEncryption sends a Security Request as soon as a link works.
+	AskEncryption bool
+	OnDisconnect  func(reason byte)
+	OnTick        func(time.Time)
+	Logf          func(format string, args ...any)
 	// OnRSSI, when set, is told the link's signal about once a second.
 	OnRSSI func(dBm int)
 
@@ -79,6 +86,8 @@ type Peripheral struct {
 	credits int
 	unacked int
 	heard   int // PDUs from this client
+	own     smpAddr
+	smp     smpResponder
 	aclLen  int
 	out     [][]byte
 }
@@ -146,6 +155,11 @@ func (p *Peripheral) Run(ctx context.Context, rw io.ReadWriteCloser) error {
 		} else {
 			random = true
 		}
+	}
+	if random {
+		p.own = newSMPAddr(1, p.OwnAddr)
+	} else if cc, err := h.Cmd(opReadBdAddr, nil); err == nil && len(cc.params) >= 6 {
+		p.own = newSMPAddr(0, cc.params[:6])
 	}
 	if _, err := h.Cmd(opLESetAdvParams, advParams(random)); err != nil {
 		return err
@@ -281,6 +295,10 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 				float64(binary.LittleEndian.Uint16(pkt[7:9]))*1.25, int(binary.LittleEndian.Uint16(pkt[11:13]))*10)
 			return
 		}
+		if len(pkt) >= 16 && pkt[3] == leSubeventLTKReq {
+			p.giveKey(pkt[4:6], pkt[6:14], pkt[14:16])
+			return
+		}
 		cc, ok := parseConnComplete(pkt)
 		if !ok {
 			return
@@ -293,6 +311,9 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 		}
 		p.up, p.handle, p.out, p.heard = true, cc.handle, nil, 0
 		p.Server.Reset()
+		// The last key stays good for this session: a phone that lost the
+		// link comes back with it, under an address of its own choosing.
+		p.smp = smpResponder{own: p.own, peer: newSMPAddr(pkt[8], pkt[9:15]), ltk: p.smp.ltk}
 		p.Logf("client connected, interval %.1fms, latency %d, timeout %dms", cc.intervalMs, cc.latency, cc.timeoutMs)
 		if p.OnConnect != nil {
 			p.OnConnect()
@@ -314,6 +335,12 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 		if p.OnDisconnect != nil {
 			p.OnDisconnect(pkt[6])
 		}
+	case evtEncChange:
+		// status(1), handle(2), on(1)
+		if len(pkt) >= 7 && p.up && binary.LittleEndian.Uint16(pkt[4:6])&0x0FFF == p.handle {
+			p.Server.Encrypted = pkt[3] == 0 && pkt[6] != 0
+			p.Logf("link encrypted: %v (status 0x%02x)", p.Server.Encrypted, pkt[3])
+		}
 	case evtNumCompletedPackets:
 		body := pkt[4:]
 		for i := 0; i < int(pkt[3]) && len(body) >= 4; i, body = i+1, body[4:] {
@@ -326,6 +353,17 @@ func (p *Peripheral) packet(reasm *aclReassembler, pkt []byte) {
 	}
 }
 
+// giveKey answers the chip when the client starts encrypting.
+func (p *Peripheral) giveKey(handle, rnd, ediv []byte) {
+	op, params := uint16(opLELTKNoKey), handle
+	if ltk := p.smp.ltkFor(rnd, ediv); ltk != nil {
+		op, params = opLELTKReply, append(append([]byte(nil), handle...), ltk...)
+	}
+	if _, err := p.h.Cmd(op, params); err != nil {
+		p.Logf("key for the link: %v", err)
+	}
+}
+
 func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
 	if len(pdu) == 0 {
 		return
@@ -333,6 +371,9 @@ func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
 	p.heard++
 	if p.heard == 1 {
 		p.queue(cidLESig, connParamRequest(1))
+		if p.AskEncryption && !p.Server.Encrypted {
+			p.queue(cidSMP, []byte{smpSecurityReq, smpAuthSC})
+		}
 	}
 	switch cid {
 	case cidATT:
@@ -348,8 +389,11 @@ func (p *Peripheral) l2cap(cid uint16, pdu []byte) {
 			p.queue(cid, []byte{0x01, pdu[1], 2, 0, 0, 0})
 		}
 	case cidSMP:
-		if pdu[0] == 0x01 { // Pairing Request → Pairing Failed: Not Supported
-			p.queue(cid, []byte{0x05, 0x05})
+		for _, r := range p.smp.Handle(pdu) {
+			if r[0] == smpFailed {
+				p.Logf("pairing failed, reason 0x%02x", r[1])
+			}
+			p.queue(cid, r)
 		}
 	}
 }
