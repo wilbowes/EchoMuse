@@ -107,7 +107,7 @@ class _Session:
 
     def run(self, _outs, feeds):
         x = feeds["input"]
-        assert x.shape == (1, sg.CHUNK)
+        assert x.shape in ((1, sg.CHUNK), (1, sg.QUIET_CHUNK))
         self.calls.append(float(feeds["h"][0, 0, 0]))
         h = feeds["h"] + 1.0     # state must be carried from call to call
         return [np.array([[float(np.abs(x).mean())]]), h, feeds["c"]]
@@ -129,3 +129,103 @@ def test_a_new_turn_starts_from_clean_state():
     sess.calls.clear()
     sg.Silero(sess).prob(bytes(2560))
     assert sess.calls[0] == 0.0
+
+
+# ── Two ways of scoring (#1293) ───────────────────────────────────────────────
+
+def test_the_quiet_way_scores_512_samples_carried_across_frames():
+    """1280 is not a whole number of 512s: 2, 3, 2, 3 chunks a frame, with
+    nothing skipped or scored twice."""
+    seen = []
+
+    class Rec(_Session):
+        def run(self, outs, feeds):
+            seen.append(feeds["input"][0].copy())
+            return super().run(outs, feeds)
+
+    v = sg.Silero(Rec(), sg.QUIET)
+    pcm = np.arange(1280 * 4, dtype=np.int16)
+    counts = []
+    for i in range(4):
+        before = len(seen)
+        v.prob(pcm[i * 1280:(i + 1) * 1280].tobytes())
+        counts.append(len(seen) - before)
+    assert counts == [2, 3, 2, 3]
+    assert all(len(s) == 512 for s in seen)
+    assert np.allclose(np.concatenate(seen), pcm / 32767.0)
+
+
+def test_the_quiet_way_takes_the_best_chunk_not_the_mean():
+    x = np.zeros(1280, dtype=np.int16)
+    x[:512] = 16384
+    assert abs(sg.Silero(_Session(), sg.QUIET).prob(x.tobytes()) - 0.5) < 1e-3
+    assert sg.Silero(_Session()).prob(x.tobytes()) < 0.25
+
+
+def test_sensitive_only_when_the_echo_was_silent():
+    assert sg.scoring_for(playing=False, since_spoke_s=None) == sg.QUIET
+    assert sg.scoring_for(playing=False, since_spoke_s=sg.SETTLE_S) == sg.QUIET
+    assert sg.scoring_for(playing=True, since_spoke_s=None) == sg.RESIDUE
+    assert sg.scoring_for(playing=False, since_spoke_s=0.3) == sg.RESIDUE
+
+
+def test_the_default_is_the_old_way():
+    """em_alarm scores speech over a ringing alarm and asks for nothing."""
+    assert sg.Silero(_Session()).scoring == sg.RESIDUE
+
+
+class _Dev:
+    """What Device.speech_scoring reads, without building a Device."""
+    device_id = "G000TEST"
+    speaking = False
+    speaker_busy = 0
+    spoke_at = None
+    sendspin = None
+
+
+def _scoring(monkeypatch, reported="idle", **kw):
+    import em_device
+    import em_player
+    monkeypatch.setattr(em_player, "reported_state", lambda _id: reported)
+    d = _Dev()
+    for k, v in kw.items():
+        setattr(d, k, v)
+    return em_device.Device.speech_scoring(d)
+
+
+def test_every_sound_the_echo_makes_keeps_the_old_way(monkeypatch):
+    import time
+    assert _scoring(monkeypatch) == sg.QUIET
+    assert _scoring(monkeypatch, sendspin={"state": "connected"}) == sg.QUIET
+    assert _scoring(monkeypatch, spoke_at=time.monotonic() - 60) == sg.QUIET
+    # Music the turn has itself paused still reads as playing here.
+    assert _scoring(monkeypatch, reported="playing") == sg.RESIDUE
+    assert _scoring(monkeypatch, sendspin={"state": "playing"}) == sg.RESIDUE
+    assert _scoring(monkeypatch, speaking=True) == sg.RESIDUE
+    assert _scoring(monkeypatch, speaker_busy=1) == sg.RESIDUE
+    assert _scoring(monkeypatch, spoke_at=time.monotonic()) == sg.RESIDUE
+
+
+def test_the_end_of_a_reply_is_noted_where_speaking_clears():
+    import _sources
+    body = _sources.code_only(_sources.def_source("_set_speaking"))
+    assert "self.spoke_at = time.monotonic()" in body
+    turn = _sources.code_only(_sources.def_source("_stream_mic_audio"))
+    assert "em_speechgate.new_turn(device.speech_scoring(), device.noise_floor)" in turn
+
+
+
+def test_a_quiet_room_is_scored_louder_and_a_noisy_one_is_not():
+    db = lambda how, floor_db: 20 * np.log10(sg.gain_for(how, 10 ** (floor_db / 20)))
+    assert abs(db(sg.QUIET, -49) - 4) < 0.01
+    assert abs(db(sg.QUIET, -70) - sg.QUIET_GAIN_MAX_DB) < 0.01
+    assert db(sg.QUIET, sg.QUIET_FLOOR_DBFS) == db(sg.QUIET, -39) == 0
+    assert db(sg.RESIDUE, -60) == 0                 # music turns are untouched
+    assert sg.gain_for(sg.QUIET, 0.0) == 1.0        # floor not measured yet
+
+
+def test_the_gain_reaches_the_model_and_never_the_audio_sent():
+    x = (np.ones(1280) * 8192).astype(np.int16).tobytes()
+    assert abs(sg.Silero(_Session(), sg.QUIET, 2.0).prob(x) - 0.5) < 1e-3
+    assert abs(sg.Silero(_Session(), sg.QUIET, 100.0).prob(x) - 1.0) < 1e-3   # clipped
+    assert sg.SpeechGate().push(x, 0.9) == [x]
