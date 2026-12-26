@@ -37,7 +37,12 @@ func joinRig(t *testing.T, assoc, ip bool) (conf string) {
 		}
 		return os.WriteFile(conf, []byte(c), 0o600)
 	}
-	waitAssoc = func([]byte, time.Duration) bool { return assoc }
+	waitAssoc = func([]byte, time.Duration) error {
+		if !assoc {
+			return errors.New("no")
+		}
+		return nil
+	}
 	hasIPv4 = func() bool { return ip }
 	return conf
 }

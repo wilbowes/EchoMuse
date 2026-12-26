@@ -60,6 +60,7 @@
 package wifi
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -645,12 +646,16 @@ func associatedTo(ssid []byte) bool {
 // waitForAssociation polls for association to ssid, logging the raw
 // supplicant state every 5s so a timeout in the field says what the
 // framework was doing (SCANNING vs 4WAY_HANDSHAKE vs INTERFACE_DISABLED).
-func waitForAssociation(ssid []byte, timeout time.Duration) bool {
+// It ends early when the supplicant says the passphrase is wrong (refused.go).
+func waitForAssociation(ssid []byte, timeout time.Duration) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	refused := watchRefused(ctx)
 	deadline := time.Now().Add(timeout)
 	lastDiag := time.Now()
 	for time.Now().Before(deadline) {
 		if associatedTo(ssid) {
-			return true
+			return nil
 		}
 		if time.Since(lastDiag) >= 5*time.Second {
 			out, _ := wpaCli("status")
@@ -664,10 +669,18 @@ func waitForAssociation(ssid []byte, timeout time.Duration) bool {
 			log.Printf("[wifi] waiting for association to %q — wpa_state=%s", SSIDText(ssid), state)
 			lastDiag = time.Now()
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-refused:
+			// It may have got in meanwhile, on the last try.
+			if !associatedTo(ssid) {
+				return fmt.Errorf("%q refused the passphrase %d times: it is probably wrong", SSIDText(ssid), refusals)
+			}
+			return nil
+		case <-time.After(time.Second):
+		}
 	}
 	log.Printf("[wifi] timed out waiting for association to %q (%s)", SSIDText(ssid), timeout)
-	return false
+	return fmt.Errorf("did not associate to %q within %s (wrong passphrase or AP out of range?)", SSIDText(ssid), timeout)
 }
 
 func setResult(r Result) {
@@ -816,8 +829,8 @@ func change(ssidBytes []byte, psk string, connected func() bool) error {
 		return revert(err)
 	}
 
-	if !waitAssoc(ssidBytes, associateTimeout) {
-		return revert(fmt.Errorf("did not associate to %q within %s (wrong passphrase or AP out of range?)", ssid, associateTimeout))
+	if err := waitAssoc(ssidBytes, associateTimeout); err != nil {
+		return revert(err)
 	}
 	log.Printf("[wifi] associated to %q", ssid)
 
