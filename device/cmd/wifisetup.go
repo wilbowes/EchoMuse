@@ -38,6 +38,8 @@ func newWifiSetup(deviceID, version, hardware string, s *server.Server, scanner 
 				Info:     []string{"EchoMuse", version, hardware},
 				Identify: s.Identify,
 				Join:     wifi.Join,
+				// The HA iOS app pairs when refused (15LE, 2026-12-26).
+				Encryption: wifisetup.EncryptRequire,
 			})
 			o.Peripheral.OwnAddr = bluetooth.StaticRandomAddr(deviceID)
 			return o

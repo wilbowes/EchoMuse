@@ -23,8 +23,11 @@ import (
 // this, leaves the timeout to decide as before.
 const (
 	refusedEvent = "CTRL-EVENT-SSID-TEMP-DISABLED "
-	// refusals is how many in a row are believed. A handshake lost on a poor
-	// link is reported as a wrong key too, so not the first.
+	// refusals is how many in a row are believed. Not the first: a handshake
+	// lost on a poor link is reported as a wrong key too, and the right
+	// passphrase can fail once just after a wrong one (15LE, 2026-12-26).
+	// The supplicant waits 20 s after the second, so a third try would not
+	// have fitted in associateTimeout anyway.
 	refusals = 2
 	// ctrlCheck is how often a silent supplicant is asked whether it is still
 	// the one we attached to.

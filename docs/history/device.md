@@ -1866,9 +1866,26 @@ different controller without the scanner callback being rebuilt.
   through the error disconnects the phone and shows it as connected. The Echo
   logged the phone leaving 6 s after the error. The way out is to close the
   sheet and tap Add again, which needs another press on the Echo.
-- **Improv is cleartext.** Neither the iOS, Android, browser nor Python client
-  has pairing code of its own; whether they cope with an attribute that
-  demands encryption is untested.
+- **Encryption works with the app as it is** (15LE, 2026-12-26). Improv is
+  cleartext, and no client has pairing code of its own, but refusing the write
+  with Insufficient Authentication makes iOS pair and repeat it: a pairing
+  prompt, then the network, over LE Secure Connections. The Bluetooth 4.0 chip
+  takes a key worked out in Go. All seven links that day; nothing is left in the
+  phone's Bluetooth list, and it asks again next time. Android, a browser and
+  HA's own server (BlueZ, or an ESPHome proxy) are untested, and the firmware
+  requires encryption.
+- **A wrong passphrase ends the join at the second WRONG_KEY**, 27 s after the
+  network was sent against 45 s before.
+- **The right passphrase can fail once just after a wrong one**. Of six joins made straight after a wrong passphrase, two needed a
+  second try and took 20 and 27 s, the rest 6-12 s; none needed a third. So
+  one refusal must never be believed. Believing two costs nothing the 45 s
+  wait would have saved: hostap holds off 20 s after the second. Seen from
+  supplicant output buffered across restarts, so which try got which reason is
+  not certain. A join Wil believed correct was refused twice on the
+  first retry; a typo was not excluded.
+- **SSIDs are case-sensitive and people type them by hand**: two of six tries
+  were a real network's name without its capitals, 45 s each and the same
+  "unable to connect".
 
 ### Each Echo's own Bluetooth address (#1136, 2026-11-07)
 
