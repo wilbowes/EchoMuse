@@ -1854,6 +1854,18 @@ different controller without the scanner callback being rebuilt.
 - **iOS keeps the first name it saw for an address**, so an Echo's name must
   not change with its state. HA lists one Echo twice: its server's scan by
   address, the phone's own by name.
+- **The firmware's own setup on 15LE** (2026-12-25/26, build 20261225-1104,
+  taken off WiFi by pointing its conf at a network that does not exist): hold,
+  phone, press, and it was on the network 11 s after the press, registered
+  with the controller in the same second, token intact, the phone's link
+  still up. A wrong passphrase was reported after 45 s and the previous conf
+  put back, marker and backup gone.
+- **HA's iOS app then sits on "Connected" for ever**, and that is the app: its
+  Improv SDK calls `didConnect` from `didDisconnectPeripheral`
+  (improv-wifi/sdk-iOS `BluetoothManager.swift`, read 2026-12-25), so tapping
+  through the error disconnects the phone and shows it as connected. The Echo
+  logged the phone leaving 6 s after the error. The way out is to close the
+  sheet and tap Add again, which needs another press on the Echo.
 - **Improv is cleartext.** Neither the iOS, Android, browser nor Python client
   has pairing code of its own; whether they cope with an attribute that
   demands encryption is untested.
