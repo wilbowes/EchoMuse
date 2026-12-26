@@ -149,6 +149,34 @@ int main(void)
         unlink(ROLLBACKREC);
     }
 
+    /* Rolling back to the image already running gains nothing and risks the
+     * boot partition; anything else, or anything unreadable, still does. */
+    {
+        struct { const char *label; int good, differ, want; } g[] = {
+            { "the known-good image is the running one: no rollback", 1, 0, 1 },
+            { "a different known-good image: roll back",              1, 1, 0 },
+            { "no known-good image",                                  0, 0, 0 },
+            { "a known-good file that is not a boot image",           2, 0, 0 },
+        };
+        for (unsigned i = 0; i < sizeof g / sizeof g[0]; i++) {
+            unlink(GOODIMG);
+            write_boot(g[i].good != 2);
+            if (g[i].good)
+                rename(BOOTDEV, GOODIMG);
+            write_boot(1);
+            if (g[i].differ) {
+                FILE *f = fopen(BOOTDEV, "r+");
+                fseek(f, 576, SEEK_SET);
+                fputc(0xAA, f);
+                fclose(f);
+            }
+            int got = good_is_running();
+            printf("%s  %s\n", got == g[i].want ? "ok  " : "FAIL", g[i].label);
+            failures += got != g[i].want;
+        }
+        unlink(GOODIMG);
+    }
+
     /* A boot.state that cannot be written stops the trial counter, so a bad
      * image would never fall back, and nothing else on the device says why.
      * Both ways it can fail must leave a line in the trail. */

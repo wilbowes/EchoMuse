@@ -1122,6 +1122,20 @@ static int image_id_hex(const char *path, char hex[41])
     return 0;
 }
 
+/* Whether the known-good image is the one already running.
+ *
+ * A boot counts as failed until it has had a network, so an Echo plugged in
+ * where its network is not used to rewrite its boot partition with the image
+ * it was running, on every fourth start: no gain, and a chance to lose power
+ * half way through, offered to somebody busy unplugging it. Whatever is wrong
+ * there, this image is not it. Unreadable ids are not equal: roll back. */
+static int good_is_running(void)
+{
+    char run[41], good[41];
+    return image_id_hex(BOOTDEV, run) == 0 && image_id_hex(GOODIMG, good) == 0
+        && strcmp(run, good) == 0;
+}
+
 /* Say that a rollback happened, for whoever asks later.
  *
  * The restore removes the trial mark and leaves the device looking as it did
@@ -2511,6 +2525,28 @@ static const char *wpa_conf(void)
  * a mark that was already there when the boot began is init's to act on, and
  * once it has gone it does not count again. */
 #define NET_WAIT_TURNS   24             /* 5s turns: two minutes */
+
+/* Whether the conf names any network. The setup wizard boots emOS with one
+ * that does not, scans over the console and waits for somebody to choose, for
+ * as long as that takes: no wait is running out there, and the firmware
+ * starting under it would turn the ring orange in the middle of a setup that
+ * is going well. The firmware asks the same (wifi.Configured) before it
+ * offers a new network. */
+static int conf_has_network(const char *conf)
+{
+    FILE *f = fopen(conf, "r");
+    if (!f)
+        return 0;
+    char line[512];
+    int found = 0, start = 1;
+    while (!found && fgets(line, sizeof line, f)) {
+        const char *p = line + strspn(line, " \t");
+        found = start && strncmp(p, "network={", 9) == 0;
+        start = strchr(line, '\n') != NULL;     /* or the line goes on */
+    }
+    fclose(f);
+    return found;
+}
 #define NET_DO_RELEASE   1
 #define NET_DO_UNDO      2
 
@@ -2985,7 +3021,8 @@ static void net_main(void)
             nocarrier = 0;
         }
 
-        int todo = net_wait(&nw, netup, access(WIFI_PENDING, F_OK) == 0);
+        int todo = conf_has_network(conf)
+                 ? net_wait(&nw, netup, access(WIFI_PENDING, F_OK) == 0) : 0;
         if (todo & NET_DO_RELEASE) {
             netlog("no network after %ds: starting the firmware without it\n",
                    NET_WAIT_TURNS * 5);
@@ -3029,7 +3066,8 @@ static void net_main(void)
             /* Credentials present and still no carrier: say so in the log.
              * Once, and the loop keeps trying. The ring is the firmware's by
              * now (net_wait), and it says "no controller". */
-            if (++nocarrier >= WIFI_FAIL_TURNS && !said_fail) {
+            if (++nocarrier >= WIFI_FAIL_TURNS && !said_fail
+                && conf_has_network(conf)) {
                 said_fail = 1;
                 netlog("no carrier after %ds with %s - giving up quietly\n",
                        WIFI_FAIL_TURNS * 5, conf);
@@ -3414,7 +3452,8 @@ int main(int argc, char **argv)
     if (tries < 0)
         tries = 0;
     note("stage=boot try=%d\n", tries + 1);
-    if (tries >= MAX_TRIES && access(GOODIMG, R_OK) == 0) {
+    if (tries >= MAX_TRIES && access(GOODIMG, R_OK) == 0
+        && !good_is_running()) {
         note("rollback: %d unconfirmed boots, restoring known-good\n", tries);
         restore_good(tries);            /* reboots; returns only on failure */
     }

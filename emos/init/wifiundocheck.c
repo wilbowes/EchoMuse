@@ -107,6 +107,23 @@ int main(void)
            && has(CONF, "network={ssid=\"new\"}\n")
            && access(CONF ".undo", F_OK) != 0);
 
+    /* What the wizard leaves before a network is chosen, and after. */
+    struct { const char *label, *body; int want; } c[] = {
+        { "the wizard's empty conf names no network",
+          "ctrl_interface=/data/misc/wifi/sockets\nupdate_config=1\n", 0 },
+        { "a conf with a network does",
+          "ctrl_interface=/x\n\nnetwork={\n\tssid=\"a\"\n}\n", 1 },
+        { "an indented one does too", "  network={\n}\n", 1 },
+        { "one commented out does not", "#network={\n#}\n", 0 },
+        { "nor one inside another value", "device_name=network={\n", 0 },
+        { "nor an empty file", "", 0 },
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+        put(CUR, c[i].body, 0600);
+        expect(c[i].label, conf_has_network(CUR) == c[i].want);
+    }
+    expect("nor a missing one", conf_has_network(D "/none") == 0);
+
     /* net_wait: when the boot stops waiting, and whose mark it may undo. */
     struct { const char *label; int up, old, gone, made, release, undo; } w[] = {
         /* Turns: `up` the network came, `gone` the mark that was there at

@@ -646,7 +646,9 @@ millisecond, so 10 is lit and superseded immediately.
 reached and **the ring stops**, including the throb: a device that is stuck
 should look stuck.
 
-**No network is not a failed stage.** After two minutes without one the boot
+**No network is not a failed stage.** An Echo whose conf names no network is
+still being set up, and waits at stage 11 for as long as that takes. One that
+has a network and cannot join it stops waiting: after two minutes the boot
 ring goes out and the firmware starts anyway, showing its own orange pulse,
 while the network loop keeps trying. Up to emos-v0.12 the head turned red
 there and the firmware never started, so an Echo moved to another house could
@@ -739,7 +741,8 @@ property and does work.
 init keeps the running image at `/data/emos/boot-good.img` and counts boots
 that were never confirmed. **A boot is confirmed when the network comes up** —
 reachability is the property that makes a device fixable without hands on it.
-After three unconfirmed boots init restores the known-good image, shows an
+After three unconfirmed boots init restores the known-good image (unless it is
+the one already running, as on an Echo that only lacks its network), shows an
 amber ring and reboots.
 
 **An image installed over the network is on trial, and network-up does not
