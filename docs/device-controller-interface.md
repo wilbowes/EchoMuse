@@ -210,7 +210,7 @@ absent optional fields take prior/default behaviour.
 
 | `type` | Payload | Meaning |
 |--------|---------|---------|
-| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect` |
+| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect`, `opus_turns` |
 | `refused` | — | Not admitted: link auth refused this device's credentials (a wrong token, or a token it has stopped presenting). Sent before the close; firmware with `pairing` shows the refused ring, which tells the owner to hold the action button to pair. A device also treats a TLS certificate its CA did not sign as refused. Older firmware ignores it |
 | `pending` | `pairing?` | Not admitted: the device is unapproved, or with `pairing:true` its pairing request is recorded and waiting for an admin. Keep redialling within the window; an approval admits the next dial |
 | `leds` | `leds[]`, `listening?` | One LED frame; `listening:true` marks the listening ring so the direction overlay keys off it |
@@ -267,6 +267,18 @@ board implementer must not read a single global table.
 | `0x06` | ble adverts | Batch of scanned BLE advertisements — **only if the controller announced `ble_adverts_data`** |
 | `0x07` | session audio | `[0x07][session u32 BE][seq u16 BE][PCM]` — private-listening audio, **only if the controller announced `listen_session`** |
 | `0x08` | ble gatt | One JSON result or event of the Bluetooth connection bridge — **only if the controller announced `ble_connect`** |
+| `0x09` | turn audio, Opus | `[0x09][session u32 BE][seq u16 BE][speech u8][packet]` — one 80 ms frame of turn audio as one Opus packet (RFC 6716, 16 kHz mono), **only if the controller announced `opus_turns`** |
+
+`0x09` stands for the raw frame it replaces, with that frame's sequence number:
+a non-zero session is a `0x07` frame, session 0 a `0x01` frame of a bounded
+turn. Both ends reset their codec when the session changes and at sequence 0,
+so a sender starts each mic stream and each session with a fresh encoder. The
+bounded-turn sentinels stay on `0x01`. `speech` is the Echo's own probability
+that the frame holds speech, 0-255 for 0-1, measured before encoding: the
+controller's speech gate uses it as is, because quiet whispers do not score as
+speech once decoded. A sender with no speech model sends raw frames. The always-on wake stream is never
+encoded, because the controller scores it. A sender may drop back to raw frames
+at any time; a controller without libopus does not announce the feature.
 
 `0x04`/`0x05` are safe to reuse because playback frames only ever flow to the
 device and capture frames only ever flow from it. The two capture sentinels are

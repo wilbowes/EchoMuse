@@ -324,6 +324,13 @@ func main() {
 		s.StartAnim(spec)
 	})
 
+	dataClient.SetPlaybackAudible(func(hold time.Duration) bool {
+		return pcmSpeaker.VoiceAudible(hold) || pcmSpeaker.MusicAudible(hold)
+	})
+	dataClient.SetOpusTurns(func() bool {
+		return controlClient.HasFeature(client.FeatureOpusTurns)
+	})
+
 	// BLE proxy scanner — passive scan over /dev/stpbt, batches forwarded to
 	// the controller on the DATA plane where the controller can read them
 	// there, and on the control plane otherwise (#404). Armed from env

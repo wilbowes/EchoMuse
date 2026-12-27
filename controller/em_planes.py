@@ -119,6 +119,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
         _frame_err_suppressed = 0
         async for raw in ws:
             try:
+                raw = device.turn_opus.unwrap(raw)  # Opus back to the raw frame
                 if not isinstance(raw, bytes):
                     continue
                 # Checked before the mic-frame guards below, which would
@@ -152,7 +153,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     # would otherwise hold whatever a PRIOR session last said
                     # (#696 review) — this frame type carries nothing else.
                     for chunk in device.listen_router.frame(
-                            session, pcm, asyncio.get_event_loop().time()):
+                            session, em_listen.Scored(pcm, device.turn_opus.speech), asyncio.get_event_loop().time()):
                         em_turn.put_voice_frame(device, chunk)
                     continue
                 if len(raw) <= em_wire.MIC_HEADER_LEN:
@@ -191,7 +192,8 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     # A VAD-gated turn stream skips frames, so its sequence
                     # does not count time; arrival is the best it offers.
                     _now if device.mic_gated else device.capture_clock.observe(
-                        int.from_bytes(raw[1:3], "big"), _now))
+                        int.from_bytes(raw[1:3], "big"), _now),
+                    device.turn_opus.speech)
                 q = device.voice_queue if device.oww_paused.is_set() else device.mic_queue
                 try:
                     q.put_nowait(payload)

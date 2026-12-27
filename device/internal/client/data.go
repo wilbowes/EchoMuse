@@ -76,6 +76,15 @@ const (
 	// notifying peripheral can be chatty. Only used when the device announces
 	// `ble_connect` and the controller announces it back.
 	frameTypeBleGatt = byte(0x08)
+	// frameTypeOpus carries one 80 ms frame of turn audio as one Opus packet:
+	// [0x09][session u32 BE][seq u16 BE][speech u8][packet]. speech is this
+	// Echo's own score for the frame (turnscore.go). Session 0 is a bounded turn
+	// (a button press or a follow-up), which frameTypeMic carries raw; any
+	// other is the private-listening session frameTypeListen carries raw. The
+	// sequence number is the one that raw frame would have had. Only sent
+	// against a controller announcing opus_turns; the always-on wake stream
+	// is never encoded, because the controller scores it.
+	frameTypeOpus = byte(0x09)
 )
 
 // Listen states, reported to the controller as listen_state. See
@@ -273,6 +282,12 @@ type DataClient struct {
 	// onListenEnd reports a session the device closed on its own (deadline,
 	// mute, link). Set once at wiring time.
 	onListenEnd func(listen.End)
+	// canOpusTurns: can the controller decode turn audio as Opus? nil is no.
+	canOpusTurns func() bool
+
+	// playbackAudible: has this Echo made a sound of its own within hold?
+	// nil is not known. See turnScorer.
+	playbackAudible func(hold time.Duration) bool
 
 	// Hardware echo reference detection (#385). Ch8 of the mic capture is a
 	// loopback of the device's own playback on biscuit, arriving in the same
@@ -1314,6 +1329,9 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			conn.Close()
 		}
 	}
+	// Turn audio as Opus where the controller can decode it (turnopus.go).
+	turnOpus := &turnEncoder{newScorer: d.turnScorer}
+	defer turnOpus.close()
 	sendFrame := func(payload []byte) {
 		frame := make([]byte, 3+len(payload))
 		frame[0] = frameTypeMic
@@ -1330,6 +1348,11 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		if session != listenSession {
 			listenSession, listenSeq = session, 0
 		}
+		if frame := turnOpus.frame(d.opusTurns(), session, listenSeq, payload); frame != nil {
+			listenSeq++
+			writeFrame(frame)
+			return
+		}
 		frame := make([]byte, 7+len(payload))
 		frame[0] = frameTypeListen
 		binary.BigEndian.PutUint32(frame[1:5], session)
@@ -1337,6 +1360,16 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		listenSeq++
 		copy(frame[7:], payload)
 		writeFrame(frame)
+	}
+
+	// sendTurnFrame is sendFrame for the audio of a bounded turn.
+	sendTurnFrame := func(payload []byte) {
+		if frame := turnOpus.frame(d.opusTurns(), 0, seqNum, payload); frame != nil {
+			seqNum++
+			writeFrame(frame)
+			return
+		}
+		sendFrame(payload)
 	}
 
 	// noSpeechTimer fires if speech is never detected within noSpeechTimeout
@@ -1701,7 +1734,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 							pad := make([]byte, vadOwwChunkBytes-len(buf)%vadOwwChunkBytes)
 							buf = append(buf, pad...)
 							for len(buf) >= vadOwwChunkBytes {
-								sendFrame(buf[:vadOwwChunkBytes])
+								sendTurnFrame(buf[:vadOwwChunkBytes])
 								buf = buf[vadOwwChunkBytes:]
 							}
 							buf = buf[:0]
@@ -1714,7 +1747,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			if active {
 				buf = append(buf, mono...)
 				for len(buf) >= vadOwwChunkBytes {
-					sendFrame(buf[:vadOwwChunkBytes])
+					sendTurnFrame(buf[:vadOwwChunkBytes])
 					buf = buf[vadOwwChunkBytes:]
 				}
 			} else {

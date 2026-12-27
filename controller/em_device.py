@@ -20,6 +20,7 @@ import em_events
 import em_limiter
 import em_listen
 import em_mbc
+import em_opus
 import em_pacing
 import em_platform
 import em_player
@@ -305,6 +306,7 @@ class Device:
         # `mono` (em_listen.DeviceClock); dates a private wake's capture.
         self.device_clock = em_listen.DeviceClock()
         self.mic_gated = False
+        self.turn_opus = em_opus.TurnDecoder()
 
         # Per-room noise floor estimate (normalized RMS, 0..1), tracked from
         # the continuous wake stream in wake_word_listener. Measurement only —
