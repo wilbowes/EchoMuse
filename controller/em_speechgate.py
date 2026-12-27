@@ -182,3 +182,12 @@ def new_turn() -> Silero | None:
     """A scorer for one turn, or None if the model is unavailable."""
     sess = _get_session()
     return Silero(sess) if sess is not None else None
+
+
+def rms_is_speech(chunk: bytes, noise_floor: float) -> bool:
+    """Whether one S16_LE PCM frame clears 3x the room noise floor (min 0.004)."""
+    samples = np.frombuffer(chunk, dtype=np.int16)
+    if samples.size == 0:
+        return False
+    rms = float(np.sqrt(np.mean((samples.astype(np.float64) / 32768.0) ** 2)))
+    return rms >= max(3.0 * noise_floor, 0.004)

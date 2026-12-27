@@ -175,3 +175,19 @@ def test_the_wait_check_sees_a_cancel_outside_the_finally(tmp_path):
                  "    finally:\n"
                  "        pass\n")
     assert _unfinalised_waits(p) == ["m.py:2 t in f"]
+
+
+def test_wait_queue_or_event_returns_item_event_or_timeout():
+    async def main():
+        q = asyncio.Queue()
+        ev = asyncio.Event()
+        q.put_nowait("frame")
+        assert await em_tasks.wait_queue_or_event(q, ev, 1.0) == (True, "frame")
+
+        ev.set()
+        assert await em_tasks.wait_queue_or_event(q, ev, 1.0) == (False, None)
+
+        ev.clear()
+        assert await em_tasks.wait_queue_or_event(q, ev, 0.0) == (False, None)
+
+    asyncio.run(main())

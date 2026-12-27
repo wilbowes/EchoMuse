@@ -45,6 +45,17 @@ def put_voice_frame(device: em_device.Device, chunk: bytes) -> None:
             pass
 
 
+def _drain_queue(q: asyncio.Queue) -> int:
+    drained = 0
+    while not q.empty():
+        try:
+            q.get_nowait()
+            drained += 1
+        except asyncio.QueueEmpty:
+            break
+    return drained
+
+
 async def run_voice_locked(device: em_device.Device, trigger_label: str = "unknown",
                             is_wakeword: bool = False, session: int | None = None):
     """
@@ -60,19 +71,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
     trace display, not a control-flow key) so a future change to the label
     format can't silently change behaviour here.
     """
-    drained = 0
-    while not device.mic_queue.empty():
-        try:
-            device.mic_queue.get_nowait()
-            drained += 1
-        except asyncio.QueueEmpty:
-            break
-    while not device.voice_queue.empty():
-        try:
-            device.voice_queue.get_nowait()
-            drained += 1
-        except asyncio.QueueEmpty:
-            break
+    drained = _drain_queue(device.mic_queue) + _drain_queue(device.voice_queue)
     if drained:
         log.info(f"[{device.device_id}] Voice turn: drained {drained} stale frames")
     if session is not None:
@@ -286,8 +285,15 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             # the streaming playback path's buffer drain sleep, so no
             # additional delay is needed here.
             #
-            # The finally block stops the mic unless a barge keeps it open.
-            # Only an HA continuation restarts it with a follow-up window.
+            # C2 fix (2026-07-05 review): the `finally` below runs
+            # device.mic_stop() on every iteration, including the one
+            # that decides to continue — previously nothing ever put the
+            # stream back before looping into the next trigger_voice_turn,
+            # so a continuation turn streamed from a stopped mic and
+            # silently timed out as no_speech every time. Fixed by
+            # calling device.mic_start() (no lock_mic — same ch6 stream
+            # as the wake path; no-ops if somehow already running) in the
+            # continuation branch, before looping.
             #
             # C3 fix: preroll_discard is 0 for button/continuation turns
             # (no wake-word tail to remove — discarding real audio here
@@ -391,8 +397,16 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
 
                 if should_continue and not device.cancel_event.is_set():
                     log.info(f"[{device.device_id}] Continuing conversation (HA requested)")
-                    # Without a wake stream the device also times out silence.
-                    # Use the window it supports on both ends of the link.
+                    # C2 fix: put the mic stream back before looping —
+                    # the finally above just stopped it, and the next
+                    # trigger_voice_turn will read from voice_queue,
+                    # which is fed only while the device stream is
+                    # running. No lock_mic — same ch6 stream as wake.
+                    #
+                    # A private Echo has no wake stream to reuse: the answer
+                    # to a follow-up rides a bounded turn stream, exactly as
+                    # a button press does — the user is expected to speak,
+                    # and it ends at their end of speech.
                     if em_wakeword.follow_up_needs_turn_stream(
                             private=device.private_listening,
                             enabled=device.wake_word_enabled):
@@ -412,13 +426,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                     # device preroll ring will fix this properly later.
                     # Drain stale frames accumulated during TTS playback
                     # before the next turn begins — same as post-wake drain.
-                    drained = 0
-                    while not device.voice_queue.empty():
-                        try:
-                            device.voice_queue.get_nowait()
-                            drained += 1
-                        except asyncio.QueueEmpty:
-                            break
+                    drained = _drain_queue(device.voice_queue)
                     if drained:
                         log.debug(f"[{device.device_id}] Continuation: drained {drained} stale frames")
                     # Re-arm listening state for the follow-up turn.
@@ -447,13 +455,7 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
         # Draining here, while oww_paused is still set, ensures voice_queue is
         # empty before routing flips. The post-turn drain in wake_word_listener
         # (after _run_voice_locked returns) becomes a belt-and-braces no-op.
-        _drained = 0
-        while not device.voice_queue.empty():
-            try:
-                device.voice_queue.get_nowait()
-                _drained += 1
-            except asyncio.QueueEmpty:
-                break
+        _drained = _drain_queue(device.voice_queue)
         if _drained:
             log.info(
                 f"[{device.device_id}] oww_paused drain: "
