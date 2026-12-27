@@ -1260,6 +1260,8 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		lockSnap := config.Get().Snapshot()
 		turnBeamEnabled := lockSnap.BeamformingEnabled != nil && *lockSnap.BeamformingEnabled
 		d.beam.Lock(turnBeamEnabled)
+		// No wake word, so nobody has spoken yet: nothing to point at.
+		d.beam.DropDirection()
 	}
 	d.proc.ResetAGC()
 	d.pipeMu.Unlock()

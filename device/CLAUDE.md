@@ -65,6 +65,9 @@ raw frame (the board's MicArray: biscuit 9ch S24_3LE, Dot 3 4ch S32_LE) → beam
   reopened (Wil, 2026-10-14), judged on wake word and commands at normal voice
   in household noise; only noisy-room captures can rank beams, and until they
   do the selector stays.
+  The ring's pointer is separate (`pointer.go`): arrival times over the 3.5s
+  before the lock, less the room before the wake. Boards with a measured
+  `RadiusMm` only (biscuit); no pointer over playback or on a button turn.
 - **AEC** (`internal/aec/`, vendored SpeexDSP-1.2.1), whole mic path incl. the
   wake stream; **on by default** (`aecEnabled`, since #144, 2026-08-13: barge-in needs it).
   - **Its FFT is pffft** (`src/pffft/`, byte-identical by `vendor.sh`,
