@@ -47,6 +47,7 @@ class FakeDevice:
         self.voice_queue = asyncio.Queue()
         self.cancel_event = asyncio.Event()
         self.noise_floor = 0.01
+        self.listen_session = None
         self.beam_locks = 0
 
     def speech_scoring(self):

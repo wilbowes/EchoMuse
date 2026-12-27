@@ -229,3 +229,33 @@ def test_the_gain_reaches_the_model_and_never_the_audio_sent():
     assert abs(sg.Silero(_Session(), sg.QUIET, 2.0).prob(x) - 0.5) < 1e-3
     assert abs(sg.Silero(_Session(), sg.QUIET, 100.0).prob(x) - 1.0) < 1e-3   # clipped
     assert sg.SpeechGate().push(x, 0.9) == [x]
+
+
+# ── The wake word's own tail ──────────────────────────────────────────────────
+
+def test_the_wake_words_tail_cannot_open_the_gate():
+    g = sg.SpeechGate(skip=4)
+    assert [g.push(b"x", p) for p in (0.1, 0.6, 0.9, 0.7, 0.2, 0.1)] == [[]] * 6
+    assert not g.open and g.peak == 0.2        # the log reports what could have opened it
+
+
+def test_a_command_run_on_from_the_wake_word_is_sent_whole():
+    g = sg.SpeechGate(skip=4)
+    out = [g.push(bytes([i]), 0.9) for i in range(6)]
+    assert out == [[], [], [], [], [bytes([i]) for i in range(5)], [bytes([5])]]
+
+
+def test_only_a_session_the_echo_opened_has_a_tail():
+    import _sources
+    assert sg.tail_frames(7) == sg.WAKE_TAIL_FRAMES
+    assert sg.tail_frames(None) == 0
+    assert "skip=em_speechgate.tail_frames(device.listen_session)" in _sources.code_only(
+        _sources.def_source("_stream_mic_audio"))
+
+
+def test_the_tail_is_as_long_as_the_echos_lead():
+    import re
+    from pathlib import Path
+    go = (Path(__file__).resolve().parents[2] / "device/internal/listen/listen.go").read_text()
+    lead = int(re.search(r"WakeLead = (\d+) \* time.Millisecond", go).group(1))
+    assert (sg.WAKE_TAIL_FRAMES - 1) * 80 < lead <= sg.WAKE_TAIL_FRAMES * 80

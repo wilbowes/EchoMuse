@@ -43,6 +43,12 @@ right at the bar of the one the numbers above came from: 23 of 30 passed at
 1 m, against 30 of 30 scored the way Silero is normally run. That way also
 passes more ducked-music residue, so it is used only when the Echo was silent.
 
+A private wake's session starts before the wake word has quite ended, so the
+Echo has the start of a command run on from it. That tail is speech, and opened
+the gate with nobody talking after it: 10 of 44 silent wakes (15LE, 2026-12-26
+and 27, December's music turns), all by the fourth frame. So those frames are
+held like any other but cannot open it (`tail_frames`).
+
 Fails open. Without the model the turn streams exactly as before.
 
 `SpeechGate` is pure and tested; `Silero` needs onnxruntime and is not.
@@ -96,6 +102,11 @@ QUIET_GAIN_MAX_DB = 6.0
 # and in the echo canceller. Generous: a whispered follow-up straight after a
 # reply is judged as it always was.
 SETTLE_S = 2.0
+# Frames of a private wake's turn that cannot open the gate: listen.WakeLead
+# (260ms) in 80ms frames. With 4, none of those 44 opened, and all 60 commands
+# said in one breath with the wake word still did, 24 of them one word ("stop",
+# "next"), half whispered; at 12, three were lost.
+WAKE_TAIL_FRAMES = 4
 
 
 def scoring_for(*, playing: bool, since_spoke_s: float | None) -> str:
@@ -116,13 +127,22 @@ def gain_for(scoring: str, noise_floor: float) -> float:
     return 10 ** (min(max(db, 0.0), QUIET_GAIN_MAX_DB) / 20)
 
 
+def tail_frames(session: int | None) -> int:
+    """Frames at the start of a turn that may be the wake word. `session` is
+    the one the Echo opened on its own wake, a barge-in's included; None is a
+    wake scored here, whose tail is dropped (em_listen.tail_discard), or a
+    button or follow-up, which has none."""
+    return WAKE_TAIL_FRAMES if session is not None else 0
+
+
 class SpeechGate:
     """Holds a turn's frames until one scores as speech, then passes the
     last RELEASE_LEAD_S of them and everything after."""
 
     def __init__(self, threshold: float = THRESHOLD, max_hold_s: float = MAX_HOLD_S,
-                 release_lead_s: float = RELEASE_LEAD_S):
+                 release_lead_s: float = RELEASE_LEAD_S, skip: int = 0):
         self.threshold = threshold
+        self.skip = skip         # first frames held but never opening it
         self._held: deque[bytes] = deque(maxlen=max(1, int(max_hold_s / FRAME_S)))
         self._lead = max(0, round(release_lead_s / FRAME_S))
         self.trimmed = 0         # held frames not released when it opened
@@ -137,11 +157,13 @@ class SpeechGate:
         self.frames_seen += 1
         if self.open:
             return [frame]
-        self.peak = max(self.peak, prob)
+        early = self.frames_seen <= self.skip
+        if not early:
+            self.peak = max(self.peak, prob)
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
-        if prob < self.threshold:
+        if early or prob < self.threshold:
             return []
         self.open = True
         self.opened_at = self.frames_seen - 1
