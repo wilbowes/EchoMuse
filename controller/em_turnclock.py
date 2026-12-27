@@ -82,6 +82,13 @@ TTS_WAIT_MAX = 120.0
 # follow-up window still gets its full streaming time.
 STREAM_TIMEOUT = 20.0
 
+# The longest a follow-up question can wait for speech (`followUpTimeoutS`).
+FOLLOW_UP_MAX = 15
+
+# The listening ring's dead-man TTL. The microphone can be open for the whole
+# wait and then a full stream, and the ring must not go dark before it closes.
+LISTENING_TTL = int(FOLLOW_UP_MAX + STREAM_TIMEOUT) + 5
+
 
 def no_speech_windows(
     follow_up_timeout: int | None, mic_gated: bool
@@ -117,13 +124,14 @@ async def stream_timeout() -> AsyncIterator[Callable[[], None]]:
         yield on_speech
 
 
-def follow_up_seconds(raw):
-    """Match the add-on's integer range, including for standalone installs."""
-    value = str(raw).strip()
-    if not (value.isdecimal() and len(value) <= 2):
+def follow_up_seconds(value) -> int:
+    """The `followUpTimeoutS` setting in whole seconds, held to 1-15.
+
+    15 is also the most the firmware accepts; it treats anything else as 5.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
         return int(NO_SPEECH_TIMEOUT)
-    seconds = int(value)
-    return seconds if 1 <= seconds <= 15 else int(NO_SPEECH_TIMEOUT)
+    return max(1, min(FOLLOW_UP_MAX, value))
 
 
 def tts_wait_seconds(raw, default=TTS_WAIT_DEFAULT, maximum=TTS_WAIT_MAX):

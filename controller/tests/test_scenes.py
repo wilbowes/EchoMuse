@@ -1,4 +1,5 @@
 import em_scenes
+import em_turnclock
 
 
 def _assert_frame(frame):
@@ -100,7 +101,7 @@ def test_turn_state_ttls_are_bounded():
     can legitimately take.
     """
     scene = em_scenes.resolve({})
-    assert scene["listening_anim"]["ttlSec"] <= 30
+    assert scene["listening_anim"]["ttlSec"] <= 40
     # The spinner spans HA think time AND the TTS fetch, so its TTL has to
     # outlast em_tts_audio.fetch's timeout (60s, two attempts) or it clears
     # the ring during exactly the long responses that need it. Guard the
@@ -193,3 +194,12 @@ def test_no_ha_cue_is_two_throbs_and_self_clearing():
     assert cue["ttlSec"] == 1, \
         "must retire on the device's own ticker with no follow-up message"
     assert cue["ttlSec"] * 1000 / cue["periodMs"] == 2
+
+
+def test_the_listening_ring_outlasts_the_open_microphone():
+    """It must not go dark while the Echo can still be listening: the longest
+    wait for a follow-up answer, then a full stream (#1400)."""
+    longest = em_turnclock.FOLLOW_UP_MAX + em_turnclock.STREAM_TIMEOUT
+    for name in ("standard", "airy", "malevolent", "pride", "custom"):
+        ttl = em_scenes.resolve({"ledScene": name})["listening_anim"]["ttlSec"]
+        assert ttl > longest, name

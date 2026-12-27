@@ -193,6 +193,7 @@ class Device:
         # consulted when 2+ devices are connected — a solo fleet never
         # pays the latency.
         self.wake_arb_ms:   int   = 300
+        self.follow_up_s:   int   = 5    # followUpTimeoutS
         # Q1 fix (2026-07-05 review): openwakeword's built-in speexdsp noise
         # suppressor — 16kHz-native, applied controller-side, only to the
         # wake path (cannot affect STT audio since STT never sees it). Like
@@ -787,6 +788,11 @@ class Device:
         return "sendspin" in (self.capabilities or [])
 
     @property
+    def follow_up_timeout_capable(self) -> bool:
+        """The firmware takes a wait for speech on `mic_start` (#1400)."""
+        return "no_speech_timeout_s" in (self.capabilities or [])
+
+    @property
     def wake_cue_capable(self) -> bool:
         """
         Whether this firmware can play its own wake sound (#120). The
@@ -960,7 +966,7 @@ class Device:
 
     async def mic_start_follow_up(self, seconds: int) -> int | None:
         """Return the negotiated window, or None for legacy turn defaults."""
-        if "no_speech_timeout_s" not in (self.capabilities or []):
+        if not self.follow_up_timeout_capable:
             await self.mic_start_turn()
             return None
         await self._start_locked_mic(no_speech_timeout_s=seconds)

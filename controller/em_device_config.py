@@ -20,6 +20,7 @@ import em_oww_sync
 import em_scenes
 import em_shadow
 import em_tasks
+import em_turnclock
 import em_wake_bar
 
 log = logging.getLogger("echomuse.api")
@@ -89,6 +90,8 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
         live.button_multi_tap_ms = int(effective["buttonMultiTapMs"])
     if "wakeArbitrationMs" in effective:
         live.wake_arb_ms = int(effective["wakeArbitrationMs"])
+    if "followUpTimeoutS" in effective:
+        live.follow_up_s = em_turnclock.follow_up_seconds(effective["followUpTimeoutS"])
     # Consumed controller-side ONLY on the controller-detected wake path
     # (#120): a device that detects its own wake plays the cue itself and
     # never consults this. Mirrored anyway, because the path that does need

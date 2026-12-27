@@ -31,7 +31,7 @@ def test_turn_windows(monkeypatch, private, enabled, capable, expected):
     d = em_device.Device("dev1", "10.0.0.1", caps, None)
     d.wake_word_enabled = enabled
     monkeypatch.setattr(em_device.Device, "private_listening", property(lambda _: private))
-    monkeypatch.setattr(em_esphome, "FOLLOW_UP_TIMEOUT", 10)
+    d.follow_up_s = 10
     controls, turns = [], []
 
     async def send_control(msg):

@@ -161,7 +161,6 @@ ESPHOME_PROJECT_VERSION = os.environ.get(
 TTS_WAIT_TIMEOUT = em_turnclock.tts_wait_seconds(
     os.environ.get("EM_TTS_WAIT_TIMEOUT")
 )
-FOLLOW_UP_TIMEOUT = em_turnclock.follow_up_seconds(os.environ.get("EM_FOLLOW_UP_TIMEOUT"))
 
 # ─── Media player entity ─────────────────────────────────────────────────────
 

@@ -14,10 +14,13 @@ import em_turnclock as tc
 
 
 def test_follow_up_seconds():
-    for raw in (None, "", " ", "bad", "nan", "1.5", "1_0", "-1", "0", "16", "5s"):
-        assert tc.follow_up_seconds(raw) == 5
+    for value in (None, "", "10", 7.5, True):
+        assert tc.follow_up_seconds(value) == 5
     for seconds in (1, 5, 10, 15):
-        assert tc.follow_up_seconds(str(seconds)) == seconds
+        assert tc.follow_up_seconds(seconds) == seconds
+    # The firmware takes 1-15 and reads anything else as 5.
+    assert tc.follow_up_seconds(0) == 1
+    assert tc.follow_up_seconds(60) == 15
 
 
 def test_follow_up_silence_and_speech():

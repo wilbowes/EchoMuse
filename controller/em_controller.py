@@ -97,6 +97,7 @@ import em_eq
 import em_limiter
 import em_mbc
 import em_scenes
+import em_turnclock
 import em_shadow
 import em_wire
 import em_wakeword
@@ -497,6 +498,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         await device.send_control({"type": "config", **config})
         device.mirror_wake_words(config)
         device.wake_arb_ms   = int(config.get("wakeArbitrationMs", 300))
+        device.follow_up_s   = em_turnclock.follow_up_seconds(config.get("followUpTimeoutS"))
         device.mic_gain_db   = float(config.get("micGainDb", 24))
         device.adc_gains     = (int(config.get("adcMicpga", 40)),
                                 int(config.get("adcDigitalGain", 88)))

@@ -168,7 +168,7 @@ The controller reads capabilities via `@property` gates on the `Device` class
 `mic_capable`, `button_hold_capable`, `oww_shadow_capable`,
 `oww_trigger_capable`, `oww_local_capable`, `aec_hw_ref_capable`,
 `pairing_capable`, `ble_connect_capable`, `sendspin_capable`,
-`wake_cue_capable`, `wake_word_off_capable`, `wake_mic_capable`,
+`wake_cue_capable`, `follow_up_timeout_capable`, `wake_word_off_capable`, `wake_mic_capable`,
 `identify_ring_capable`, `volume_cue_capable`, `remote_volume_arc_capable`,
 `response_level_capable`, `stock_sound_capable`, plus direct membership
 checks for the rest. Every
@@ -421,7 +421,7 @@ eqBands, eqLoudness, limiterEnabled, limiterThreshold, limiterRelease,
 bassGuardEnabled, bassGuardDb,
 ledScene, ledListenColor, ledThinkColor,
 meterAttack, meterDecay, meterFloor, meterGamma, meterRef, meterCurve,
-wakeArbitrationMs, duckDb, responseLevel, remoteVolumeArc,
+wakeArbitrationMs, followUpTimeoutS, duckDb, responseLevel, remoteVolumeArc,
 buttonSingleTapEvent, buttonMultiTapMs,
 saveUtterances, streamReply,
 wakeSound, wakeSoundLevel, volumeButtonSound,
@@ -442,7 +442,7 @@ wake word. `owwThreshold2` is its bar, resolved by the controller as
 `owwThreshold` is (`em_wake_bar`); a device given none uses `owwThreshold`.
 
 Not every field is acted on by the device. `owwSpeexNs`, `nsAsr`,
-`saveUtterances`, `streamReply`, `wakeArbitrationMs`, the `wakeClip*` keys
+`saveUtterances`, `streamReply`, `wakeArbitrationMs`, `followUpTimeoutS`, the `wakeClip*` keys
 and the `button*` timing keys are **controller-side**: the device receives
 and ignores them. The output-chain keys (`eq*`, `limiter*`, `bassGuard*`) are
 applied by the device when both sides announce `output_chain`, and by the

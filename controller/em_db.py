@@ -56,6 +56,10 @@ DEFAULT_DEVICE_CONFIG = {
     # first, because the ring is the only other sign the Echo is listening.
     "wakeSound":        False,
     "wakeSoundLevel":   "medium",   # quiet / medium / loud, played by the Echo
+    # followUpTimeoutS: how long the Echo waits for an answer to begin when
+    # Home Assistant asks a follow-up question (#1400), 1-15. Sent with each
+    # follow-up's mic_start, so a wake or a button press keeps its 5 seconds.
+    "followUpTimeoutS": 5,
     # Physical-button volume preview (#637). On by default, matching Alexa's
     # familiar feedback and giving a useful level reference while idle.
     "volumeButtonSound": True,

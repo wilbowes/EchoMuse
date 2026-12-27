@@ -412,10 +412,10 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
                             enabled=device.wake_word_enabled):
                         await device.mic_stop()
                         follow_up_timeout = await device.mic_start_follow_up(
-                            esphome.FOLLOW_UP_TIMEOUT)
+                            device.follow_up_s)
                     else:
                         await device.mic_start()
-                        follow_up_timeout = esphome.FOLLOW_UP_TIMEOUT
+                        follow_up_timeout = device.follow_up_s
                     # Wake sound (#1095): the mic is open for an answer, with no wake word said.
                     if getattr(device, "wake_sound", False) and device.wake_cue_capable:
                         await device.play_cue("wake")

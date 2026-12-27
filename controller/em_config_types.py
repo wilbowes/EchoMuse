@@ -85,6 +85,7 @@ KINDS: dict[str, str] = {
     "buttonSingleTapEvent": BOOL,
     "buttonMultiTapMs": INT,
     "wakeArbitrationMs": INT,
+    "followUpTimeoutS": INT,
     "streamReply": BOOL,
     "owwSpeexNs": BOOL,
     "nsAsr": BOOL,
