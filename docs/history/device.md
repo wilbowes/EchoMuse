@@ -494,7 +494,9 @@ own files that informed it stay off the repo (Amazon's).
   not checked. No microphone batch was dropped. Radar and donut the next
   day, same test beside their live firmware: 16.8 and 16.7 ms a frame, both 21%
   of a core; worst frame 47 and 41 ms; no batch dropped, same 28 of 30 at the same
-  frames. Donut has three cores, the others four.
+  frames. Donut's kernel parks idle cores
+  (`/proc/hps`, floor of two of its four; 2 or 3 seen online), so read `present`, not
+  `online`, for how many it has.
   **Live the next day** (15LE at 1 m, one talker, marks set beforehand): 50
   turns, all as Opus with the Echo's score, 0 capture drops in 20 minutes.
   Normal commands 5 of 5, and 5 of 5 over music. Whispers in a room at -40 dBFS
