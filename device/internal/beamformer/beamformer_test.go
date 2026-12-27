@@ -470,10 +470,12 @@ func TestWarmupAndWindowInAudioTime(t *testing.T) {
 	}
 }
 
-// The reported angle is the microphone in use, even when another direction
-// is louder: the LED arc must not point away from the audio.
+// With no measured array, or a fixed beam, the reported angle is the
+// microphone in use, even when another direction is louder. A measured array
+// points at the voice instead (pointer_test.go).
 func TestAngleIsLockedMicrophone(t *testing.T) {
 	b := warmBeamformer(1e-6)
+	b.point = nil
 	b.lockedChannel = b.directionToChannel[2]
 	b.energySmooth[5] = 1.0
 	raw := scene(0.16)

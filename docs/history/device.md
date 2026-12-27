@@ -115,6 +115,28 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
   `angle` in auto mode was the loudest smoothed direction, not the locked
   mic, so the LED arc could point away from the audio. Found by an external
   review (Codex) of the mic pipeline.
+- **2026-12-27, the ring points at the voice, no longer at the locked
+  microphone** (`beamformer/pointer.go`, biscuit only). Wil: "never felt
+  accurate". The microphone `Lock` picks is not a direction: on a 72mm array a
+  voice is within 3dB at every microphone. 15LE, 39 wakes from one spot at 1m,
+  quiet office: the pick used all six microphones and landed on the two
+  nearest the talker 6 times (chance: 13).
+  - Arrival times (SRP-PHAT, 500-4000Hz, 5 degree grid, loudest 25 of 63
+    64ms frames) put 38 of the same 39 within 30 degrees, all seven mics;
+    the firmware's six edge mics lose nothing that matters.
+  - **The room before the wake is taken off as a cross spectrum.** Without
+    it the pointer went to steady noise: with 15LE's own room noise raised
+    9dB, 3 right, 12 wrong, 14 plain of 29 normal wakes; with it 29 right.
+    Whispers in the quiet room 8 -> 28 of 30.
+  - **Not over playback**: there it reads the Echo's own speaker (42 of 43
+    windows of music), so any loopback in the 3.5s kept means no pointer.
+  - Go code on the same recordings: 28 right, 0 wrong, 8 plain of 36; 0 of
+    12 pointed over music. Live on 15LE: 98-115ms, on its own goroutine; 5
+    of 7 wakes pointed at a cutoff of 0.07, 6 of 6 at 0.05, right by Wil's
+    eye, not measured against marked positions.
+  - The microphone `Lock` picks is unchanged. Picking it by arrival time
+    instead gave no clear gain in transcripts (60 commands, offline).
+  - Owed: radar and donut (`RadiusMm` 0 keeps the old behaviour).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
 
