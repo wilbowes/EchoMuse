@@ -25,6 +25,7 @@ type tapScoring struct {
 	active  func() bool
 	was     bool
 	chans   []int
+	sel     int // the wake stream's mic when chans was planned
 	bufs    [][]byte
 	recent  [][]byte // the wake stream's last primeChunks, to prime taps
 }
@@ -78,18 +79,24 @@ func (d *DataClient) tapPlan(sel int) []int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	on := len(t.scorers) > 0 && t.active != nil && t.active()
-	if on && !t.was {
+	// Planned at the reply's start, and again if the stream's mic moves
+	// mid-reply (a wakeMic push, a lock): else a tap would score the
+	// stream's new mic twice and its old one would go unheard.
+	if on && (!t.was || sel != t.sel) {
 		// Every microphone in turn from the last turn's direction, less the
 		// one the wake stream scores. Dropping the first of the spread
 		// assumed that was it, and when the stream was on another mic one
 		// tap scored the stream's own audio and one mic went unheard
 		// (41C8, 2026-11-20: a tap's scores equal the stream's to 3 places).
-		t.chans = tapChannels(d.beam.SpreadChannels(1<<30), sel, len(t.scorers))
+		chans := tapChannels(d.beam.SpreadChannels(1<<30), sel, len(t.scorers))
 		var hist []byte
 		for _, c := range t.recent {
 			hist = append(hist, c...)
 		}
 		for i, s := range t.scorers {
+			if t.was && i < len(chans) && i < len(t.chans) && chans[i] == t.chans[i] {
+				continue // the same mic as before: its scorer stays warm
+			}
 			if len(hist) > 0 {
 				s.Prime(hist)
 			} else {
@@ -97,6 +104,7 @@ func (d *DataClient) tapPlan(sel int) []int {
 			}
 			t.bufs[i] = t.bufs[i][:0]
 		}
+		t.chans, t.sel = chans, sel
 		log.Printf("[taps] scoring %s over this reply", chanList(t.chans))
 	}
 	t.was = on

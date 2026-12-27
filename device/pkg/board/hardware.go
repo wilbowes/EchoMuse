@@ -214,6 +214,10 @@ type MicArray struct {
 	// Centre is the centre microphone's channel, the one the wake word
 	// listens on by default; -1 when the board has none.
 	Centre int
+	// DefaultWakeMic is the 1-based Perimeter direction used when wakeMic is 0
+	// on a board with no centre microphone (Centre < 0). 0 falls back to
+	// Perimeter[0].
+	DefaultWakeMic int
 	// EchoRef is a channel carrying the device's own playback in the same
 	// frame as the microphones, -1 when there is none.
 	EchoRef int
@@ -321,6 +325,14 @@ var donutMics = MicArray{
 	// barge-ins as fixed beams (6.75 of 10 against 5.25-7.25, 2026-11-20).
 	ReplyTaps: 3,
 }
+
+// dot3VolMinusMics is donutMics listening on ch2 beside Vol- (180 degrees)
+// when wakeMic is 0: Crumpet's choice. Donut keeps Perimeter[0].
+var dot3VolMinusMics = func() MicArray {
+	m := donutMics
+	m.DefaultWakeMic = 2
+	return m
+}()
 
 // biscuitHardware: names read off VVV (FireOS 5.5.5.4) on 2026-10-04, numbers
 // as every build before this one opened them.
