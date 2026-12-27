@@ -192,40 +192,81 @@ func TestTheStreamAfterAFlushBehavesNormally(t *testing.T) {
 	}
 }
 
-// A button cancel with nothing playing still calls flush. There is no drain
-// coming to consume an eosPending armed then, so it carried into the next
-// reply: that reply reported its stats at its first mid-reply dip, and the
-// follow-up window opened while the Echo was still talking.
-func TestAnIdleFlushDoesNotEndTheNextStreamEarly(t *testing.T) {
-	s, _ := newTestStream(256)
-	s.flush() // cancel pressed while idle
-
-	var reports []*StreamStats
-	// The pump loop's round, as pcm_speaker.go runs it.
-	play := func() {
-		for s.ready(24) {
+// A cancel with nothing playing still calls flush. There is no drain coming to
+// consume an eosPending left armed then, so it carried into the next reply:
+// that reply reported its stats at its first mid-reply dip, and the follow-up
+// window opened while the Echo was still talking.
+func TestACancelDoesNotEndTheNextStreamEarly(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// cancel runs up to the cancelled reply's EOS and returns how many
+		// reports that reply should have made.
+		cancel func(t *testing.T, s *audioStream, play func()) int
+	}{
+		{"idle", func(t *testing.T, s *audioStream, play func()) int {
+			s.flush()
+			return 0
+		}},
+		{"before the reply starts playing", func(t *testing.T, s *audioStream, play func()) int {
+			pumpN(t, s, 10)
+			play()
+			s.flush()
+			s.endStream()
+			return 0
+		}},
+		{"before a fully received short reply starts playing", func(t *testing.T, s *audioStream, play func()) int {
+			pumpN(t, s, 10)
+			s.endStream()
+			s.flush()
+			return 0
+		}},
+		{"pressed twice during a reply", func(t *testing.T, s *audioStream, play func()) int {
+			pumpN(t, s, 42)
 			s.take()
-		}
-		if s.playing {
-			if st := s.drained(); st != nil {
-				reports = append(reports, st)
+			s.flush()
+			play()
+			s.flush()
+			s.endStream()
+			return 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestStream(256)
+			var reports []*StreamStats
+			// The pump loop's round, as pcm_speaker.go runs it.
+			play := func() {
+				for s.ready(24) {
+					s.take()
+				}
+				if s.playing.Load() {
+					if st := s.drained(); st != nil {
+						reports = append(reports, st)
+					}
+				}
 			}
-		}
-	}
-	pumpN(t, s, 42)
-	play() // the sender falls behind: a mid-reply dip
-	pumpN(t, s, 193)
-	s.endStream()
-	play()
+			want := tc.cancel(t, s, play)
+			play()
+			if len(reports) != want {
+				t.Fatalf("the cancelled reply made %d reports, want %d", len(reports), want)
+			}
+			reports = nil
 
-	if len(reports) != 1 {
-		t.Fatalf("expected one report at the end of the reply, got %d", len(reports))
-	}
-	if reports[0].Periods != 235 {
-		t.Fatalf("reported after %d periods, want 235", reports[0].Periods)
-	}
-	if reports[0].Underruns != 1 {
-		t.Fatalf("the mid-reply dip is an underrun: got %d", reports[0].Underruns)
+			pumpN(t, s, 42)
+			play() // the sender falls behind: a mid-reply dip
+			pumpN(t, s, 193)
+			s.endStream()
+			play()
+
+			if len(reports) != 1 {
+				t.Fatalf("expected one report at the end of the reply, got %d", len(reports))
+			}
+			if reports[0].Periods != 235 {
+				t.Fatalf("reported after %d periods, want 235", reports[0].Periods)
+			}
+			if reports[0].Underruns != 1 {
+				t.Fatalf("the mid-reply dip is an underrun: got %d", reports[0].Underruns)
+			}
+		})
 	}
 }
 
