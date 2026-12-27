@@ -57,7 +57,8 @@ def _drain_queue(q: asyncio.Queue) -> int:
 
 
 async def run_voice_locked(device: em_device.Device, trigger_label: str = "unknown",
-                            is_wakeword: bool = False, session: int | None = None):
+                            is_wakeword: bool = False, session: int | None = None,
+                            follow_up_timeout: int | None = None):
     """
     session: the private-listening session this turn listens on
     (docs/listening.md), or None for a turn fed by the stream or by a bounded
@@ -70,6 +71,9 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
     parsing trigger_label (which is a free-form string meant for logging/
     trace display, not a control-flow key) so a future change to the label
     format can't silently change behaviour here.
+
+    follow_up_timeout: seconds to wait for speech when this turn answers a
+    question Home Assistant opened with; None keeps the usual 5.
     """
     drained = _drain_queue(device.mic_queue) + _drain_queue(device.voice_queue)
     if drained:
@@ -301,7 +305,6 @@ async def run_voice_locked(device: em_device.Device, trigger_label: str = "unkno
             # on the wake path) and VOICE_PREROLL_DISCARD only for the
             # initial wakeword-triggered turn.
             turn_label      = trigger_label
-            follow_up_timeout = None
             preroll_discard = em_listen.tail_discard(
                 is_wakeword, session is not None, esphome.VOICE_PREROLL_DISCARD)
             while True:

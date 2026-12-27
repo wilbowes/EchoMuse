@@ -64,6 +64,27 @@ def test_turn_windows(monkeypatch, private, enabled, capable, expected):
     assert controls[0] == start
 
 
+def test_a_turn_opened_by_a_question_carries_its_window(monkeypatch):
+    d = em_device.Device("dev1", "10.0.0.1", [], None)
+    seen = []
+
+    async def trigger_voice_turn(follow_up_timeout, **kwargs):
+        seen.append(follow_up_timeout)
+        return False
+
+    monkeypatch.setattr(d, "send_control", AsyncMock())
+    monkeypatch.setattr(em_esphome, "trigger_voice_turn", trigger_voice_turn)
+    for name in ("leds_listening", "leds_turn_end"):
+        monkeypatch.setattr(em_leds, name, AsyncMock())
+    monkeypatch.setattr(em_device, "push_device_state", AsyncMock())
+    for name in ("interrupt", "resume_interrupted"):
+        monkeypatch.setattr(em_controller.em_player, name, AsyncMock())
+    for window in (12, None):
+        asyncio.run(em_turn.run_voice_locked(
+            d, trigger_label="start_conversation", follow_up_timeout=window))
+    assert seen == [12, None]
+
+
 @pytest.mark.parametrize("locked", [False, True])
 def test_first_audio_after_six_seconds(monkeypatch, locked):
     satellite = em_esphome.EchoMuseSatellite(

@@ -632,7 +632,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         async def _start_conversation(_d=_device_ref) -> None:
             # HA has finished asking; the answer is whatever is said next.
             # Same shape as the button turn — a deliberate act with no wake
-            # word, so mic_stop/mic_start_turn to get the beam-locked stream,
+            # word, so mic_stop/mic_start_follow_up to get the beam-locked stream,
             # and preroll_discard 0 because there is no wake-word tail to trim.
             #
             # The mute check is here rather than a refusal further up because
@@ -658,11 +658,11 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             _d.oww_paused_since = asyncio.get_event_loop().time()
             try:
                 await _d.mic_stop()
-                await _d.mic_start_turn()
+                window = await _d.mic_start_follow_up(_d.follow_up_s)
                 await em_turn.run_voice_locked(
                     _d,
                     trigger_label=esphome.CONVERSATION_TRIGGER,
-                    is_wakeword=False,
+                    is_wakeword=False, follow_up_timeout=window,
                 )
             finally:
                 # Back to the ch6 omni wake stream, exactly as the button turn
