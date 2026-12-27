@@ -364,10 +364,22 @@ class Frame(bytes):
     queues is unchanged.
     """
 
-    def __new__(cls, data: bytes, arrived: float, captured: float | None = None):
+    def __new__(cls, data: bytes, arrived: float, captured: float | None = None,
+                speech: float | None = None):
         f = super().__new__(cls, data)
         f.arrived = arrived
         f.captured = arrived if captured is None else captured
+        f.speech = speech        # the Echo's own score, or None
+        return f
+
+
+class Scored(bytes):
+    """Session audio with the Echo's own speech score, for em_speechgate. Audio
+    that came as Opus is not scored here: quiet whispers do not survive it."""
+
+    def __new__(cls, data: bytes, speech: float | None):
+        f = super().__new__(cls, data)
+        f.speech = speech
         return f
 
 

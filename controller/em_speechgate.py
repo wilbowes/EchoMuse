@@ -57,6 +57,7 @@ Fails open. Without the model the turn streams exactly as before.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
@@ -259,6 +260,14 @@ class Silero:
         if not ps:
             return 0.0
         return max(ps) if self.scoring == QUIET else float(np.mean(ps))
+
+
+async def frame_prob(vad: Silero, frame: bytes) -> float:
+    """The Echo's own score where the frame came with one (em_opus), else ours."""
+    speech = getattr(frame, "speech", None)
+    if speech is not None:
+        return speech
+    return await asyncio.get_running_loop().run_in_executor(None, vad.prob, frame)
 
 
 def new_turn(scoring: str = RESIDUE, noise_floor: float = 0.0) -> Silero | None:

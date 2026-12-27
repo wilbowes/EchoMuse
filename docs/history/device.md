@@ -456,6 +456,52 @@ own files that informed it stay off the repo (Amazon's).
   2.10.7 (2026-10-17); 2.10.0-2.10.6 run 9.1.1. Drop the old names when
   supporting those stops being worth the warnings. Interop now checks the
   delay round trip on both.
+- **2026-12-26, turn audio goes up as Opus** (`opus_turns`, frame `0x09`;
+  Wil: first step towards Echoes away from home, and it helps weak WiFi).
+  24 kbps asked for, 21-23 sent, against 256 raw. Word errors on 60 recorded
+  commands (15LE, 1 m, one talker, quiet office), three starts each, Parakeet,
+  one 80 ms packet per frame: whispered raw 7.9%, complexity 5 7.9%, complexity
+  2 7.2%; normal voice 1.8, 0.4, 1.1%. Every 95% interval includes no change;
+  the widest reaches 5.7 points better and 3.8 worse. Not measured: 3 m, a TV
+  on, other speech-to-text engines.
+  **The controller's speech gate cannot judge decoded audio**, so the Echo
+  scores it (next entry). On the same lines, after the wake word, the gate
+  before #1445 (640-sample chunks, mean of two) opened for 23 of 30
+  whispers raw and 15 as Opus; complexity 5 and 10 gave 18 and 17, 48 kbps 18,
+  64 kbps 20, so no setting repairs it. Silero's own framing (512, max) opened
+  for 30 of 30 with or without Opus. That did not hold in a quieter
+  room the same evening: with #1293's fix, 30 live whispers opened 28 times raw
+  and 18 as Opus (32 kbps 20), so the gate has to score raw audio. Normal voice 28 raw, 29 Opus. A round-trip
+  through the codec costs whispers a little score, and that gate's median
+  whisper is 0.60 against a bar of 0.5.
+  CPU on 15LE at 1.3 GHz (`tools/opus_bench`, 60 s of speech, firmware idle
+  beside it): complexity 0 1.8% of a core, 2 2.8%, 5 4.1%, 8 6.9%; at 2 a
+  packet takes 2.2 ms, 3.6 at most. 16, 24 and 32 kbps cost the same. The
+  encoder needs no float sources while `DISABLE_FLOAT_API` is set, which
+  corrects 2026-11-10 above.
+- **2026-12-26, the Echo scores each Opus frame itself** (`turnscore.go`, one
+  byte ahead of the packet). The controller's gate opened for 28 of 30 quiet
+  whispers raw and 18 as Opus (complexity 5 at 32 kbps 20, 12 dB of gain before
+  the encoder 24), yet speech-to-text lost little: words wrong raw 3.8%, 24
+  kbps 4.8% (95% interval of the difference -1.1 to +3.3), 32 kbps 6.3%, with
+  the gain 5.8%, over 28 of them with three starts each. So the gate was the
+  loss, and it scores raw audio now. On 15LE over the same 30 recordings the
+  Echo opened for the same 28 as the controller, every turn at the same frame,
+  peaks equal to four places. Cost beside the live firmware and its wake word,
+  1.3 GHz: scoring 12.6 ms a frame and encoding 4.0, 21% of one core and only
+  while a turn is open; worst frame 46 ms by the clock against 80. The encoder
+  alone reads 4.0 ms here and 2.2 run back to back; probably a cold cache,
+  not checked. No microphone batch was dropped. Not measured: radar and
+  donut.
+  **Live the next day** (15LE at 1 m, one talker, marks set beforehand): 50
+  turns, all as Opus with the Echo's score, 0 capture drops in 20 minutes.
+  Normal commands 5 of 5, and 5 of 5 over music. Whispers in a room at -40 dBFS
+  opened 14 of 15 (mark 12), one word wrong in 14. Silent wakes opened 3 of 14 (mark
+  1), all on the second or third frame, the wake word's own tail; the same turns replayed
+  from raw with the old scoring open 2, so Opus is not why. Replaying the
+  Echo's raw stream gives its scores to 0.01 on 47 of 50 turns once the first
+  60 ms are silenced, as `OpenLead` does. The controller scoring the same Opus
+  audio would have opened 12 of the 15 whispers.
 - **2026-12-13, 9.1.1 dropped: the device sends the spec's forms only (Wil).**
   MA 2.10.16's log flagged C95 (and GA Office) "non-compliant client" on four
   forms; the interop run found a fifth (`pair-finalize` without `pair-init`).

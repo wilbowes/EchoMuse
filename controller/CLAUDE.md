@@ -276,6 +276,7 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_oww_assets.py` | Wake word asset plan. Pure; transports `em_oww_sync`, wizard |
 | `em_shadow.py` | Device crossings vs controller detections |
 | `em_listen.py` | `resolve` — the only source for privacy statements; `SessionRouter` |
+| `em_opus.py` | Turn audio sent as Opus (`0x09`) back to the raw frame it stands for, at the socket |
 | `em_config_sections.py` | Section scoping, `STATE_KEYS`, `FLEET_KEYS` |
 | `em_recordings.py` | Utterance WAVs; ownership-checked `resolve` |
 | `em_turnclock.py` | **No-speech measured from the first real audio frame**, not turn start; `FIRST_AUDIO_GRACE` |

@@ -1685,6 +1685,10 @@ const FeatureListenSession = "listen_session"
 // Absent, the controller is still processing and the device must not.
 const FeatureOutputChain = "output_chain"
 
+// FeatureOpusTurns is announced by a controller that can decode turn audio
+// sent as Opus (frameTypeOpus). Absent, turns go up as raw PCM.
+const FeatureOpusTurns = "opus_turns"
+
 // SendBleAdverts forwards a batch of BLE advertisements to the controller
 // (bluetooth_proxy path). adverts is marshalled as-is — []bluetooth.Advert,
 // whose Data field JSON-encodes as base64. Safe for concurrent use —

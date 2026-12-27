@@ -1949,8 +1949,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 if gate is None:
                     frames = [payload]
                 else:
-                    prob = await asyncio.get_running_loop().run_in_executor(
-                        None, vad.prob, payload)
+                    prob = await em_speechgate.frame_prob(vad, payload)
                     frames = gate.push(payload, prob)
                     if gate.open and not speech_seen:
                         speech_seen = True
