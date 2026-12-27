@@ -47,7 +47,8 @@ A private wake's session starts before the wake word has quite ended, so the
 Echo has the start of a command run on from it. That tail is speech, and opened
 the gate with nobody talking after it: 10 of 44 silent wakes (15LE, 2026-12-26
 and 27, December's music turns), all by the fourth frame. So those frames are
-held like any other but cannot open it (`tail_frames`).
+held like any other but cannot open it (`tail_frames`). The score then takes a
+few frames to fade, so for those the bar is TAIL_THRESHOLD.
 
 Fails open. Without the model the turn streams exactly as before.
 
@@ -107,6 +108,12 @@ SETTLE_S = 2.0
 # said in one breath with the wake word still did, 24 of them one word ("stop",
 # "next"), half whispered; at 12, three were lost.
 WAKE_TAIL_FRAMES = 4
+# And while the tail's score fades, the next frames need more. Live with the
+# four alone, a silent wake still opened the gate at 0.63 on the fifth frame,
+# where a "stop" said in one breath with the wake word scored 0.98 or more.
+# 0.7 to 0.9, for 3 to 5 frames, all part the recordings the same way.
+TAIL_FADE_FRAMES = 4
+TAIL_THRESHOLD = 0.8
 
 
 def scoring_for(*, playing: bool, since_spoke_s: float | None) -> str:
@@ -158,12 +165,14 @@ class SpeechGate:
         if self.open:
             return [frame]
         early = self.frames_seen <= self.skip
+        fading = self.skip and self.frames_seen <= self.skip + TAIL_FADE_FRAMES
+        bar = max(self.threshold, TAIL_THRESHOLD) if fading else self.threshold
         if not early:
             self.peak = max(self.peak, prob)
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
-        if early or prob < self.threshold:
+        if early or prob < bar:
             return []
         self.open = True
         self.opened_at = self.frames_seen - 1

@@ -235,8 +235,16 @@ def test_the_gain_reaches_the_model_and_never_the_audio_sent():
 
 def test_the_wake_words_tail_cannot_open_the_gate():
     g = sg.SpeechGate(skip=4)
-    assert [g.push(b"x", p) for p in (0.1, 0.6, 0.9, 0.7, 0.2, 0.1)] == [[]] * 6
-    assert not g.open and g.peak == 0.2        # the log reports what could have opened it
+    # A silent wake, live on 15LE (2026-12-27 03:08:30): it opened on the fifth.
+    fades = (0.04, 0.56, 0.65, 0.72, 0.63, 0.58, 0.50, 0.40, 0.32, 0.31)
+    assert [g.push(b"x", p) for p in fades] == [[]] * len(fades)
+    assert not g.open and g.peak == 0.63       # never what the tail itself scored
+
+
+def test_the_bar_is_the_usual_one_once_the_tail_has_faded():
+    g = sg.SpeechGate(skip=4)
+    assert [bool(g.push(b"x", 0.55)) for _ in range(9)] == [False] * 8 + [True]
+    assert sg.SpeechGate().push(b"x", 0.55)    # no tail, no higher bar
 
 
 def test_a_command_run_on_from_the_wake_word_is_sent_whole():
