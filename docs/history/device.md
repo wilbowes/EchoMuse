@@ -491,8 +491,10 @@ own files that informed it stay off the repo (Amazon's).
   1.3 GHz: scoring 12.6 ms a frame and encoding 4.0, 21% of one core and only
   while a turn is open; worst frame 46 ms by the clock against 80. The encoder
   alone reads 4.0 ms here and 2.2 run back to back; probably a cold cache,
-  not checked. No microphone batch was dropped. Not measured: radar and
-  donut.
+  not checked. No microphone batch was dropped. Radar and donut the next
+  day, same test beside their live firmware: 16.8 and 16.7 ms a frame, both 21%
+  of a core; worst frame 47 and 41 ms; no batch dropped, same 28 of 30 at the same
+  frames. Donut has three cores, the others four.
   **Live the next day** (15LE at 1 m, one talker, marks set beforehand): 50
   turns, all as Opus with the Echo's score, 0 capture drops in 20 minutes.
   Normal commands 5 of 5, and 5 of 5 over music. Whispers in a room at -40 dBFS
