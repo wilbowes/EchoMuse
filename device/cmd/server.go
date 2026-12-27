@@ -1323,18 +1323,11 @@ func applyAecConfig(canceller *aec.Canceller, dataClient *client.DataClient) {
 // perpetually warming up.
 var shadowState struct {
 	mode    string
-	model   string
 	lastErr string
-	// streamSig is the streaming embedding file the running scorer was
-	// built beside (shadow.StreamFileSig), so one installed later is noticed.
-	streamSig string
-	// wakeEndSig is the classifier file the wake-end templates were read
-	// from (classifierSig): the controller re-sends a classifier with
-	// templates stamped in under the same name, and that must take effect.
-	wakeEndSig string
-	// model2 and wakeEnd2Sig are the second wake word's (#112).
-	model2      string
-	wakeEnd2Sig string
+	// built is the words and files the running scorer, its taps and the
+	// wake-end templates were read from, so a file installed or replaced
+	// later is noticed.
+	built shadow.Built
 }
 
 // applyShadowConfig starts, stops or re-points on-device wake word scoring from
@@ -1365,24 +1358,16 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			dc.SetWakeEnd2(nil)
 			log.Printf("[shadow] on-device wake word disabled")
 		}
-		shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
-		shadowState.model2 = model2
+		shadowState.mode, shadowState.lastErr = mode, ""
 		return
 	}
 
-	// Already running for this model: thresholds and the mode change live.
-	// Unless the streaming embedding model has appeared or changed since the
-	// scorer was built (#893): the controller installs it after connect and
-	// then pushes the config, and this is where that takes effect.
-	streamSig := shadow.StreamFileSig()
-	// A second word that was not installed when the scorer was built, and is
-	// now, rebuilds it: the controller installs, then pushes the config.
-	secondArrived := func(sc *shadow.Scorer) bool {
-		return model2 != "" && shadow.ModelStem(model2) != shadow.ModelStem(model) &&
-			!sc.HasSecond() && classifierSig(model2) != ""
-	}
-	if sc := dc.ShadowScorer(); sc != nil && shadowState.model == model &&
-		shadowState.model2 == model2 && shadowState.streamSig == streamSig && !secondArrived(sc) {
+	// Already running for these words and files: thresholds and the mode
+	// change live. The controller installs a file (the streaming embedding,
+	// #893; a second word, #112; a re-trained model under its old name,
+	// #1444) and then pushes the config, and this is where that takes effect.
+	files := shadow.CurrentFiles(model, model2)
+	if sc := dc.ShadowScorer(); sc != nil && !shadowState.built.Stale(files) {
 		sc.SetThreshold(threshold)
 		sc.SetThreshold2(threshold2)
 		sc.SetMinFrames(snap.OwwMinFrames)
@@ -1394,16 +1379,6 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 			sc.SetReplyAudible(nil)
 		}
 		syncReplyTaps(dc, cc, spk, srv, model, threshold, false)
-		if sig := classifierSig(model); sig != shadowState.wakeEndSig {
-			dc.SetWakeEnd(openWakeEnd(model))
-			shadowState.wakeEndSig = sig
-		}
-		if sc.HasSecond() {
-			if sig := classifierSig(model2); sig != shadowState.wakeEnd2Sig {
-				dc.SetWakeEnd2(openWakeEnd(model2))
-				shadowState.wakeEnd2Sig = sig
-			}
-		}
 		if shadowState.mode != mode {
 			shadowState.mode = mode
 			log.Printf("[shadow] mode now %q (%s)", mode, actsOnCrossings(mode))
@@ -1427,7 +1402,7 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 		dc.SetShadowScorer(nil)
 		dc.SetWakeEnd(nil)
 		dc.SetWakeEnd2(nil)
-		shadowState.mode, shadowState.model, shadowState.model2 = mode, model, model2
+		shadowState.mode = mode
 		return
 	}
 	sc.SetThreshold2(threshold2)
@@ -1444,18 +1419,15 @@ func applyShadowConfig(dc *client.DataClient, cc *client.ControlClient,
 	}
 	dc.SetShadowScorer(sc)
 	dc.SetWakeEnd(openWakeEnd(model))
-	shadowState.wakeEndSig = classifierSig(model)
 	if sc.HasSecond() {
 		dc.SetWakeEnd2(openWakeEnd(model2))
-		shadowState.wakeEnd2Sig = classifierSig(model2)
 	} else {
 		dc.SetWakeEnd2(nil)
-		shadowState.wakeEnd2Sig = ""
+		// Not loaded, so its file arriving is a change.
+		files.Classifier2 = ""
 	}
-	shadowState.model2 = model2
 	syncReplyTaps(dc, cc, spk, srv, model, threshold, true)
-	shadowState.mode, shadowState.model, shadowState.lastErr = mode, model, ""
-	shadowState.streamSig = streamSig
+	shadowState.mode, shadowState.lastErr, shadowState.built = mode, "", files
 	bargeNote := "barge-in off"
 	if snap.BargeInEnabled != nil && *snap.BargeInEnabled {
 		bargeNote = fmt.Sprintf("barge-in bar %.2f", snap.BargeInThreshold)

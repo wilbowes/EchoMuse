@@ -280,7 +280,7 @@ before the crossing, without templates) until `listen_close` or a device limit. 
   Templates are an ONNX `metadata_props` entry (`echomuse.wakeend.v1`, base64
   `.wakeend`) in the classifier: the forge stamps its models, the controller
   stamps stock ones (`em_wakeend`). Reloaded when the classifier file changes
-  (`classifierSig`). Judge changes by Whisper's clean-start window, never by
+  (`shadow.Built`). Judge changes by Whisper's clean-start window, never by
   distance to a marked end; `testdata/wakeend_ref.py` is the reference.
 - A crossing inside an open session is words — `Gate.Open` refuses.
 - **`mic_stop` ends only a lock_mic turn**, never local listening or a session
