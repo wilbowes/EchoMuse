@@ -157,6 +157,17 @@ def test_both_planes_hand_the_score_on_and_the_turn_uses_it():
     assert "em_speechgate.frame_prob(vad, payload)" in _sources.code_only(_sources.def_source("_stream_mic_audio"))
 
 
+def test_nothing_scores_an_echos_audio_past_its_own_score():
+    """A ringing alarm listens for speech on the same audio as a turn, and did
+    its own scoring. Whatever hears an Echo asks frame_prob."""
+    callers = [p.name for p in _sources.MODULES
+               if ".prob(" in _sources.code_only(p.read_text())
+               or "vad.prob" in _sources.code_only(p.read_text())]
+    assert callers == ["em_speechgate.py"]
+    assert _sources.code_only(_sources.def_source("dismiss_by_speech")).count(
+        "await em_speechgate.frame_prob(vad, frame)") == 2
+
+
 def test_both_halves_score_alike():
     go = (ROOT / "device" / "internal" / "client" / "turnscore.go").read_text()
     def const(name):
