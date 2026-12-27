@@ -72,6 +72,8 @@ type pointer struct {
 	mu    sync.Mutex
 	turn  int     // the lock a running estimate belongs to
 	angle float64 // -1: none, or not worked out yet
+
+	running sync.WaitGroup // estimates in progress, for tests to wait on
 }
 
 // newPointer returns nil for a board whose array has not been measured.
@@ -129,7 +131,9 @@ func (p *pointer) start() {
 			win[m] = append(win[m], p.ring[(p.next+i)%pointerPeriods][m]...)
 		}
 	}
+	p.running.Add(1)
 	go func() {
+		defer p.running.Done()
 		began := time.Now()
 		angle, contrast := direction(win, noisePeriods*periodFrames, p.x, p.y)
 		if contrast < pointerMinContrast {

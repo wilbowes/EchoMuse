@@ -4,7 +4,6 @@ import (
 	"math"
 	"math/rand"
 	"testing"
-	"time"
 
 	"github.com/wilbowes/EchoMuse/pkg/board"
 )
@@ -59,13 +58,11 @@ func pointed(t *testing.T, b *Beamformer, raw []byte, steer float64) float64 {
 	period := periodFrames * board.BiscuitMics().Channels * 3
 	b.Process(raw, steer, 1)
 	b.Lock(true)
-	quiet := make([]byte, period)
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		if _, a := b.Process(quiet, steer, 1); a >= 0 {
-			return a
-		}
+	if b.point != nil {
+		b.point.running.Wait()
 	}
-	return -1
+	_, angle := b.Process(make([]byte, period), steer, 1)
+	return angle
 }
 
 func TestTheRingPointsAtTheVoice(t *testing.T) {
@@ -108,7 +105,7 @@ func TestADroppedDirectionDoesNotComeBack(t *testing.T) {
 	b.Process(planeWave(90, 0.01, 0.003, 112, false), -1, 1)
 	b.Lock(true)
 	b.DropDirection()
-	time.Sleep(500 * time.Millisecond)
+	b.point.running.Wait()
 	if got := b.point.current(); got >= 0 {
 		t.Errorf("dropped, then pointed at %.0f°", got)
 	}
