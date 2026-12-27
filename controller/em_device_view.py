@@ -295,10 +295,10 @@ def merge_device(row, boot: dict | None = None) -> dict:
         # Gates the tap-as-event toggle — see em_button.decide.
         "buttonHoldCapable": getattr(live, "button_hold_capable", False) if live else False,
         # Whether the device found its ambient light sensor, so "no sensor" and
-        # "no reading yet" differ (#90: nothing on screen showed the lux value
-        # and the only way to check was a support bundle).
+        # "no reading yet" differ (#90: the lux value was only in a bundle).
         "ambientLightCapable":
             "ambient_light" in (getattr(live, "capabilities", []) or []) if live else False,
+        "board": em_state.boards.get(device_id, ""),  # which mics to offer
         "sshCapable": "ssh" in (getattr(live, "capabilities", []) or []) if live else False,
         "wakeWord2Capable": "wake_word_2" in (getattr(live, "capabilities", []) or []) if live else False,
         # WiFi change state (survives the reconnect a change causes)

@@ -419,9 +419,15 @@ async def on_oww_shadow_cross(device: em_device.Device, msg: dict) -> None:
     # for comparison ONLY — nothing here starts a turn, and
     # that is the entire point of shadow mode.
     device.shadow.record_cross(msg.get("score"), msg.get("ageMs"))
-    _consider_on_device_wake_sample(
-        device, msg, device.shadow.threshold
-    )
+    # The Echo also reports a crossing here while muted or with its wake word
+    # off. The capture buffer then holds an earlier turn, not this wake, and
+    # neither state is one to record in. Nor is private listening, for the
+    # reason on_oww_wake gives.
+    if (device.listen_view.streams and not device.muted
+            and device.wake_word_enabled):
+        _consider_on_device_wake_sample(
+            device, msg, device.shadow.threshold
+        )
     log.info(
         f"[{device_id}] on-device wake crossing: "
         f"score={msg.get('score')} age={msg.get('ageMs')}ms "

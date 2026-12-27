@@ -10,15 +10,17 @@ import asyncio
 import collections
 import json
 import logging
-import os
+import time
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
+import em_db
 import em_esphome as esphome
 import em_events
 import em_limiter
 import em_listen
 import em_mbc
+import em_opus
 import em_pacing
 import em_platform
 import em_player
@@ -26,6 +28,7 @@ import em_playstart
 import em_rttlog
 import em_scenes
 import em_shadow
+import em_speechgate
 import em_tap_burst
 import em_tasks
 import em_tcp
@@ -44,8 +47,9 @@ RTT_EXCURSION_MS = 200
 
 
 # Wake word
-OWW_MODEL     = os.environ.get("OWW_MODEL", "hey_jarvis")
-OWW_THRESHOLD = float(os.environ.get("OWW_THRESHOLD", "0.5"))
+# Until the first config is applied; the stored config always holds both.
+OWW_MODEL     = em_db.DEFAULT_DEVICE_CONFIG["owwModel"]
+OWW_THRESHOLD = em_db.DEFAULT_DEVICE_CONFIG["owwThreshold"]
 
 
 # How long a speaker stream will wait, IN TOTAL, for a dropped data connection
@@ -148,6 +152,7 @@ class Device:
 
         # Transient state — read by em_device_view.merge_device()
         self.speaking  = False
+        self.spoke_at: float | None = None   # monotonic, when speaking last cleared
         self.muted     = False
         # HA's wake word picker (#286); seeded from the DB at connect.
         self.wake_word_enabled = True
@@ -181,7 +186,7 @@ class Device:
         # caching a snapshot at startup, so config changes take effect
         # without requiring a device reconnect.
         self.oww_threshold: float = OWW_THRESHOLD
-        self.oww_model:     str   = f"{OWW_MODEL}_v0.1"
+        self.oww_model:     str   = OWW_MODEL
         self.oww_model2: str = ""                  # second wake word (#112); "" = one
         self.oww_threshold2: float = OWW_THRESHOLD
         # Multi-device wake arbitration window (ms, 0 = off). Only
@@ -301,6 +306,7 @@ class Device:
         # `mono` (em_listen.DeviceClock); dates a private wake's capture.
         self.device_clock = em_listen.DeviceClock()
         self.mic_gated = False
+        self.turn_opus = em_opus.TurnDecoder()
 
         # Per-room noise floor estimate (normalized RMS, 0..1), tracked from
         # the continuous wake stream in wake_word_listener. Measurement only —
@@ -476,6 +482,16 @@ class Device:
             or self.speaking
             or em_player.is_playing(self.device_id)
         )
+
+    def speech_scoring(self) -> str:
+        """How the speech gate scores a turn starting now (em_speechgate). A
+        turn has already ducked or paused our own music, so its state is read
+        as Home Assistant sees it; Sendspin's comes from the Echo."""
+        playing = (self.speaking or self.speaker_busy > 0
+                   or em_player.reported_state(self.device_id) == em_player.PLAYING
+                   or (self.sendspin or {}).get("state") == "playing")
+        since = None if self.spoke_at is None else time.monotonic() - self.spoke_at
+        return em_speechgate.scoring_for(playing=playing, since_spoke_s=since)
 
     # ── Playback completion ──────────────────────────────────────────
     #
@@ -1004,7 +1020,7 @@ class Device:
         """The controller-side copies of the wake words the Echo was sent:
         what the controller-side wake path scores, and what a wake names."""
         self.oww_threshold  = float(config.get("owwThreshold", OWW_THRESHOLD))
-        self.oww_model      = config.get("owwModel", f"{OWW_MODEL}_v0.1")
+        self.oww_model      = config.get("owwModel", OWW_MODEL)
         self.oww_model2     = (config.get("owwModel2") or "").strip()
         self.oww_threshold2 = float(config.get("owwThreshold2", self.oww_threshold))
 
@@ -1045,6 +1061,8 @@ class Device:
         if self.speaking == value:
             return
         self.speaking = value
+        if not value:
+            self.spoke_at = time.monotonic()
         if value:
             # Mutually exclusive phases. Leaving `thinking` set meant the tile
             # FELL BACK to Thinking the moment speaking cleared, instead of

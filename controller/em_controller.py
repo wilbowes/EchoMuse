@@ -44,6 +44,7 @@ Device WebSocket protocol:
     <binary> [0x01][seq_hi][seq_lo][PCM mono S16_LE 2560 bytes]
     <binary> [0x06][JSON {"adverts": [...]}]   (only if ble_adverts_data)
     <binary> [0x07][session u32][seq u16][PCM]  (only if listen_session)
+    <binary> [0x09][session u32][seq u16][speech u8][Opus packet]  (only if opus_turns)
 
   /data — Server → Device:
     <binary> [0x02][PCM mono S16_LE 48kHz — 4096 bytes per period]
@@ -87,6 +88,7 @@ import em_config_types
 import em_dbwriter
 import em_tasks
 import em_device
+import em_opus
 import em_platform
 import em_boards
 import em_tcp
@@ -181,7 +183,6 @@ MDNS_NAME    = os.environ.get("MDNS_NAME", "echomuse")
 DB_PATH      = os.environ.get("DB_PATH", "echomuse.db")
 
 # Device approval mode — overridden by system_config after db.init()
-DEVICE_APPROVAL = os.environ.get("DEVICE_APPROVAL", "strict")
 
 
 PING_INTERVAL_SEC = 5.0
@@ -345,7 +346,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
 
         loop         = asyncio.get_event_loop()
         approval_mode = await loop.run_in_executor(
-            None, db.get_config, "device_approval", DEVICE_APPROVAL
+            None, db.get_config, "device_approval", "strict"
         )
         row          = await loop.run_in_executor(None, db.get_device, device_id)
 
@@ -460,7 +461,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         await device.send_control({
             "type": "ack",
             "device_id": device_id,
-            "features": em_wire.CONTROLLER_FEATURES,
+            "features": em_opus.announce(em_wire.CONTROLLER_FEATURES),
             # The device's wall clock. An Echo has no RTC that survives a
             # power cut and boots reading 2010; under emOS nothing ever
             # corrects it, because bionic resolves through Android's property

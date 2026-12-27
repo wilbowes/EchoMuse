@@ -79,7 +79,7 @@ def test_first_audio_after_six_seconds(monkeypatch, locked):
     dev.voice_queue.put_nowait(em_esphome.VAD_SENTINEL_END)
     sent = []
     monkeypatch.setattr(satellite, "_send_one", sent.append)
-    monkeypatch.setattr(em_speechgate, "new_turn", lambda: None)
+    monkeypatch.setattr(em_speechgate, "new_turn", lambda *_: None)
     # Turn starts at zero. The first watchdog poll sees six seconds elapsed.
     times = iter([0.0])
     monkeypatch.setattr(em_esphome, "time", SimpleNamespace(monotonic=lambda: next(times, 6.0)))
@@ -119,7 +119,7 @@ def _make_turn_fixture(monkeypatch, clock, *, save_utterances=False):
             satellite._tts_event.set()
 
     monkeypatch.setattr(satellite, "_send_one", send_one)
-    monkeypatch.setattr(em_speechgate, "new_turn", lambda: None)
+    monkeypatch.setattr(em_speechgate, "new_turn", lambda *_: None)
     monkeypatch.setattr(em_esphome.em_turn_record, "persist_turn", AsyncMock())
     monkeypatch.setattr(em_esphome.em_events, "push", AsyncMock())
     monkeypatch.setattr(

@@ -251,8 +251,8 @@ func startLoopback(l *board.Layout) (chan []byte, error) {
 // never closed and subscribers never see EOF.
 //
 // Capture-loss telemetry (2026-07-10): the ALSA ring is only PeriodSize ×
-// PeriodCount = 160ms deep, so any stall of this chain longer than that
-// loses whole batches at the hardware with no error surfaced anywhere —
+// PeriodCount = 160ms deep, and a read waits for 64ms of it (AvailMin), so a
+// stall longer than about 96ms loses audio with no error surfaced anywhere —
 // discovered via the AEC reference governor tripping every ~20s on backlogs
 // of exactly N×2560 samples. Two measurements below: per-batch arrival gaps
 // (a gap ≫ the batch duration is an overrun in progress) and a ~1/min
@@ -260,11 +260,16 @@ func startLoopback(l *board.Layout) (chan []byte, error) {
 //
 // THE LEDGER'S SIGN IS ITS WHOLE MEANING, and it reads both ways. Positive
 // (wall ahead of audio) is audio the pipeline never got — overruns, the case
-// this was built for. Negative is the capture clock running FAST, which is
-// the ordinary state of this hardware and not a fault.
+// this was built for. Negative is audio delivered TWICE: reads returning
+// stale periods from the ring, the fault #1238 fixed. A healthy device sits at
+// 0ppm (15LE and 41C8, 2026-11-20), so a trend either way is a fault.
+//
+// Until #1238 the negative side was read as a fast capture clock and called
+// normal. What follows is that measurement, kept because the arithmetic is how
+// to recognise the fault if it returns.
 //
 // Measured on SPJ over 11.8h, 2026-09-02: skew went -154ms to -14809ms, a
-// steady **+345ppm** of the ALSA sample clock against CLOCK_MONOTONIC. The
+// steady 345ppm more audio than CLOCK_MONOTONIC allows. The
 // starting -154ms is just this loop counting the first batch's 160ms while
 // wall starts at its arrival; everything after is the rate mismatch.
 //
@@ -276,13 +281,6 @@ func startLoopback(l *board.Layout) (chan []byte, error) {
 // 345ppm = 464s predicted against ~462s observed, which is what identifies
 // it. So step-shaped growth does NOT distinguish overruns from drift; the
 // SIGN does, and a device that is losing audio also raises stalls.
-//
-// Consequence for whoever reads a long uptime: seconds of accumulated
-// negative skew are expected and mean nothing is wrong.
-//
-// Re-measure that on a Dot 2: the donut's "fast capture clock" (~270ppm)
-// was stale whole-ring reads and went to 0ppm once reads waited for
-// AvailMin (41C8, 2026-11-20). SPJ read the same whole ring.
 func (p *PcmMicrophone) readLoop() {
 	stream := make(chan []byte, 16)
 
@@ -323,7 +321,7 @@ func (p *PcmMicrophone) readLoop() {
 			skew := (wall - audioDur).Milliseconds()
 			sense := "lost"
 			if skew < 0 {
-				sense = "capture fast"
+				sense = "repeated"
 			}
 			log.Printf("[mic] clock: %.1fs audio over %.1fs wall (skew %+dms %s, stalls=%d, sub_drops=%d)",
 				audioDur.Seconds(), wall.Seconds(), skew, sense, stalls, subDrops)

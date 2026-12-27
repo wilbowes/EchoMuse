@@ -219,3 +219,25 @@ def test_an_unsolicited_pong_is_not_a_measurement():
     _run(em_control_handlers.on_pong(d, {"type": "pong"}))
     _run(em_control_handlers.on_pong(d, {"type": "pong", "id": 8}))
     assert d.ping_sent == {7: 0.0}
+
+
+@pytest.mark.parametrize("streams, muted, wake_on, kept", [
+    (True, False, True, True),
+    (True, True, True, False),
+    (True, False, False, False),
+    (False, False, True, False),
+])
+def test_a_reported_crossing_is_sampled_only_while_the_echo_is_listening(
+        monkeypatch, streams, muted, wake_on, kept):
+    """While muted, or with the wake word off, the capture buffer still holds an
+    earlier turn, which was saved as this crossing's sample."""
+    d = em_device.Device("dev1", "192.0.2.1",
+                         ["mic", "oww_shadow", "oww_trigger", "oww_local_only"], None)
+    d.oww_on_device = "shadow" if streams else "on"
+    d.listen_reported = "stream" if streams else "local"
+    d.muted, d.wake_word_enabled = muted, wake_on
+    calls = []
+    monkeypatch.setattr(em_control_handlers, "_consider_on_device_wake_sample",
+                        lambda *a: calls.append(a))
+    _run(em_control_handlers.on_oww_shadow_cross(d, {"score": 0.7, "ageMs": 80}))
+    assert bool(calls) is kept

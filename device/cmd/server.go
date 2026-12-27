@@ -309,6 +309,7 @@ func main() {
 	})
 	dataClient.OnListenEnd(func(e listen.End) {
 		localDuck.Cancel()
+		s.ClearProvisional()
 		controlClient.SendListenEnd(e.Session, string(e.Reason))
 	})
 
@@ -321,6 +322,13 @@ func main() {
 			return
 		}
 		s.StartAnim(spec)
+	})
+
+	dataClient.SetPlaybackAudible(func(hold time.Duration) bool {
+		return pcmSpeaker.VoiceAudible(hold) || pcmSpeaker.MusicAudible(hold)
+	})
+	dataClient.SetOpusTurns(func() bool {
+		return controlClient.HasFeature(client.FeatureOpusTurns)
 	})
 
 	// BLE proxy scanner — passive scan over /dev/stpbt, batches forwarded to
@@ -1667,7 +1675,7 @@ func onWakeCrossing(cc *client.ControlClient, dc *client.DataClient,
 		if raw := config.Get().Snapshot().ListeningAnim; len(raw) > 0 {
 			var spec server.AnimSpec
 			if err := json.Unmarshal(raw, &spec); err == nil && spec.Pattern != "" {
-				srv.StartAnim(spec)
+				srv.StartProvisional(spec)
 			}
 		}
 	}

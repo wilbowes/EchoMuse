@@ -109,6 +109,29 @@ def test_opening_a_new_session_closes_the_old():
     assert r.frame(1, b"old", 0.2) == []
 
 
+def test_an_ended_session_cannot_be_opened_again():
+    """The Echo closed it (listen_end) while its wake was being arbitrated."""
+    r = L.SessionRouter()
+    r.frame(1, b"early", 0.0)
+    r.close(1)
+    assert r.open(1, 0.1) == []
+    assert r.active is None and r.has_ended(1)
+    assert r.frame(1, b"late", 0.2) == []
+    # Nor does the attempt disturb a session that is live.
+    r.open(2, 0.3)
+    assert r.open(1, 0.4) == [] and r.active == 2
+
+
+def test_a_session_whose_early_frames_expired_still_opens():
+    """Expiry is this side giving up on held audio, not the session ending."""
+    r = L.SessionRouter()
+    r.frame(9, b"old", 0.0)
+    t = L.PENDING_MAX_S + 0.5
+    assert r.open(9, t) == []
+    assert r.active == 9 and not r.has_ended(9)
+    assert r.frame(9, b"live", t + 0.1) == [b"live"]
+
+
 def test_unannounced_audio_expires():
     r = L.SessionRouter()
     r.frame(9, b"a", 0.0)

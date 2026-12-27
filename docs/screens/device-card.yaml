@@ -208,7 +208,7 @@ shots:
       - wait_for: {text: warn, exact: true, nth: 0}
     crop: dialog
     callouts:
-      - selector: 'xpath=//div[normalize-space(text())="Device logs"]/following-sibling::div[1]/span[1]'
+      - selector: 'xpath=//div[normalize-space(text())="Device and controller logs"]/following-sibling::div[1]/span[1]'
         label: Time, no date
       - text: warn
         exact: true
@@ -220,7 +220,7 @@ shots:
         exact: true
         nth: 1
         label: Source
-      - selector: 'xpath=//div[normalize-space(text())="Device logs"]/following-sibling::div[1]/span[4]'
+      - selector: 'xpath=//div[normalize-space(text())="Device and controller logs"]/following-sibling::div[1]/span[4]'
         label: Message
 
   # After the Logs shot: its "Shell session opened/closed" lines would push

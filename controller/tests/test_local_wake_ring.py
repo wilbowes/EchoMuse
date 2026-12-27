@@ -47,7 +47,7 @@ def test_the_device_draws_locally_before_reporting_the_crossing():
     src = (ROOT / "device" / "cmd" / "server.go").read_text()
     fn = src[src.index("func onWakeCrossing"):]
     fn = fn[:fn.index("\nfunc ", 1)]
-    draw = fn.index("srv.StartAnim(spec)")
+    draw = fn.index("srv.StartProvisional(spec)")
     send = fn.index("cc.SendOwwWake(")
     assert draw < send, \
         "the local draw must precede the report - drawing after is the bug"
@@ -55,8 +55,16 @@ def test_the_device_draws_locally_before_reporting_the_crossing():
     # and muted crossings keep their existing paths.
     assert fn.index("OnDeviceOn") < draw, \
         "shadow-mode crossings must not light the turn ring"
-    assert "IsMuted()" in fn[:fn.index("srv.StartAnim(spec)")], \
+    assert "IsMuted()" in fn[:fn.index("srv.StartProvisional(spec)")], \
         "a muted crossing is suppressed, not announced"
+
+
+def test_a_session_the_echo_ends_itself_puts_its_ring_out():
+    """A wake nobody answered closed the mic after 3s and stayed green for the
+    ring's 30s TTL (VVV, 2026-12-24)."""
+    src = (ROOT / "device" / "cmd" / "server.go").read_text()
+    cb = src[src.index("dataClient.OnListenEnd("):]
+    assert "s.ClearProvisional()" in cb[:cb.index("\n\t})")]
 
 
 def test_the_go_config_message_carries_the_field():

@@ -131,9 +131,10 @@ type Device struct {
 	// whole mic path (wake stream included) — defaults off until validated
 	// per deployment. AecDelayMs is the bulk write-to-ear latency the
 	// reference stream is shifted by; measured on hardware (2026-07-08)
-	// the right value is 0 — the mic side reads whole 160ms ALSA batches
-	// (see GetAudioStream), which eats most of the speaker's ≈340ms output
-	// buffering, and the filter tail absorbs the remainder. Values ≥100
+	// the right value is 0 — the mic side then read whole 160ms ALSA batches,
+	// which ate most of the speaker's ≈340ms output buffering, and the filter
+	// tail absorbed the remainder. Not re-measured since reads got shorter
+	// (#1238); it matters only on the software tap. Values ≥100
 	// made the echo arrive before its reference (non-causal → zero
 	// cancellation). AecTailMs is the adaptive filter length, which must
 	// cover residual delay error plus room reverb. Device clamps: delay

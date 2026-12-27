@@ -223,9 +223,9 @@ loud it actually is. If you have an automation with a volume threshold in
 it, check that threshold.
 
 The physical buttons step 1dB per press across the audible range, 35
-presses from barely audible to full, rather than spending presses near the
-bottom of a scale where nothing is audible — silencing the device is the mute
-button's job. The cyan ring spans that same range in 36 states, three
+presses from barely audible to full. They don't go all the way to silent; to do
+that, set the volume to 0% in Home Assistant. The mute button is for the
+microphones and doesn't silence the speaker. The cyan ring spans that same range in 36 states, three
 brightnesses for each of its 12 lights, so every press moves it by one.
 
 Home Assistant's percentage covers the same range: 0% is silent, 1% is the
@@ -638,10 +638,6 @@ default. It never shows for volume zero (which is how Home Assistant mutes),
 for a repeat of the current level, or when the level is restored at start-up.
 Older firmware cannot do this, and shows the switch disabled.
 
-The arc and Home Assistant's slider do not agree about what "half" is: 50%
-from Home Assistant lights about a quarter of the ring. That is
-[#783](https://github.com/wilbowes/EchoMuse/issues/783).
-
 ### How a turn ends
 The ring tells you *why* a conversation stopped, using rhythm rather than
 colour (red, orange and cyan already mean mute, no-controller and volume):
@@ -649,6 +645,10 @@ colour (red, orange and cyan already mean mute, no-controller and volume):
 - **One slow throb** — the device was listening and heard nothing.
 - **A few quick blinks** — something went wrong (Home Assistant errored, or
   no speech came back).
+- **All lit for about a second, then dark**: your assistant finished and had
+  nothing to say.
+- **Two orange pulses**: the Echo heard you, but Home Assistant isn't connected
+  to it.
 - **Ring simply goes out** — normal end, or you cancelled it yourself.
 
 The ring also now clears when the audio *actually* finishes, rather than
@@ -926,8 +926,6 @@ These are set once, on the server, and need a controller restart to change:
 |---|---|
 | `SERVER_IP` | The controller computer's LAN IP — what devices are told to connect to. Leave it empty to detect it from this host; the controller refuses to start rather than advertise an address it had to guess at, and warns if the detected one looks like a container bridge. mDNS is advertised on this address's interface only, so Home Assistant has to be on the same network to discover the Echoes; if the address is not one of this host's, the controller says so in its log and advertises on every interface. |
 | `DB_PATH` | Where the database is kept. The device certificates and recordings are stored beside it. The published image defaults to `/app/data/echomuse.db`, the folder the compose files mount, so it survives an update with or without a `.env`. Bare-metal installs should set it. |
-| `OWW_MODEL` / `OWW_THRESHOLD` | Startup defaults for wake word/sensitivity — the dashboard values override these. |
-| `DEVICE_APPROVAL` | `strict` (you approve every new device — recommended) or `auto`. |
 | `SERVER_TLS_PORT` | Encrypted device link (wss) port — default 8770, `0` disables. Don't set `0` once Echoes are paired: an Echo holding credentials will not fall back to the plain link. Devices switch to it automatically once they hold credentials: from the wizard, from approving a new device, or from pairing (hold the Echo's action button 7 s, or 5 s on firmware before v2.19.0, then **Approve pairing**). |
 | `REQUIRE_DEVICE_TLS` | Set to `1` **only after every device shows "wss (TLS)"** on its Status tab — from then on the controller rejects unencrypted or tokenless device connections. |
 | `EM_EXTRA_CA_CERT` | Path to a PEM CA certificate to trust — needed if Home Assistant, or a media server you stream from, is served over HTTPS with your own internal certificate authority. See below. |

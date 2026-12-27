@@ -177,7 +177,7 @@ class Controller:
                        "Controller ready" in self.log(), 30, "the controller to start")
         assert self.proc.poll() is None, "controller exited at startup:\n" + self.log()[-3000:]
         # Admit the scenario's Echoes without an admin. Set in the database:
-        # the stored value always wins over DEVICE_APPROVAL, which is seeded
+        # the stored value decides, and it is seeded
         # 'strict' by the first migration (found by this harness, 2026-11-12).
         self.execute("UPDATE system_config SET value = 'auto' WHERE key = 'device_approval'")
 
