@@ -1063,10 +1063,42 @@ class Device:
         except BaseException:
             pass
 
+    # Seconds the last whole clip took to write to the socket (stream_speaker).
+    clip_write_seconds: float = 0.0
+
+    async def _hold_voice_lead(self, sent_seconds: float, started: float) -> float:
+        """
+        Wait until the reply is at most em_wire.VOICE_LEAD_S ahead of realtime,
+        and return the seconds waited; see the constant for why sending faster
+        is pure cost. Raced against cancel_event, never a bare sleep: a barge-in
+        or mute has to land inside the pacing gap rather than after it.
+        """
+        delay = em_pacing.lead_delay(
+            sent_seconds,
+            asyncio.get_event_loop().time() - started,
+            em_wire.VOICE_LEAD_S,
+        )
+        if delay > 0:
+            try:
+                await asyncio.wait_for(self.cancel_event.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
+        return delay
+
     async def stream_speaker(self, pcm: bytes):
-        """Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS."""
+        """
+        Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS. Leaves
+        the time spent writing, without the pacing, in clip_write_seconds.
+
+        Paced like stream_speaker_chunks. It was not until 2026-12-27: a whole
+        clip (an announcement, or a reply fetched complete) went out as fast as
+        the socket took it, 63 s of audio in 3.9 s, so a keepalive ping waited
+        behind all of it and we closed the link on a healthy Echo at 30 s.
+        """
         self.begin_data_stream()
         await self._set_speaking(True)
+        started = asyncio.get_event_loop().time()
+        self.clip_write_seconds = 0.0
         try:
             offset = 0
             while offset < len(pcm):
@@ -1078,7 +1110,14 @@ class Device:
                     # up to one full period (~42ms at 48kHz) of the last word is
                     # silently dropped because the old loop required a full period.
                     chunk = chunk + bytes(em_wire.SPEAKER_BYTES - len(chunk))
+                await self._hold_voice_lead(
+                    offset / em_wire.SPEAKER_BYTES * em_wire.SPEAKER_PERIOD_SECONDS,
+                    started)
+                if self.cancel_event.is_set():
+                    break
+                t_send = asyncio.get_event_loop().time()
                 await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
+                self.clip_write_seconds += asyncio.get_event_loop().time() - t_send
                 offset += em_wire.SPEAKER_BYTES
         finally:
             # NOT where speaking clears — see em_playback.run_post_turn_playback. This
@@ -1136,29 +1175,14 @@ class Device:
                     "sent to device"
                 )
             else:
-                # Hold the queue to em_wire.VOICE_LEAD_S ahead of realtime — see the
-                # constant for why sending faster is pure cost. The first
-                # period is exempt so nothing delays the start of playback,
-                # and the lead is then free to build at full speed until it
-                # is reached, which keeps the prime gate as prompt as it was.
-                delay = em_pacing.lead_delay(
-                    sent_seconds,
-                    asyncio.get_event_loop().time() - first_send_time,
-                    em_wire.VOICE_LEAD_S,
-                )
-                if delay > 0:
-                    paced_seconds += delay
-                    # Raced against cancel_event, never a bare sleep: a
-                    # barge-in or mute has to land inside the pacing gap
-                    # rather than after it, or pacing would add its own
-                    # latency to the thing it must never delay.
-                    try:
-                        await asyncio.wait_for(
-                            self.cancel_event.wait(), timeout=delay)
-                    except asyncio.TimeoutError:
-                        pass
-                    if self.cancel_event.is_set():
-                        return
+                # The first period is exempt so nothing delays the start of
+                # playback, and the lead is then free to build at full speed
+                # until it is reached, which keeps the prime gate as prompt
+                # as it was.
+                paced_seconds += await self._hold_voice_lead(
+                    sent_seconds, first_send_time)
+                if self.cancel_event.is_set():
+                    return
             _t_send = asyncio.get_event_loop().time()
             await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
             send_seconds += asyncio.get_event_loop().time() - _t_send
