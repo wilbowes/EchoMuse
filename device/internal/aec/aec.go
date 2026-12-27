@@ -92,6 +92,17 @@ const (
 	// by then every state's history is the silence the skipped frames would
 	// have added, and it resumes where it would have been.
 	quietHoldMs = 320
+
+	// squareChannels is how many far-end channels a hardware-reference state
+	// gets on a board that asks for the square reference (NewFrame): the
+	// reference x and squareRef(x). The Dot 2's speaker distorts at even
+	// order (37% second harmonic near full scale), which a linear filter on x
+	// cannot model and which is most of what it leaves of a reply: at the
+	// house volume of 0.406 the same ten replies lost 18.5dB without it and
+	// 23.8dB with it (15LE, live, 2026-12-27). +39% per canceller on x86,
+	// 2 points of a core on the Echo. The software tap keeps one
+	// channel: its alignment error is far larger than the gain.
+	squareChannels = 2
 )
 
 // Canceller is a single AEC instance shared by the speaker goroutine
@@ -140,10 +151,17 @@ type Canceller struct {
 	dsum  int32
 	dcnt  int
 
-	// C-side scratch buffers, allocated once per state init.
+	// C-side scratch buffers, allocated once per state init. refBuf holds
+	// farK interleaved far-end channels per sample (expandFarLocked); far is the
+	// reference itself, one channel, for the quiet test and telemetry.
 	micBuf *C.spx_int16_t
 	refBuf *C.spx_int16_t
 	outBuf *C.spx_int16_t
+	far    []int16
+	farK   int
+	// square: this board's hardware-reference states also get x² (see
+	// squareChannels).
+	square bool
 
 	underruns uint64 // ref ring empty while enabled (diagnostic)
 	resyncs   uint64 // stale-reference trims (see governor in Process)
@@ -320,13 +338,19 @@ func (c *Canceller) RefSource() string {
 //
 // nMics is how many microphones the hardware-reference path cancels: every
 // channel a turn can be given (see micStates), the board's MicArray.NumMics.
-func New(nMics int) *Canceller { return NewFrame(nMics, 0) }
+func New(nMics int) *Canceller { return NewFrame(nMics, 0, false) }
 
-// NewFrame is New with the board's speex frame (board.MicArray.AECFrame).
+// NewFrame is New with the board's speex frame (board.MicArray.AECFrame) and
+// whether its speaker needs the square reference (AECSquareRef).
 // Anything but an allowed size falls back to FrameSize: the mic batches
 // and wake chunks are built in multiples of it.
-func NewFrame(nMics, frame int) *Canceller {
-	return &Canceller{dealias: newDealias(), micStates: make([]*C.SpeexEchoState, nMics), frame: ValidFrame(frame)}
+func NewFrame(nMics, frame int, square bool) *Canceller {
+	if ValidFrame(frame) != FrameSize {
+		// speex's proportional step reads the wrong weights with several
+		// blocks and several far ends (mdf_adjust_prop).
+		square = false
+	}
+	return &Canceller{dealias: newDealias(), micStates: make([]*C.SpeexEchoState, nMics), frame: ValidFrame(frame), square: square}
 }
 
 // ValidFrame is frame if it is an allowed speex frame (160, 320, 640 or
@@ -395,20 +419,26 @@ func (c *Canceller) buildLocked() {
 	c.freeLocked()
 	c.stTailMs = c.effectiveTailLocked()
 	tailSamples := C.int(c.stTailMs * sampleRate / 1000)
-	c.st = C.speex_echo_state_init(C.int(c.frame), tailSamples)
+	c.farK = 1
+	if c.hwRef && c.square {
+		c.farK = squareChannels
+	}
+	k := C.int(c.farK)
+	c.st = C.speex_echo_state_init_mc(C.int(c.frame), tailSamples, 1, k)
 	rate := C.spx_int32_t(sampleRate)
 	C.speex_echo_ctl(c.st, C.SPEEX_ECHO_SET_SAMPLING_RATE, unsafe.Pointer(&rate))
 
 	c.micBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
-	c.refBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
+	c.refBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2 * c.farK)))
 	c.outBuf = (*C.spx_int16_t)(C.malloc(C.size_t(c.frame * 2)))
+	c.far = make([]int16, c.frame)
 	if c.hwRef {
 		for i := range c.micStates {
-			c.micStates[i] = C.speex_echo_state_init(C.int(c.frame), tailSamples)
+			c.micStates[i] = C.speex_echo_state_init_mc(C.int(c.frame), tailSamples, 1, k)
 			C.speex_echo_ctl(c.micStates[i], C.SPEEX_ECHO_SET_SAMPLING_RATE, unsafe.Pointer(&rate))
 		}
 	}
-	log.Printf("[aec] enabled: frame=%d tail=%dms delay=%dms", c.frame, c.stTailMs, c.delayMs)
+	log.Printf("[aec] enabled: frame=%d tail=%dms delay=%dms far channels=%d", c.frame, c.stTailMs, c.delayMs, c.farK)
 }
 
 // seedRingLocked seeds the ring with the bulk delay as silence: the mic
@@ -581,7 +611,7 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 
 	out := make([]byte, len(mono))
 	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), c.frame)
-	ref := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), c.frame)
+	ref := c.far
 	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), c.frame)
 
 	for off := 0; off < len(mono); off += c.frame * 2 {
@@ -620,6 +650,7 @@ func (c *Canceller) processLocked(mono, hwref []byte) []byte {
 			}
 		}
 
+		c.expandFarLocked()
 		C.speex_echo_cancellation(c.st, c.micBuf, c.refBuf, c.outBuf)
 		for i := 0; i < c.frame; i++ {
 			binary.LittleEndian.PutUint16(out[off+i*2:], uint16(res[i]))
@@ -772,7 +803,7 @@ func (c *Canceller) processMics(mics [][]byte, active int, ref []byte, want [][]
 	filled := make([]int, len(want))
 	out := make([]byte, len(mono))
 	mic := unsafe.Slice((*int16)(unsafe.Pointer(c.micBuf)), c.frame)
-	far := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), c.frame)
+	far := c.far
 	res := unsafe.Slice((*int16)(unsafe.Pointer(c.outBuf)), c.frame)
 	for off := 0; off < len(mono); off += c.frame * 2 {
 		quiet := true
@@ -785,6 +816,7 @@ func (c *Canceller) processMics(mics [][]byte, active int, ref []byte, want [][]
 		} else {
 			c.farQuiet = 0
 		}
+		c.expandFarLocked()
 		c.hwFrames++
 		// The active microphone last, so mic and res still hold its frame
 		// for the telemetry below.
@@ -818,6 +850,35 @@ func (c *Canceller) processMics(mics [][]byte, active int, ref []byte, want [][]
 		}
 	}
 	return out, want
+}
+
+// expandFarLocked writes c.far into refBuf as speex's interleaved far end:
+// [x] with one channel, [x, squareRef(x)] per sample with two.
+func (c *Canceller) expandFarLocked() {
+	buf := unsafe.Slice((*int16)(unsafe.Pointer(c.refBuf)), c.frame*c.farK)
+	if c.farK == 1 {
+		copy(buf, c.far)
+		return
+	}
+	for i, x := range c.far {
+		buf[2*i], buf[2*i+1] = x, squareRef(x)
+	}
+}
+
+// squareRef is x²/32768 rounded half to even and saturated: the scale keeps
+// it in the reference's range (a full-scale x gives a full-scale x²), and
+// the rounding is lrint's, which the offline harness the gain was measured
+// with uses. Only -32768 saturates.
+func squareRef(x int16) int16 {
+	p := int32(x) * int32(x)
+	q, r := p>>15, p&0x7fff
+	if r > 0x4000 || (r == 0x4000 && q&1 == 1) {
+		q++
+	}
+	if q > 32767 {
+		q = 32767
+	}
+	return int16(q)
 }
 
 func frameRMS(s []int16) float64 {
@@ -925,3 +986,20 @@ func (c *Canceller) loadIntoLocked(st *C.SpeexEchoState, b []byte) error {
 // (src/fftwrap_pffft.c) and the kiss_fft it replaced, relative to full
 // scale, over one forward and one inverse transform of n samples.
 func fftParity(n int) float64 { return float64(C.em_fft_parity(C.int(n))) }
+
+// resetForTest is speex's own reset, which it otherwise calls only on a
+// filter that has blown up. It returns the largest weight left.
+func (c *Canceller) resetForTest(mic int) float32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := c.micStates[mic]
+	C.speex_echo_state_reset(st)
+	n := int(st.M * st.window_size * st.C * st.K)
+	var top float32
+	for _, w := range [][]C.float{unsafe.Slice((*C.float)(st.W), n), unsafe.Slice((*C.float)(st.foreground), n)} {
+		for _, v := range w {
+			top = max(top, float32(v), -float32(v))
+		}
+	}
+	return top
+}

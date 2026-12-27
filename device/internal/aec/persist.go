@@ -198,6 +198,19 @@ func writeState(path string, b []byte, attDb float64) {
 // learnt path instead of starting cold. It is never loaded from here.
 const DefaultStatePath = "/data/local/etc/echomuse/aec_echo_path.v3.bin"
 
+// SquareStatePath is the same for a board with the square reference
+// (NewFrame), whose saved filters are twice the size. A name of its own, so
+// an Echo rolled back to firmware without it still finds its v3 path.
+const SquareStatePath = "/data/local/etc/echomuse/aec_echo_path.v4.bin"
+
+// BoardStatePath is the path for this canceller's far-end channels.
+func (c *Canceller) BoardStatePath() string {
+	if c.square {
+		return SquareStatePath
+	}
+	return DefaultStatePath
+}
+
 // legacyStatePaths are earlier saved paths, never loaded and removed at start.
 var legacyStatePaths = []string{
 	"/data/local/etc/echomuse/aec_echo_path.bin",

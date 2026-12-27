@@ -240,6 +240,11 @@ type MicArray struct {
 	// echo arrives within 16ms). A board whose echo needs a finer split sets
 	// a smaller one, measured on that board.
 	AECFrame int
+	// AECSquareRef gives the canceller the reference squared as a second
+	// far-end signal, for a speaker whose distortion is even-order. Only
+	// after measuring it on that board, and only at AECFrame 1280: the donut
+	// gained 0.0-0.3dB (2026-11-20).
+	AECSquareRef bool
 	// ReplyTaps is how many other microphones are scored for the wake word
 	// while a reply plays, beside the one the wake stream scores. The talker
 	// may be on any side, and one microphone facing away caught 4-6 of 9-11
@@ -285,13 +290,16 @@ var biscuitMics = MicArray{
 	// ch8 is the RIGHT of the stereo loopback, ch7 the left: L=440Hz
 	// arrived on ch7 and R=1200Hz on ch8 (SETUP.md, 2026-08-29).
 	EchoRefSide: 1,
+
+	AECSquareRef: true,
 }
 
-// radarMics is biscuit's array with no pointer: its microphones' distances
-// have not been checked in radar's case.
+// radarMics is biscuit's array in another case and behind another speaker.
+// Neither has been measured, so it has no pointer and the plain reference.
 var radarMics = func() MicArray {
 	m := biscuitMics
 	m.RadiusMm = 0
+	m.AECSquareRef = false
 	return m
 }()
 
