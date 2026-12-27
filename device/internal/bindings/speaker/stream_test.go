@@ -192,6 +192,43 @@ func TestTheStreamAfterAFlushBehavesNormally(t *testing.T) {
 	}
 }
 
+// A button cancel with nothing playing still calls flush. There is no drain
+// coming to consume an eosPending armed then, so it carried into the next
+// reply: that reply reported its stats at its first mid-reply dip, and the
+// follow-up window opened while the Echo was still talking.
+func TestAnIdleFlushDoesNotEndTheNextStreamEarly(t *testing.T) {
+	s, _ := newTestStream(256)
+	s.flush() // cancel pressed while idle
+
+	var reports []*StreamStats
+	// The pump loop's round, as pcm_speaker.go runs it.
+	play := func() {
+		for s.ready(24) {
+			s.take()
+		}
+		if s.playing {
+			if st := s.drained(); st != nil {
+				reports = append(reports, st)
+			}
+		}
+	}
+	pumpN(t, s, 42)
+	play() // the sender falls behind: a mid-reply dip
+	pumpN(t, s, 193)
+	s.endStream()
+	play()
+
+	if len(reports) != 1 {
+		t.Fatalf("expected one report at the end of the reply, got %d", len(reports))
+	}
+	if reports[0].Periods != 235 {
+		t.Fatalf("reported after %d periods, want 235", reports[0].Periods)
+	}
+	if reports[0].Underruns != 1 {
+		t.Fatalf("the mid-reply dip is an underrun: got %d", reports[0].Underruns)
+	}
+}
+
 func TestFlushSwallowsTheRestOfTheStreamUntilItsEos(t *testing.T) {
 	s, _ := newTestStream(64)
 	pumpN(t, s, 10)

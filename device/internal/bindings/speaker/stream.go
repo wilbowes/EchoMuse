@@ -235,14 +235,21 @@ func (s *audioStream) abandonIdleSince(linkLost time.Time) bool {
 // so the remainder still in TCP buffers is swallowed rather than played.
 //
 // eosPending is set so the drain the pump loop is about to see is accounted
-// as an end of stream rather than an underrun.
+// as an end of stream rather than an underrun. Only when there is a stream to
+// drain: a flush with nothing active or queued (a button cancel while idle)
+// has no drain coming to consume it, so it would stay armed and the NEXT
+// stream would report itself complete at its first mid-stream dip. A stream
+// that has fully arrived but is still playing was armed by its EOS already.
 func (s *audioStream) flush() {
 	s.mu.Lock()
 	if s.active {
 		s.discarding = true
 	}
+	streaming := s.active || len(s.ch) > 0
 	s.mu.Unlock()
-	s.eosPending.Store(true)
+	if streaming {
+		s.eosPending.Store(true)
+	}
 	for {
 		select {
 		case <-s.ch:
