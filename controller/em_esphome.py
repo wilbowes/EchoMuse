@@ -1790,7 +1790,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         # which ducked-music residue passes. None = model unavailable, and
         # the turn streams ungated exactly as before.
         vad = em_speechgate.new_turn(device.speech_scoring(), device.noise_floor)
-        gate = em_speechgate.SpeechGate() if vad is not None else None
+        gate = em_speechgate.SpeechGate(skip=em_speechgate.tail_frames(device.listen_session)) if vad else None
         # Whether the early beam lock in the gate branch below has fired
         # this turn: at most one per turn, however many frames clear the
         # room's noise floor while the gate is still holding.
