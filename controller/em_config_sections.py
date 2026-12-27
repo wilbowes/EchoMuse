@@ -33,7 +33,7 @@ SECTIONS: dict[str, dict] = {
         "keys": [
             "owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs",
             "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs",
-            "owwOnDevice", "wakeSound", "wakeSoundLevel",
+            "owwOnDevice", "wakeSound", "wakeSoundLevel", "followUpTimeoutS",
             "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep",
         ],
     },

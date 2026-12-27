@@ -131,6 +131,17 @@ def test_a_new_turn_starts_from_clean_state():
     assert sess.calls[0] == 0.0
 
 
+def test_rms_is_speech_scales_with_noise_floor():
+    assert sg.rms_is_speech(b"", 0.0) is False
+    quiet = np.zeros(1280, dtype=np.int16).tobytes()
+    loud = np.full(1280, 16384, dtype=np.int16).tobytes()
+    mid = np.full(1280, 512, dtype=np.int16).tobytes()
+    assert sg.rms_is_speech(quiet, 0.0) is False
+    assert sg.rms_is_speech(loud, 0.01) is True
+    assert sg.rms_is_speech(mid, 0.01) is False
+    assert sg.rms_is_speech(mid, 0.0) is True
+
+
 # ── Two ways of scoring (#1293) ───────────────────────────────────────────────
 
 def test_the_quiet_way_scores_512_samples_carried_across_frames():

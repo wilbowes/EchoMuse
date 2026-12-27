@@ -340,6 +340,16 @@ silent. That means the Echo waits to hear back from the controller first,
 one network round trip. Needs firmware that announces `wake_cue`; on older
 firmware the toggle is disabled and says so.
 
+### Follow-up listening time
+How long you have to start answering when Home Assistant asks you a question,
+from 1 to 15 seconds (default 5). It only covers the wait: once you start
+talking, you have up to 20 seconds. A longer time keeps the microphone open
+longer when nobody answers. The wake word and the action button always wait
+5 seconds.
+
+On older firmware the Echo always waits 5 seconds while it listens for the
+wake word itself, so the setting is disabled and says so.
+
 ### Sensitivity (Precise ↔ Eager)
 The confidence bar the recogniser must clear.
 

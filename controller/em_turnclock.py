@@ -21,6 +21,12 @@ answered `no_speech` to someone who had spoken clearly. The device had
 captured that audio perfectly and TCP was holding it.
 """
 
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Callable
+
 # Seconds of quiet, measured from the first real audio frame, before an
 # accidental wake is closed quietly. Matches the device's own noSpeechTimeout.
 NO_SPEECH_TIMEOUT = 5.0
@@ -69,6 +75,63 @@ TTS_WAIT_DEFAULT = 30.0
 # outlasts the ring does not fix the silent failure — it swaps one for
 # another: an Echo that looks idle while the controller is still waiting.
 TTS_WAIT_MAX = 120.0
+
+# Hard cap in seconds on mic streaming. Starts with the wait before speech so
+# a silent stream still ends even if no-speech detection never fires, then
+# restarts once when speech is first heard so a late answer in a long
+# follow-up window still gets its full streaming time.
+STREAM_TIMEOUT = 20.0
+
+# The longest a follow-up question can wait for speech (`followUpTimeoutS`).
+FOLLOW_UP_MAX = 15
+
+# The listening ring's dead-man TTL. The microphone can be open for the whole
+# wait and then a full stream, and the ring must not go dark before it closes.
+LISTENING_TTL = int(FOLLOW_UP_MAX + STREAM_TIMEOUT) + 5
+
+
+def no_speech_windows(
+    follow_up_timeout: int | None, mic_gated: bool
+) -> dict[str, float]:
+    """Keyword overrides for `no_speech_verdict` on a follow-up turn.
+
+    A locked stream withholds even its first frame until speech, so its
+    first-audio grace must match the follow-up window as well.
+    """
+    if follow_up_timeout is None:
+        return {}
+    windows: dict[str, float] = {"no_speech_timeout": follow_up_timeout}
+    if mic_gated:
+        windows["first_audio_grace"] = follow_up_timeout
+    return windows
+
+
+@contextlib.asynccontextmanager
+async def stream_timeout() -> AsyncIterator[Callable[[], None]]:
+    """Bound even a silent stream and give the first speech a fresh 20s."""
+    loop = asyncio.get_running_loop()
+    initial = loop.time() + STREAM_TIMEOUT
+    async with asyncio.timeout_at(initial) as cap:
+        restarted = False
+
+        def on_speech() -> None:
+            nonlocal restarted
+            now = loop.time()
+            if not restarted and now < initial:
+                cap.reschedule(now + STREAM_TIMEOUT)
+                restarted = True
+
+        yield on_speech
+
+
+def follow_up_seconds(value) -> int:
+    """The `followUpTimeoutS` setting in whole seconds, held to 1-15.
+
+    15 is also the most the firmware accepts; it treats anything else as 5.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return int(NO_SPEECH_TIMEOUT)
+    return max(1, min(FOLLOW_UP_MAX, value))
 
 
 def tts_wait_seconds(raw, default=TTS_WAIT_DEFAULT, maximum=TTS_WAIT_MAX):

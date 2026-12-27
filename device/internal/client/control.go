@@ -63,12 +63,13 @@ func MonoMs(t time.Time) int64 { return t.Sub(monoEpoch).Milliseconds() }
 // ─── Message types ────────────────────────────────────────────────────────────
 
 type controlMessage struct {
-	Type      string          `json:"type"`
-	DeviceID  string          `json:"device_id,omitempty"`
-	ClickType int             `json:"clickType,omitempty"`
-	Down      bool            `json:"down,omitempty"`
-	LEDs      json.RawMessage `json:"leds,omitempty"`
-	LockMic   bool            `json:"lock_mic,omitempty"`
+	Type             string          `json:"type"`
+	DeviceID         string          `json:"device_id,omitempty"`
+	ClickType        int             `json:"clickType,omitempty"`
+	Down             bool            `json:"down,omitempty"`
+	LEDs             json.RawMessage `json:"leds,omitempty"`
+	LockMic          bool            `json:"lock_mic,omitempty"`
+	NoSpeechTimeoutS json.RawMessage `json:"no_speech_timeout_s,omitempty"`
 	// Features is the controller's own capability list, sent on the ack.
 	// It is the mirror of the device's `capabilities` in the register
 	// message, and exists for the same reason: negotiate by capability,
@@ -99,7 +100,20 @@ type LEDCallback func(leds []led.Led, listening *bool)
 // LEDAnimCallback receives the raw led_anim spec JSON (the "anim" object);
 // the server package unmarshals it into its own AnimSpec type.
 type LEDAnimCallback func(spec json.RawMessage)
-type MicStartCallback func(lockMic bool)
+type MicStartCallback func(lockMic bool, timeout time.Duration)
+
+// Decode separately so a malformed optional field cannot discard mic_start.
+func (m controlMessage) micTimeout() time.Duration {
+	if !m.LockMic {
+		return 0
+	}
+	var seconds int
+	if json.Unmarshal(m.NoSpeechTimeoutS, &seconds) != nil || seconds < 1 || seconds > 15 {
+		return noSpeechTimeout
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 type MicStopCallback func()
 type StateCallback func()
 type ConfigAppliedCallback func(msg config.ConfigMessage)
@@ -845,7 +859,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 			if c.micStartCallback != nil {
 				var msg controlMessage
 				_ = json.Unmarshal(raw, &msg)
-				c.micStartCallback(msg.LockMic)
+				c.micStartCallback(msg.LockMic, msg.micTimeout())
 			}
 
 		case "mic_stop":
@@ -1386,7 +1400,7 @@ func capabilities() []string {
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
-		"response_level", "wake_mic", "pairing",
+		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
 		"wake_word_off", "sendspin", "identify_ring", "playback_start", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")

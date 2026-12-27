@@ -53,7 +53,8 @@ user asking, or being asked, to speak: the **action button**, and a Home
 Assistant **follow-up question** ("continue conversation", or an
 `ask_question` / `start_conversation` action). Both use the bounded turn stream (`mic_start` with
 `lock_mic:true`), which the Echo gates on speech and ends itself after 5s of
-nothing; the controller ends it at end of speech exactly as it closes a
+nothing (a follow-up waits for **Follow-up listening time**: 5s unless you
+change it, 15s at most); the controller ends it at end of speech exactly as it closes a
 session, and the Echo goes back to listening locally.
 
 ### What is honest to claim, and what is not

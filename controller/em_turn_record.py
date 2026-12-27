@@ -106,6 +106,17 @@ class TurnTrace:
         )
 
 
+async def stamp_first_audio(chunks, trace: Optional[TurnTrace]):
+    """Yield `chunks` unchanged, stamping `trace.t_tts_fetched_ms` on the first."""
+    stamped = False
+    async for chunk in chunks:
+        if not stamped:
+            stamped = True
+            if trace:
+                trace.t_tts_fetched_ms = trace.elapsed_ms()
+        yield chunk
+
+
 async def record_dropped_turn(device, trigger_label: str, wake_info) -> None:
     """
     Persist a stub record for a turn that never started (no ESPHome server /
