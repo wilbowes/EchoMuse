@@ -90,6 +90,12 @@ def test_removing_it_forgets_the_code_too(env):
     assert env.told == 2
 
 
+def test_a_later_relay_does_not_switch_old_echoes_back_on(env):
+    db.set_relay_enabled("G0X", True)
+    call(routes._delete_relay)
+    assert not db.relay_enabled("G0X")
+
+
 def test_the_switch(env, monkeypatch):
     assert call(routes._post_device_relay, {"enabled": True}, id="nobody")[0] == 404
     assert call(routes._post_device_relay, {"enabled": "yes"}, id="G0X")[0] == 400

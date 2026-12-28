@@ -90,6 +90,8 @@ async def _delete_relay(request: web.Request) -> web.Response:
     """DELETE /api/relay — stop using a relay. Echoes away are cut off."""
     await _db(db.set_config, relay.HOST_KEY, "")
     await _db(db.set_config, relay.CODE_KEY, "")
+    await _db(db.clear_relay_enabled)
+    await relay.cut_all()
     await relay.apply()
     await relay.tell_all()
     log.info(f"[api] {request['user']['username']} removed the relay")

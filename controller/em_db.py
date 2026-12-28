@@ -1835,6 +1835,12 @@ def set_relay_enabled(device_id: str, on: bool) -> None:
                      (int(on), device_id))
 
 
+def clear_relay_enabled() -> None:
+    """Every Echo off: a relay set up later must not switch old ones back on."""
+    with _tx() as conn:
+        conn.execute("UPDATE devices SET relay_enabled = 0 WHERE relay_enabled")
+
+
 def set_relay_key(device_id: str, key: str) -> bool:
     """Store the Echo's public key; True when it changed."""
     with _tx() as conn:

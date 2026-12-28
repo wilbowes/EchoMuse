@@ -99,6 +99,9 @@ async def _post_pair(request: web.Request) -> web.Response:
         return em_http.error("no_pair_request",
                       "This Echo has not asked to pair. Hold its action button "
                       "for 5 seconds, then approve it here.", 409)
+    if live is not None and em_state.is_relayed(live.control_ws):
+        return em_http.error("echo_is_away",
+                      "This Echo is away from home. Pair it once it is back.", 409)
     em_pairing.approve(device_id)
     if live is not None:
         em_tasks.spawn(em_credentials.issue_credentials(device_id))

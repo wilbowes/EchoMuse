@@ -454,6 +454,8 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         except Exception as e:
             log.warning(f"[{device_id}] Turn history hydration failed: {e}")
         em_state.devices[device_id] = device
+        if not await em_link_gate.still_allowed(ws, device_id):
+            return await ws.close()
 
         log.info(
             f"[control] Device connected: {device_id} v={version} "
@@ -948,11 +950,6 @@ async def router_tls(ws: WebSocketServerProtocol):
     await _route(ws, secure=True)
 
 
-async def router_relay(ws: WebSocketServerProtocol):
-    em_link_gate.mark_relayed(ws)
-    await _route(ws, secure=True)
-
-
 # ─── mDNS ─────────────────────────────────────────────────────────────────────
 
 def _make_mdns_info(tls_active: bool) -> ServiceInfo:
@@ -1120,7 +1117,7 @@ async def main():
                 ))
                 log.info(f"Device-link TLS (wss) listening on {SERVER_HOST}:{SERVER_TLS_PORT}")
                 try:   # the relay must never take the home link down with it
-                    await em_relay_service.start(router_relay, tls_ctx, tls_dir)
+                    await em_relay_service.start(_route, tls_ctx, tls_dir)
                 except Exception as e:
                     log.error(f"Relay setup failed - connecting from away is off: {e}")
             if em_link_gate.REQUIRE_DEVICE_TLS:

@@ -17,7 +17,7 @@ import em_db as db
 import em_device_view
 import em_device
 import em_linkauth
-from em_state import is_relayed, mark_relayed  # noqa: F401  (part of this gate)
+from em_state import claim_relayed, cut_relayed, is_relayed, mark_relayed  # noqa: F401  (part of this gate)
 
 log = logging.getLogger("echomuse")
 
@@ -32,6 +32,12 @@ REQUIRE_DEVICE_TLS = os.environ.get("REQUIRE_DEVICE_TLS", "0") == "1"
 def peer(ws) -> tuple:
     """remote_address, or a stand-in for a relayed connection, which has none."""
     return ("relay", 0) if is_relayed(ws) else ws.remote_address
+
+
+# What a relayed connection may send before it has passed the gate, and after.
+# Anyone running the relay can open one without a token.
+UNPROVED_MAX = 64 * 1024
+PROVED_MAX = 10 * 1024 * 1024
 
 
 async def _relay_auth_ok(presented: str | None, device_id: str, plane: str) -> bool:
@@ -91,7 +97,11 @@ async def link_auth_ok(
         pass
 
     if is_relayed(ws):
-        return await _relay_auth_ok(presented, device_id, plane)
+        claim_relayed(ws, device_id)
+        if not await _relay_auth_ok(presented, device_id, plane):
+            return False
+        ws.protocol.max_message_size = PROVED_MAX
+        return True
 
     loop = asyncio.get_event_loop()
     expected, confirmed = await loop.run_in_executor(
@@ -128,6 +138,13 @@ async def link_auth_ok(
             f"Treating as an unregistered device; it will need approval."
         )
     return True
+
+
+async def still_allowed(ws, device_id: str) -> bool:
+    """The relay gate again, once the device is registered. Between the first
+    check and here the switch or Listening may have changed, and until it is
+    registered nothing that acts on such a change can see it."""
+    return not is_relayed(ws) or await link_auth_ok(ws, device_id, True, "control")
 
 
 async def presented_its_token(ws, device_id: str) -> bool:

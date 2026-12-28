@@ -99,11 +99,15 @@ def test_a_damaged_home_key_is_not_replaced(tmp_path):
 class _Ws:
     """Enough of a server connection for the handlers' first steps."""
     remote_address = ("192.0.2.9", 5)
-    transport = SimpleNamespace(get_extra_info=lambda _n: None)
 
     def __init__(self, path="/control", first=None, token=None):
+        self.transport = SimpleNamespace(get_extra_info=lambda _n: None, abort=self._abort)
+        self.protocol = SimpleNamespace(max_message_size=0)
         self.request = SimpleNamespace(path=path, headers={"X-EM-Token": token} if token else {})
         self.first, self.sent, self.closed = first, [], False
+
+    def _abort(self):
+        self.closed = True
 
     async def recv(self):
         return json.dumps(self.first)
@@ -134,7 +138,8 @@ def test_an_approved_pairing_cannot_be_taken_over_the_relay(fresh, monkeypatch):
     fresh.confirm_device_token("G0X", "tok")
     monkeypatch.setattr(em_pairing, "approved", lambda _d: True)
     ws = _Ws(first={"type": "register", "device_id": "G0X", "pairing": True})
-    asyncio.run(em_controller.router_relay(ws))
+    em_link_gate.mark_relayed(ws)
+    asyncio.run(em_controller._route(ws, secure=True))
     assert ws.closed and ws.sent == [{"type": "refused"}]
     assert fresh.get_device_link_auth("G0X") == ("tok", True)
 
@@ -209,6 +214,7 @@ def test_the_switch_says_why_it_will_not_turn_on(fresh, monkeypatch):
 def test_switching_off_cuts_a_remote_echo_at_once(fresh, monkeypatch):
     _set(relay_enabled=1)
     echo = _Echo(relayed=True)
+    em_link_gate.claim_relayed(echo.control_ws, "G0X")
     monkeypatch.setitem(em_state.devices, "G0X", echo)
     assert asyncio.run(em_relay_service.set_enabled("G0X", False)) is None
     assert echo.control_ws.closed and not db.relay_enabled("G0X")

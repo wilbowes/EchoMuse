@@ -199,7 +199,7 @@ async def _delete_device(request: web.Request) -> web.Response:
     # A refusal belongs to the deleted row; the device comes back as pending.
     em_device_view.clear_link_refused(device_id)
     em_pairing.forget(device_id)
-    await em_relay_service.push_allowed()
+    await em_relay_service.revoked(device_id)
     # ...and the device is told to redial, or it never notices it was deleted.
     # Link auth is decided once, at register time, so a connected device keeps
     # running on the socket it already has: it vanishes from the dashboard and

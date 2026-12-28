@@ -32,24 +32,34 @@ _relay_task: asyncio.Task | None = None
 _listener = None
 _dir: str | None = None
 _home_key = None
+# One change of relay at a time. Two at once each made a connection, and only
+# the later one could ever be closed.
+_change = asyncio.Lock()
 
 
 async def _db(fn, *args):
     return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
-async def start(router, tls_ctx, tls_dir: str) -> None:
-    """Open the private listener and connect, if a relay is set."""
+async def start(route, tls_ctx, tls_dir: str) -> None:
+    """Open the private listener and connect, if a relay is set. `route` is
+    em_controller._route; the mark is made here, so no caller can hand over a
+    router that forgets it and lands relayed Echoes on the LAN's rules."""
     global _listener, _dir, _home_key
     _home_key = await _db(em_relay.load_home_key, tls_dir)
     # A Unix socket in a directory only this user can enter: nothing on the
     # network, this host's own loopback included, can arrive here.
     _dir = tempfile.mkdtemp(prefix="em-relay-")
+
+    async def arrived(ws):
+        em_link_gate.mark_relayed(ws)
+        await route(ws, secure=True)
+
     _listener = await websockets.unix_serve(
-        router, os.path.join(_dir, "link"), ssl=tls_ctx,
+        arrived, os.path.join(_dir, "link"), ssl=tls_ctx,
         ping_interval=em_wire.WS_PING_INTERVAL_S,
         ping_timeout=em_wire.WS_PING_TIMEOUT_S,
-        max_size=10 * 1024 * 1024)
+        max_size=em_link_gate.UNPROVED_MAX)   # raised once it passes the gate
     await apply()
 
 
@@ -63,6 +73,11 @@ async def _disconnect() -> None:
 
 async def apply() -> None:
     """Connect to the relay the settings name, or to none."""
+    async with _change:
+        await _apply()
+
+
+async def _apply() -> None:
     global _relay, _relay_task
     await _disconnect()
     host = await _db(db.get_config, HOST_KEY)
@@ -78,7 +93,8 @@ async def apply() -> None:
 
 async def stop() -> None:
     global _listener, _dir
-    await _disconnect()
+    async with _change:
+        await _disconnect()
     if _listener is not None:
         _listener.close()
         await _listener.wait_closed()
@@ -101,6 +117,18 @@ async def push_allowed() -> None:
     except Exception as e:  # noqa: BLE001
         log.warning(f"could not update the relay's list ({type(e).__name__}) - reconnecting")
         await apply()
+
+
+async def revoked(device_id: str) -> None:
+    """This Echo may no longer connect from away. Cut here first: the relay
+    is told afterwards, because one that wants to can stall being told."""
+    em_link_gate.cut_relayed(device_id)
+    await push_allowed()
+
+
+async def cut_all() -> None:
+    for row in await _db(db.get_all_devices):
+        em_link_gate.cut_relayed(row["device_id"])
 
 
 def status() -> dict:
@@ -160,11 +188,10 @@ async def set_enabled(device_id: str, on: bool) -> str | None:
         if not await _db(db.relay_listening_ok, device_id):
             return "Set Listening to On this Echo first."
     await _db(db.set_relay_enabled, device_id, on)
-    await push_allowed()
-    if live is None:
-        return None
-    if not on and em_link_gate.is_relayed(live.control_ws):
-        await live.control_ws.close()   # and not only the relay's word for it
+    if on:
+        await push_allowed()
     else:
+        await revoked(device_id)
+    if live is not None and _at_home(live):
         await tell(live)
     return None
