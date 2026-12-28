@@ -10,6 +10,7 @@ import asyncio
 import hmac
 import logging
 import os
+import weakref
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
@@ -26,6 +27,38 @@ log = logging.getLogger("echomuse")
 # a plain, tokenless connection is the legacy default and must keep
 # working during the rollout.
 REQUIRE_DEVICE_TLS = os.environ.get("REQUIRE_DEVICE_TLS", "0") == "1"
+
+
+# Connections that arrived on the relay's private listener. Known by where they
+# arrived (docs/relay-security.md rule 3), never by an address or a header.
+_relayed: weakref.WeakSet = weakref.WeakSet()
+
+
+def mark_relayed(ws) -> None:
+    _relayed.add(ws)
+
+
+def is_relayed(ws) -> bool:
+    return ws in _relayed
+
+
+def peer(ws) -> tuple:
+    """remote_address, or a stand-in for a relayed connection, which has none."""
+    return ("relay", 0) if is_relayed(ws) else ws.remote_address
+
+
+async def _relay_auth_ok(presented: str | None, device_id: str, plane: str) -> bool:
+    loop = asyncio.get_running_loop()
+    expected, confirmed = await loop.run_in_executor(
+        None, db.get_device_link_auth, device_id)
+    enabled = (await loop.run_in_executor(None, db.relay_enabled, device_id)
+               and await loop.run_in_executor(None, db.relay_listening_ok, device_id))
+    verdict = em_linkauth.decide_relayed(
+        presented=presented, expected=expected, confirmed=confirmed, enabled=enabled)
+    if not verdict.ok:
+        # Not noted on the device's row: that would let a stranger write there.
+        log.warning(f"[{plane}] relayed connection refused: {verdict.reason}")
+    return verdict.ok
 
 
 async def link_auth_ok(
@@ -69,6 +102,9 @@ async def link_auth_ok(
         presented = ws.request.headers.get("X-EM-Token")
     except AttributeError:
         pass
+
+    if is_relayed(ws):
+        return await _relay_auth_ok(presented, device_id, plane)
 
     loop = asyncio.get_event_loop()
     expected, confirmed = await loop.run_in_executor(
@@ -127,6 +163,8 @@ def _peer_ip(ws) -> str | None:
 
 def not_from_control(device: "em_device.Device", ws, secure: bool) -> str | None:
     """Why a /data or /shell connection is not the device's own, or None."""
+    if is_relayed(ws) != is_relayed(device.control_ws):
+        return "not on the same side of the relay as the control plane"
     return em_linkauth.follows_control(
         control_peer=_peer_ip(device.control_ws),
         control_secure=bool(getattr(device, "secure", False)),

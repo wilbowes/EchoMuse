@@ -76,6 +76,8 @@
  "em_reconcile.py": 66.0,
  "em_recordings.py": 95.0,
  "em_release_sig.py": 98.0,
+ "em_relay.py": 94.0,
+ "em_relay_service.py": 66.0,
  "em_releases.py": 56.0,
  "em_routes_activity.py": 21.0,
  "em_routes_auth.py": 74.0,

@@ -10,6 +10,7 @@ require (
 	github.com/gvalkov/golang-evdev v0.0.0-20220815104727-7e27d6ce89b6
 	github.com/mewkiz/flac v1.0.14
 	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261222204925-9fdfd382df7f
 	golang.org/x/sys v0.51.0
 )
 

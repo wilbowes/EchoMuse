@@ -1,0 +1,253 @@
+"""
+The controller's end of the relay: how an Echo away from home reaches it.
+
+docs/relay-security.md is the threat model and the protocol; rule numbers here
+refer to it. The relay is untrusted. This module carries opaque bytes between
+it and a private listener, where the ordinary device link runs: TLS to the
+Echo's pinned CA, then its token, under em_linkauth.decide_relayed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
+import logging
+import os
+import random
+import re
+import ssl
+from collections.abc import Awaitable, Callable
+
+import websockets
+from websockets.asyncio.client import connect as ws_connect
+
+import em_endpoints
+import em_tasks
+
+log = logging.getLogger("echomuse.relay")
+
+PROTO_LABEL = "echomuse-relay/1"
+MAX_FRAME = 65536
+READ_CHUNK = 32768
+HANDSHAKE_S = 10.0
+# Across the fleet. The relay cannot be trusted to keep to its own limits.
+MAX_STREAMS = 128
+BACKOFF_S = (1, 2, 5, 10, 30, 60)
+
+_KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+
+
+class Refused(Exception):
+    """The relay sent something this protocol does not allow."""
+
+
+def valid_key(key) -> bool:
+    """Whether `key` is a base64 32-byte public key, in its one spelling."""
+    if not isinstance(key, str) or not _KEY.match(key):
+        return False
+    return base64.b64encode(base64.b64decode(key)).decode() == key
+
+
+def host_problem(host: str) -> str | None:
+    """Why `host` cannot name a relay, or None. A name, never an address: its
+    certificate is checked, and a relay has to be able to move."""
+    if why := em_endpoints.host_problem(host):
+        return why
+    if "." not in host or ":" in host or host.rsplit(".", 1)[-1].isdigit():
+        return "must be a full host name, not an address"
+    return None
+
+
+def signed_text(role: str, host: str, subject: str, nonce: str) -> bytes:
+    return "\n".join((PROTO_LABEL, role, host, subject, nonce)).encode()
+
+
+def load_home_key(tls_dir: str):
+    """This controller's relay identity, made on first use and kept."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    path = os.path.join(tls_dir, "relay.key")
+    try:
+        with open(path, "rb") as f:
+            key = serialization.load_pem_private_key(f.read(), password=None)
+        if not isinstance(key, ed25519.Ed25519PrivateKey):
+            raise ValueError(f"{path} is not an Ed25519 key")
+        return key
+    except FileNotFoundError:
+        pass
+    key = ed25519.Ed25519PrivateKey.generate()
+    pem = key.private_bytes(serialization.Encoding.PEM,
+                            serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    # Whole or absent: a torn key file would change every Echo's home id.
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return key
+
+
+def public_key(key) -> str:
+    return base64.b64encode(key.public_key().public_bytes_raw()).decode()
+
+
+def home_id(key) -> str:
+    return hashlib.sha256(key.public_key().public_bytes_raw()).hexdigest()
+
+
+def answer(key, role: str, host: str, subject: str, code: str, raw) -> str:
+    """The reply to the relay's challenge `raw`."""
+    try:
+        msg = json.loads(raw)
+        nonce = msg["nonce"]
+        ok = (msg["v"] == 1 and isinstance(nonce, str)
+              and len(base64.b64decode(nonce, validate=True)) == 32)
+    except (ValueError, KeyError, TypeError) as e:
+        raise Refused("bad challenge") from e
+    if not ok:
+        raise Refused("bad challenge")
+    text = signed_text(role, host, subject, nonce)
+    out = {"v": 1, "key": public_key(key),
+           "sig": base64.b64encode(key.sign(text)).decode()}
+    if role == "accept":
+        out["id"] = subject
+    if role == "home" and code:
+        out["code"] = base64.b64encode(
+            hmac.new(code.encode(), text, hashlib.sha256).digest()).decode()
+    return json.dumps(out)
+
+
+class Relay:
+    """One controller's standing connection to one relay."""
+
+    def __init__(self, host: str, key, local_path: str,
+                 allowed: Callable[[], Awaitable[list[str]]],
+                 code: str = "", base_url: str | None = None):
+        self.host = host.lower().rstrip(".")
+        self.key = key
+        self.local_path = local_path
+        self.code = code
+        self._allowed_fn = allowed
+        # Only tests pass base_url. Outside them the relay is always wss.
+        self._base = base_url or f"wss://{self.host}"
+        self._ssl = ssl.create_default_context() if self._base.startswith("wss://") else None
+        self._ws = None
+        self._allow: set[str] = set()
+        self._streams: set[asyncio.Task] = set()
+        self._push_lock = asyncio.Lock()
+        self.connected = False
+        self.last_error: str | None = None
+
+    def _dial(self, role: str):
+        return ws_connect(f"{self._base}/v1/{role}", ssl=self._ssl,
+                          max_size=MAX_FRAME, compression=None, proxy=None,
+                          open_timeout=HANDSHAKE_S, close_timeout=2,
+                          ping_interval=20, ping_timeout=30)
+
+    async def _greet(self, ws, role: str, subject: str = "") -> None:
+        async with asyncio.timeout(HANDSHAKE_S):
+            await ws.send(answer(self.key, role, self.host, subject,
+                                 self.code, await ws.recv()))
+            if json.loads(await ws.recv()).get("type") != "ready":
+                raise Refused("no ready")
+
+    async def push_allowed(self) -> None:
+        """Send the current list. Call after any change: the relay closes the
+        streams of an Echo that is no longer on it (rule 6)."""
+        async with self._push_lock:
+            echoes = sorted(k for k in await self._allowed_fn() if valid_key(k))
+            self._allow = set(echoes)
+            if self._ws is not None:
+                await self._ws.send(json.dumps({"type": "allow", "echoes": echoes}))
+
+    async def run(self) -> None:
+        tries = 0
+        loop = asyncio.get_running_loop()
+        while True:
+            began = loop.time()
+            try:
+                await self._session()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001  every cause ends in a redial
+                self.last_error = type(e).__name__ if not str(e) else str(e)
+                log.warning(f"relay connection lost: {self.last_error}")
+            if loop.time() - began > 60:
+                tries = 0
+            wait = BACKOFF_S[min(tries, len(BACKOFF_S) - 1)]
+            tries += 1
+            # Spread out, so a relay restart is not met by every home at once.
+            await asyncio.sleep(wait * random.uniform(0.5, 1.5))
+
+    async def _session(self) -> None:
+        async with self._dial("home") as ws:
+            await self._greet(ws, "home")
+            self._ws = ws
+            try:
+                await self.push_allowed()
+                self.connected, self.last_error = True, None
+                log.info("connected to the relay")
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("type") == "open":
+                        self._open(msg)
+            finally:
+                self._ws, self.connected = None, False
+                for t in list(self._streams):
+                    t.cancel()
+
+    def _open(self, msg: dict) -> None:
+        stream_id = msg.get("id")
+        if (msg.get("echo") not in self._allow or not isinstance(stream_id, str)
+                or len(stream_id) > 64 or len(self._streams) >= MAX_STREAMS):
+            log.warning("relay asked for a stream this controller did not allow")
+            return
+        t = em_tasks.spawn(self._stream(stream_id))
+        self._streams.add(t)
+        t.add_done_callback(self._streams.discard)
+
+    async def _stream(self, stream_id: str) -> None:
+        """Carry one Echo connection to the private listener."""
+        writer = None
+        try:
+            async with self._dial("accept") as ws:
+                await self._greet(ws, "accept", stream_id)
+                async with asyncio.timeout(HANDSHAKE_S):
+                    reader, writer = await asyncio.open_unix_connection(self.local_path)
+                copies = [asyncio.create_task(_to_listener(ws, writer)),
+                          asyncio.create_task(_to_relay(reader, ws))]
+                try:
+                    await asyncio.wait(copies, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for c in copies:
+                        c.cancel()
+                    await asyncio.gather(*copies, return_exceptions=True)
+        except (OSError, TimeoutError, ValueError, Refused,
+                websockets.exceptions.WebSocketException) as e:
+            log.info(f"relayed connection ended: {type(e).__name__}")
+        finally:
+            if writer is not None:
+                writer.close()
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+
+
+async def _to_listener(ws, writer) -> None:
+    async for data in ws:
+        if not isinstance(data, bytes):
+            return
+        writer.write(data)
+        await writer.drain()
+
+
+async def _to_relay(reader, ws) -> None:
+    while data := await reader.read(READ_CHUNK):
+        await ws.send(data)

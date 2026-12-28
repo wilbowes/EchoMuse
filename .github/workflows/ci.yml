@@ -40,6 +40,15 @@ jobs:
       # test_opus_turns.py decodes what an Echo sends, and fails without libopus.
       - name: busybox, for the emOS update's device commands, and libopus
         run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox libopus0
+      # test_relay_e2e.py attacks the real relay. Without this binary it skips.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: relay/go.mod
+          cache-dependency-path: relay/go.sum
+      - name: Build the relay for the end-to-end tests
+        working-directory: relay
+        run: go build -o "$RUNNER_TEMP/relay" . && echo "EM_RELAY_BIN=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+
       - name: Run pytest
         working-directory: controller
         run: python -m pytest tests/ -v --cov --cov-report=term --cov-report=json:coverage.json
@@ -253,6 +262,25 @@ jobs:
           echo "coverage ${total}%, floor ${floor}%"
           awk -v t="$total" -v f="$floor" 'BEGIN { exit !(t != "" && t + 0 >= f + 0) }' || {
             echo "::error::Go coverage ${total:-unknown}% is below the floor of ${floor}%"; exit 1; }
+
+  relay-tests:
+    name: Relay vet, tests and vulnerabilities
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: relay/go.mod
+          cache-dependency-path: relay/go.sum
+      - working-directory: relay
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -count=2 ./...
+          go test -run '^$' -fuzz FuzzHello -fuzztime 20s .
+      - name: govulncheck
+        working-directory: relay
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   python-deps-audit:
     name: Python dependency audit

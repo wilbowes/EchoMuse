@@ -1204,6 +1204,15 @@ MIGRATIONS: list[str] = [
     """
     UPDATE system_config SET value = '34' WHERE key = 'schema_version';
     """,
+
+    # v35 — connecting from away (docs/relay-security.md). relay_key is the
+    # Echo's own public key, sent over its authenticated link at home.
+    # relay_enabled is the user's switch; off until they turn it on.
+    """
+    ALTER TABLE devices ADD COLUMN relay_key TEXT;
+    ALTER TABLE devices ADD COLUMN relay_enabled INTEGER NOT NULL DEFAULT 0;
+    UPDATE system_config SET value = '35' WHERE key = 'schema_version';
+    """,
 ]
 
 # Post-migration fixups that need Python rather than SQL. Keyed by the schema
@@ -1806,6 +1815,40 @@ def get_device_link_auth(device_id: str) -> tuple[Optional[str], bool]:
     if not row or not row["token"]:
         return None, False
     return row["token"], row["token_confirmed_at"] is not None
+
+
+def relay_enabled(device_id: str) -> bool:
+    """Whether this approved device may connect through the relay."""
+    row = _q1("SELECT relay_enabled FROM devices WHERE device_id = ? AND approved = 1", (device_id,))
+    return bool(row and row["relay_enabled"])
+
+
+def relay_listening_ok(device_id: str) -> bool:
+    """Whether this Echo scores its own wake word. One that streams to the
+    controller would send a remote room across the internet all day."""
+    return get_effective_device_config(device_id).get("owwOnDevice") == "on"
+
+
+def set_relay_enabled(device_id: str, on: bool) -> None:
+    with _tx() as conn:
+        conn.execute("UPDATE devices SET relay_enabled = ? WHERE device_id = ?",
+                     (int(on), device_id))
+
+
+def set_relay_key(device_id: str, key: str) -> bool:
+    """Store the Echo's public key; True when it changed."""
+    with _tx() as conn:
+        return conn.execute(
+            "UPDATE devices SET relay_key = ? WHERE device_id = ? AND relay_key IS NOT ?",
+            (key, device_id, key)).rowcount > 0
+
+
+def relay_keys() -> list[str]:
+    """Public keys of the Echoes that may connect through the relay. An Echo
+    that has not proved its token is left out: it would be refused anyway."""
+    return [r["relay_key"] for r in _q(
+        "SELECT relay_key FROM devices WHERE relay_enabled = 1 AND approved = 1 "
+        "AND relay_key IS NOT NULL AND token IS NOT NULL AND token_confirmed_at IS NOT NULL")]
 
 
 def confirm_device_token(device_id: str, token: str) -> bool:

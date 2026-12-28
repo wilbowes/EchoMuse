@@ -1,9 +1,12 @@
 package client
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -11,6 +14,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/wilbowes/EchoMuse/internal/relay"
 )
 
 // Device-link TLS credentials — pushed by the controller (provisioning
@@ -117,6 +122,46 @@ func (c linkCreds) dialer() websocket.Dialer {
 		TLSClientConfig:  c.tlsConf,
 		NetDialContext:   netDialer().DialContext,
 	}
+}
+
+// relayDial is a seam for the end-to-end test.
+var relayDial = func(ctx context.Context, d relay.Dialer) (net.Conn, error) { return d.Dial(ctx) }
+
+// dialerFor is dialer, or for relay.BaseURL one whose raw connection goes
+// through the relay with the same pinned-CA TLS inside it.
+func (c linkCreds) dialerFor(baseURL string) (websocket.Dialer, error) {
+	d := c.dialer()
+	if baseURL != relay.BaseURL {
+		return d, nil
+	}
+	// Rule 1 of docs/relay-security.md. A nil TLS config here would verify
+	// against the system roots.
+	if c.tlsConf == nil {
+		return d, errors.New("no usable CA — the relay is not used without one")
+	}
+	cfg, err := relay.Load(relay.ConfigPath)
+	if err != nil {
+		return d, err
+	}
+	if cfg == nil {
+		return d, errors.New("relay is switched off")
+	}
+	rd := relay.Dialer{Config: *cfg, KeyPath: relay.KeyPath, Net: netDialer().DialContext, Now: tlsNow}
+	d.HandshakeTimeout = relay.DialTimeout + 10*time.Second
+	d.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) { return relayDial(ctx, rd) }
+	return d, nil
+}
+
+// relayReady reports whether this Echo may try the relay.
+func relayReady() bool {
+	if loadLinkCreds().tlsConf == nil {
+		return false
+	}
+	cfg, err := relay.Load(relay.ConfigPath)
+	if err != nil {
+		log.Printf("[relay] config unusable: %v", err)
+	}
+	return cfg != nil
 }
 
 // tlsNow is the verification clock for cert validity: never earlier than

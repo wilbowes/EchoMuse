@@ -1040,7 +1040,10 @@ func (d *DataClient) Run(ctx context.Context) error {
 // same listener. Credentials are re-read per dial (see tlscreds.go).
 func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 	creds := loadLinkCreds()
-	dialer := creds.dialer()
+	dialer, err := creds.dialerFor(baseURL)
+	if err != nil {
+		return err
+	}
 	conn, _, err := dialer.DialContext(ctx, baseURL+"/data", creds.headerFor(baseURL))
 	if err != nil {
 		return err

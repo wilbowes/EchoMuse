@@ -124,6 +124,8 @@ async def _get_system_config(request: web.Request) -> web.Response:
     config = await loop.run_in_executor(None, db.get_all_config)
     # Don't expose schema_version — internal detail
     config.pop("schema_version", None)
+    # A secret: whether it is set is all a page needs.
+    config["relay_access_code"] = bool(config.get("relay_access_code"))
     return em_http.ok(config)
 
 
