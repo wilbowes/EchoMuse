@@ -40,13 +40,13 @@ READ_CHUNK = 32768
 HANDSHAKE_S = 10.0
 # Across the fleet. The relay cannot be trusted to keep to its own limits.
 MAX_STREAMS = 128
-STREAMS_PER_ECHO = 6   # three planes, and a redial that overlaps them
+STREAMS_PER_ECHO = 8   # relay/hub.go maxStreamsPerEcho: fewer here reads as abuse
 # Telling the relay who may connect, and what one that reads slowly may leave
 # queued here. Its pings are answered past the queue limit websockets keeps.
 PUSH_S = 5.0
 MAX_QUEUED = 1024 * 1024
-# Streams asked for and refused before a session is dropped. A few are a
-# removal crossing an open in flight.
+# Streams asked for and refused in one minute before the session is dropped. A
+# few are a removal crossing an open in flight, or an Echo on bad WiFi.
 MAX_BAD_OPENS = 20
 BACKOFF_S = (1, 2, 5, 10, 30, 60)
 
@@ -170,12 +170,13 @@ class _Dial(ws_connect):
         return exc
 
 
-async def _watch(ws) -> None:
-    """Drop a connection whose far end has us holding too much."""
+async def watch_queue(ws) -> None:
+    """Drop a connection whose far end has us holding too much. For BOTH ends of
+    a stream: the relay can flood either with pings and leave the answers here."""
     while True:
-        await asyncio.sleep(1)
+        await asyncio.sleep(0.25)
         if ws.transport.get_write_buffer_size() > MAX_QUEUED:
-            log.warning("the relay is not reading - dropping the connection")
+            log.warning("a relayed connection is not being read - dropping it")
             ws.transport.abort()
             return
 
@@ -198,7 +199,7 @@ class Relay:
         self._allow: set[str] = set()
         self._streams: set[asyncio.Task] = set()
         self._push_lock = asyncio.Lock()
-        self._bad_opens = 0
+        self._bad_opens, self._bad_since = 0, float("-inf")
         self.connected = False
         self.last_error: str | None = None
         self.version: str | None = None
@@ -261,7 +262,7 @@ class Relay:
             self.version = v if isinstance(v, str) and _VERSION.match(v) else None
             self._ws = ws
             self._bad_opens = 0
-            watch = asyncio.create_task(_watch(ws))
+            watch = asyncio.create_task(watch_queue(ws))
             try:
                 await self.push_allowed()
                 self.connected, self.last_error = True, None
@@ -273,6 +274,9 @@ class Relay:
             finally:
                 watch.cancel()
                 self._ws, self.connected = None, False
+                # Not a polite close: that waits for a relay that reads slowly
+                # to take everything queued, and stopping waits with it.
+                ws.transport.abort()
                 for t in list(self._streams):
                     t.cancel()
 
@@ -281,6 +285,9 @@ class Relay:
         if (msg.get("echo") not in self._allow or not isinstance(stream_id, str)
                 or len(stream_id) > 64
                 or len(self._streams) >= min(MAX_STREAMS, STREAMS_PER_ECHO * len(self._allow))):
+            now = asyncio.get_running_loop().time()
+            if now - self._bad_since > 60:
+                self._bad_since, self._bad_opens = now, 0
             self._bad_opens += 1
             if self._bad_opens == 1:
                 log.warning("relay asked for a stream this controller does not allow")
@@ -301,7 +308,7 @@ class Relay:
                     reader, writer = await asyncio.open_unix_connection(self.local_path)
                 copies = [asyncio.create_task(_to_listener(ws, writer)),
                           asyncio.create_task(_to_relay(reader, ws)),
-                          asyncio.create_task(_watch(ws))]
+                          asyncio.create_task(watch_queue(ws))]
                 try:
                     await asyncio.wait(copies, return_when=asyncio.FIRST_COMPLETED)
                 finally:

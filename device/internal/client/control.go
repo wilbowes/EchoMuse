@@ -187,6 +187,7 @@ type ControlClient struct {
 	// shellsLive counts running shell sessions — the dashboard console and
 	// the controller's programmatic ones (OTA, asset pushes) alike.
 	shellsLive atomic.Int32
+	wentHome   atomic.Int64 // UnixNano of the last time we left the relay for home
 
 	// pair is the pairing window opened by a held action button (pairing.go).
 	pair *pairState
@@ -574,14 +575,21 @@ var homeCheckEvery = 3 * time.Minute
 // not stay on it. Home has to prove itself with our controller's certificate,
 // and nobody may be using the Echo. The redial tries home first.
 func (c *ControlClient) watchForHome(done <-chan struct{}, data *DataClient, conn *websocket.Conn) {
-	t := time.NewTicker(homeCheckEvery)
+	// Back here soon after leaving means home answered and did not take us.
+	every := homeCheckEvery
+	if time.Since(time.Unix(0, c.wentHome.Load())) < 5*homeCheckEvery {
+		every *= 10
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
+	idle := func() bool { return data.Quiet() && !c.ShellActive() } // an update runs over a shell
 	for {
 		select {
 		case <-done:
 			return
 		case <-t.C:
-			if data.Quiet() && c.homeAnswers() && data.Quiet() {
+			if idle() && c.homeAnswers() && idle() {
+				c.wentHome.Store(time.Now().UnixNano())
 				log.Printf("[relay] home answers — going back")
 				conn.Close()
 				return

@@ -28,10 +28,13 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/atomicfile"
 )
 
-const (
+// Vars for the tests.
+var (
 	ConfigPath = "/data/local/etc/echomuse/relay.json"
 	KeyPath    = "/data/local/etc/echomuse/relay.key"
+)
 
+const (
 	// BaseURL stands for "through the relay" where the link code keeps the
 	// address it dialled. Never resolved: .invalid is reserved (RFC 6761).
 	BaseURL = "wss://relay.invalid"

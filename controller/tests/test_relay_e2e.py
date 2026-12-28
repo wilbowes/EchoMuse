@@ -151,7 +151,8 @@ def test_an_echo_talks_to_its_controller(tmp_path):
                     await ws.send(blob)
                     async with asyncio.timeout(20):
                         assert await ws.recv() == blob
-        assert "G0X" not in w.log and w.home not in w.log and "127.0.0.1" not in w.log
+        # Rule 11, on everything the process prints and not just its logger.
+        assert len(w.log.splitlines()) == 1 and "relay listening" in w.log, w.log
     asyncio.run(go())
 
 

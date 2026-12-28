@@ -17,6 +17,7 @@ import em_db as db
 import em_device_view
 import em_device
 import em_linkauth
+import em_state
 from em_state import claim_relayed, cut_relayed, is_relayed, mark_relayed  # noqa: F401  (part of this gate)
 
 log = logging.getLogger("echomuse")
@@ -140,11 +141,25 @@ async def link_auth_ok(
     return True
 
 
-async def still_allowed(ws, device_id: str) -> bool:
-    """The relay gate again, once the device is registered. Between the first
-    check and here the switch or Listening may have changed, and until it is
-    registered nothing that acts on such a change can see it."""
-    return not is_relayed(ws) or await link_auth_ok(ws, device_id, True, "control")
+async def register(device: "em_device.Device", ws) -> bool:
+    """
+    Make this the Echo's live connection. A relayed one is put to the gate
+    again once it is in place: between the first check and here the switch or
+    Listening may have changed, and until it is registered nothing that acts on
+    such a change can see it. Refused, it gives way to the connection it
+    replaced, which may be the same Echo at home.
+    """
+    device_id = device.device_id
+    before = em_state.devices.get(device_id)
+    em_state.devices[device_id] = device
+    if not is_relayed(ws) or await link_auth_ok(ws, device_id, True, "control"):
+        return True
+    # A replaced connection that has since closed is left out: this one's own
+    # disconnect then releases the services, as it would for any Echo.
+    if (before is not None and em_state.devices.get(device_id) is device
+            and getattr(before.control_ws, "close_code", None) is None):
+        em_state.devices[device_id] = before
+    return False
 
 
 async def presented_its_token(ws, device_id: str) -> bool:

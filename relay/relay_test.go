@@ -509,6 +509,42 @@ func TestBytesPerHomeLimited(t *testing.T) {
 	}
 }
 
+func TestEmptyFramesAreNotFree(t *testing.T) {
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	a, b := connect(t, url, h, e, joinHome(t, s, url, h, e.pub))
+	const n = 10240 // at 256 bytes each, the burst and then a second's worth
+	go func() {
+		for i := 0; i < n; i++ {
+			a.WriteMessage(websocket.BinaryMessage, nil)
+		}
+	}()
+	began := time.Now()
+	for i := 0; i < n; i++ {
+		b.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := b.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if took := time.Since(began); took < 800*time.Millisecond {
+		t.Fatalf("took %v, so nothing limited them", took)
+	}
+}
+
+func TestSilentSocketsBoundedInAll(t *testing.T) {
+	s, url := start(t)
+	if cap(s.unauth) > 4096 {
+		t.Fatalf("room for %d", cap(s.unauth))
+	}
+	for i := 0; i < cap(s.unauth); i++ {
+		s.unauth <- struct{}{}
+	}
+	_, r, err := websocket.DefaultDialer.Dial(url+"/v1/home", nil)
+	if err == nil || r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatal("let another in")
+	}
+}
+
 func TestAPingFloodIsClosed(t *testing.T) {
 	s, url := start(t)
 	h, e := newPeer(t), newPeer(t)

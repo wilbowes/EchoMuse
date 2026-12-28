@@ -120,12 +120,13 @@ func TestGoingHomeFromTheRelay(t *testing.T) {
 	t.Cleanup(func() { credCAPath, homeCheckEvery, browseOnce = oldCA, oldEvery, browse })
 	credCAPath = filepath.Join(t.TempDir(), "ca.pem")
 	os.WriteFile(credCAPath, ca, 0o600)
-	homeCheckEvery = 30 * time.Millisecond
+	homeCheckEvery = 100 * time.Millisecond
 	for name, tc := range map[string]struct {
 		cert tls.Certificate
-		busy bool
+		busy string
 		goes bool
-	}{"home": {mine, false, true}, "something else": {other, false, false}, "in use": {mine, true, false}} {
+	}{"home": {mine, "", true}, "something else": {other, "", false}, "in use": {mine, "sound", false},
+		"updating": {mine, "shell", false}, "just tried": {mine, "tried", false}} {
 		t.Run(name, func(t *testing.T) {
 			ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{tc.cert}})
 			if err != nil {
@@ -144,8 +145,14 @@ func TestGoingHomeFromTheRelay(t *testing.T) {
 			}()
 			c, data := NewControlClient("G0X", nil, nil, nil), NewDataClient("G0X", nil, nil, nil)
 			c.lastServer = &discovery.ServerInfo{Host: "127.0.0.1", TLSPort: ln.Addr().(*net.TCPAddr).Port}
-			if tc.busy {
+			switch tc.busy {
+			case "sound":
 				data.lastAudio.Store(time.Now().UnixNano())
+			case "shell":
+				c.shellsLive.Add(1)
+			case "tried":
+				// ten times homeCheckEvery is past the wait below
+				c.wentHome.Store(time.Now().UnixNano())
 			}
 			conn, closed := wsPair(t)
 			done := make(chan struct{})
@@ -183,6 +190,80 @@ func wsPair(t *testing.T) (*websocket.Conn, <-chan struct{}) {
 	closed := make(chan struct{})
 	go func() { conn.ReadMessage(); close(closed) }()
 	return conn, closed
+}
+
+func relayFiles(t *testing.T) {
+	t.Helper()
+	cfg, key, ca, tok := relay.ConfigPath, relay.KeyPath, credCAPath, credTokenPath
+	t.Cleanup(func() { relay.ConfigPath, relay.KeyPath, credCAPath, credTokenPath = cfg, key, ca, tok })
+	d := t.TempDir()
+	relay.ConfigPath, relay.KeyPath = filepath.Join(d, "relay.json"), filepath.Join(d, "relay.key")
+	credCAPath, credTokenPath = filepath.Join(d, "ca.pem"), filepath.Join(d, "token")
+}
+
+// Rule 14: anybody can answer mDNS for an Echo on a plain link.
+func TestRelaySettingsAreTakenOnlyOverTLS(t *testing.T) {
+	relayFiles(t)
+	msg := []byte(`{"enabled":true,"host":"relay.example.com","home":"` + strings.Repeat("ab", 32) + `"}`)
+	c := NewControlClient("G0X", nil, nil, nil)
+	c.onRelayConfig(msg)
+	if cfg, _ := relay.Load(relay.ConfigPath); cfg != nil {
+		t.Fatal("taken over a plain link")
+	}
+	c.connTLS = true
+	c.onRelayConfig(msg)
+	if cfg, _ := relay.Load(relay.ConfigPath); cfg == nil {
+		t.Fatal("not taken over TLS")
+	}
+	c.connTLS = false
+	c.onRelayConfig([]byte(`{"enabled":false}`))
+	if cfg, _ := relay.Load(relay.ConfigPath); cfg == nil {
+		t.Fatal("switched off over a plain link")
+	}
+}
+
+// The whole trip: registered through the relay, home appears, back it goes.
+func TestARelayConnectionWatchesForHome(t *testing.T) {
+	relayFiles(t)
+	cert, ca := selfSigned()
+	os.WriteFile(credCAPath, ca, 0o600)
+	relay.Save(relay.ConfigPath, &relay.Config{Host: "relay.example.com", Home: strings.Repeat("ab", 32)})
+	every, dial := homeCheckEvery, relayDial
+	t.Cleanup(func() { homeCheckEvery, relayDial = every, dial })
+	homeCheckEvery = 50 * time.Millisecond
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.Close()
+		ws.ReadMessage()
+		ws.WriteJSON(map[string]string{"type": "ack"})
+		ws.ReadMessage()
+		ws.ReadMessage()
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	defer srv.Close()
+	relayDial = func(context.Context, relay.Dialer) (net.Conn, error) {
+		return net.Dial("tcp", srv.Listener.Addr().String())
+	}
+	c := NewControlClient("G0X", nil, nil, nil)
+	c.lastServer = &discovery.ServerInfo{Host: "127.0.0.1", TLSPort: srv.Listener.Addr().(*net.TCPAddr).Port}
+	done := make(chan struct{})
+	go func() {
+		c.connect(context.Background(), viaRelay, NewDataClient("G0X", nil, nil, nil))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stayed on the relay")
+	}
+	if !c.reached(viaRelay) || c.wentHome.Load() == 0 {
+		t.Fatal("ended for some other reason")
+	}
 }
 
 // The real client against the real relay and the controller's real gate, with

@@ -453,8 +453,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             device.turn_history.extend(past_turns)
         except Exception as e:
             log.warning(f"[{device_id}] Turn history hydration failed: {e}")
-        em_state.devices[device_id] = device
-        if not await em_link_gate.still_allowed(ws, device_id):
+        if not await em_link_gate.register(device, ws):
             return await ws.close()
 
         log.info(

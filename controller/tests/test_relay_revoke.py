@@ -8,7 +8,9 @@ something an independent review broke or removed without any test noticing
 import asyncio
 import json
 import os
+import re
 import ssl
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -161,12 +163,30 @@ def test_one_being_admitted_is_cut_as_well(home, monkeypatch):
     listening(home, gated, body)
 
 
-def test_the_gate_is_asked_again_once_registered():
+def test_handle_control_registers_through_the_gate():
     src = _sources.code_only(_sources.def_source("handle_control"))
-    put = src.index("em_state.devices[device_id] = device")
-    again = src.index("em_link_gate.still_allowed(")
-    assert put < again < src.index("device.send_control(", put)
-    assert "await" not in src[put + len("em_state.devices[device_id] = device"):again].replace("if not await", "")
+    assert "em_link_gate.register(device, ws)" in src
+    assert "em_state.devices[device_id] = " not in src
+
+
+@pytest.mark.parametrize("home_open", [True, False])
+def test_a_late_refusal_gives_way_to_the_connection_at_home(home, monkeypatch, home_open):
+    class _Sock:
+        close_code = None if home_open else 1006
+        transport = SimpleNamespace(abort=lambda: None)
+        protocol = SimpleNamespace(max_message_size=0)
+        request = SimpleNamespace(headers={"X-EM-Token": "tok"})
+    at_home = SimpleNamespace(device_id=DEV, control_ws=_Sock())
+    ws = _Sock()
+    away = SimpleNamespace(device_id=DEV, control_ws=ws)
+    em_link_gate.mark_relayed(ws)
+    monkeypatch.setitem(em_state.devices, DEV, at_home)
+    db.set_relay_enabled(DEV, False)
+    assert asyncio.run(em_link_gate.register(away, ws)) is False
+    assert em_state.devices[DEV] is (at_home if home_open else away)
+    db.set_relay_enabled(DEV, True)
+    assert asyncio.run(em_link_gate.register(away, ws)) is True
+    assert em_state.devices[DEV] is away
 
 
 def test_a_hostile_relay_cannot_hold_up_a_removal(home, monkeypatch):
@@ -225,7 +245,7 @@ def test_a_relay_that_does_not_read_is_dropped():
     aborted = []
     ws = SimpleNamespace(transport=SimpleNamespace(
         get_write_buffer_size=lambda: em_relay.MAX_QUEUED + 1, abort=lambda: aborted.append(1)))
-    asyncio.run(asyncio.wait_for(em_relay._watch(ws), 3))
+    asyncio.run(asyncio.wait_for(em_relay.watch_queue(ws), 3))
     assert aborted
 
 
@@ -236,7 +256,7 @@ def test_streams_end_with_the_home_connection(monkeypatch):
         stream = asyncio.create_task(asyncio.sleep(60))
 
         class _Ws:
-            transport = SimpleNamespace(get_write_buffer_size=lambda: 0)
+            transport = SimpleNamespace(get_write_buffer_size=lambda: 0, abort=lambda: None)
 
             async def send(self, _m):
                 r._streams.add(stream)
@@ -265,10 +285,99 @@ def test_streams_end_with_the_home_connection(monkeypatch):
 
 
 def test_a_relay_that_keeps_asking_is_dropped():
-    r = _relay()
-    with pytest.raises(em_relay.Refused):
-        for _ in range(em_relay.MAX_BAD_OPENS + 1):
+    async def ask(r, n):
+        for _ in range(n):
             r._open({"type": "open", "id": "x", "echo": "nobody"})
+
+    async def go():
+        with pytest.raises(em_relay.Refused):
+            await ask(_relay(), em_relay.MAX_BAD_OPENS + 1)
+        slow = _relay()   # the same number, days apart
+        await ask(slow, em_relay.MAX_BAD_OPENS)
+        slow._bad_since -= 61
+        await ask(slow, em_relay.MAX_BAD_OPENS)
+    asyncio.run(go())
+
+
+def test_both_ends_allow_an_echo_the_same_streams():
+    hub = (Path(__file__).resolve().parents[2] / "relay" / "hub.go").read_text()
+    assert re.search(rf"maxStreamsPerEcho = {em_relay.STREAMS_PER_ECHO}\b", hub)
+
+
+def test_a_ping_flood_nobody_reads_the_answers_to_is_ended(home, monkeypatch):
+    """The relay can open the inner TLS itself, with no token, and flood it.
+    Unwatched, one stream held 397 MB in 16 s."""
+    monkeypatch.setattr(em_relay, "MAX_QUEUED", 200_000)
+    held, ended = [0], []
+
+    async def route(ws, secure):
+        async def look():
+            while True:
+                held[0] = max(held[0], ws.transport.get_write_buffer_size())
+                await asyncio.sleep(0.02)
+        t = asyncio.create_task(look())
+        try:
+            await ws.wait_closed()
+            ended.append(1)
+        finally:
+            t.cancel()
+
+    async def body(_dial):
+        ctx = ssl.create_default_context(cafile=os.path.join(home, "ca.pem"))
+        r, w = await asyncio.open_unix_connection(
+            os.path.join(service._dir, "link"), ssl=ctx, server_hostname=em_pki.TLS_SERVER_NAME, limit=1024)
+        w.write(b"GET /control HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        await r.readuntil(b"\r\n\r\n")
+        ping = b"\x89\xfd\0\0\0\0" + b"x" * 125   # masked with zeros, and never read back
+        with pytest.raises((OSError, asyncio.TimeoutError)):
+            async with asyncio.timeout(10):
+                while not ended:
+                    w.write(ping * 500)
+                    await w.drain()
+                raise ConnectionResetError
+        assert ended
+        w.transport.abort()
+    listening(home, route, body)
+    assert held[0] < 30_000_000
+
+
+def test_stopping_does_not_wait_for_a_relay_that_reads_slowly(monkeypatch):
+    """Its polite close waited 10 to 18 s for the queue to empty."""
+    aborted = []
+
+    class _Ws:
+        transport = SimpleNamespace(get_write_buffer_size=lambda: 0, abort=lambda: aborted.append(1))
+
+        async def send(self, _m):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(60)
+
+    class _Ctx:
+        async def __aenter__(self):
+            return _Ws()
+
+        async def __aexit__(self, *_a):
+            assert aborted, "closed politely"
+
+    async def greet(*_a, **_k):
+        return {"type": "ready"}
+
+    async def go():
+        r = _relay()
+        monkeypatch.setattr(r, "_dial", lambda _role: _Ctx())
+        monkeypatch.setattr(r, "_greet", greet)
+        t = asyncio.create_task(r._session())
+        await asyncio.sleep(0.05)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    asyncio.run(go())
+    assert aborted
 
 
 def test_redirects_are_not_followed():

@@ -48,8 +48,8 @@ an attacker.
 9. **Refusals look the same** whatever the cause.
 10. **Everything is bounded** before authentication (sockets, time, size, rate
     per address) and after it (streams, bytes, pings). The controller bounds
-    the relay too: 64 KB from a connection not yet proved, a limit on streams
-    and on what may queue for a relay that does not read.
+    the relay too: 64 KB from a connection not yet proved, a limit on streams,
+    and on what may queue at either end of one that is not being read.
 11. **Logs carry counts only**: no address, key or home id.
 12. **A relay belongs to one owner.** It will not start without an access code,
     and has no open mode. The project runs none: whoever runs the controller
@@ -86,3 +86,6 @@ signature covers these lines joined by `\n`:
 - Behind a proxy the per-address limits trust one header. The proxy must
   overwrite what a client sends in it; check that on a real deployment.
 - A relay can always refuse service. Nothing here prevents that.
+- A hotel network working with whoever runs the relay can make an Echo think
+  it is home. It still reaches only its own controller, which still knows the
+  connection came through the relay, so the gain is an extra reconnect.

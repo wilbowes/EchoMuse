@@ -91,6 +91,13 @@ def test_removing_it_forgets_the_code_too(env):
     assert env.told == 2
 
 
+def test_removing_it_cuts_echoes_here_and_not_only_by_the_relay_going(env, monkeypatch):
+    cut = []
+    monkeypatch.setattr(relay.em_link_gate, "cut_relayed", cut.append)
+    call(routes._delete_relay)
+    assert cut == ["G0X"]
+
+
 def test_a_later_relay_does_not_switch_old_echoes_back_on(env):
     db.set_relay_enabled("G0X", True)
     call(routes._delete_relay)

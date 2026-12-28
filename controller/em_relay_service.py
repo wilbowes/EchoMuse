@@ -53,7 +53,11 @@ async def start(route, tls_ctx, tls_dir: str) -> None:
 
     async def arrived(ws):
         em_link_gate.mark_relayed(ws)
-        await route(ws, secure=True)
+        watch = asyncio.create_task(em_relay.watch_queue(ws))
+        try:
+            await route(ws, secure=True)
+        finally:
+            watch.cancel()
 
     _listener = await websockets.unix_serve(
         arrived, os.path.join(_dir, "link"), ssl=tls_ctx,
