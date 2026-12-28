@@ -28,6 +28,7 @@ from websockets.asyncio.client import connect as ws_connect
 
 import em_endpoints
 import em_tasks
+import em_tcp
 
 log = logging.getLogger("echomuse.relay")
 
@@ -170,6 +171,7 @@ class Relay:
                           ping_interval=20, ping_timeout=30)
 
     async def _greet(self, ws, role: str, subject: str = "") -> dict:
+        em_tcp.tune(ws.transport.get_extra_info("socket"))
         async with asyncio.timeout(HANDSHAKE_S):
             await ws.send(answer(self.key, role, self.host, subject,
                                  self.code, await ws.recv()))

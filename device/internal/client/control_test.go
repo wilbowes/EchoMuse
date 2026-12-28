@@ -14,9 +14,9 @@ func TestStaticRetryDelay(t *testing.T) {
 		{1, 5 * time.Second},
 		{2, 10 * time.Second},
 		{3, 20 * time.Second},
-		{4, 60 * time.Second},
-		{5, 60 * time.Second},   // holds at the last value
-		{100, 60 * time.Second}, // still holds, however many passes have failed
+		{4, 20 * time.Second},
+		{5, 20 * time.Second},   // holds at the last value
+		{100, 20 * time.Second}, // still holds, however many passes have failed
 	}
 
 	for _, tt := range tests {

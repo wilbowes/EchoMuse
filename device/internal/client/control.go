@@ -25,6 +25,7 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/clock"
 	"github.com/wilbowes/EchoMuse/internal/config"
 	"github.com/wilbowes/EchoMuse/internal/discovery"
+	"github.com/wilbowes/EchoMuse/internal/listen"
 	"github.com/wilbowes/EchoMuse/internal/platform"
 	"github.com/wilbowes/EchoMuse/internal/relay"
 	"github.com/wilbowes/EchoMuse/pkg/board"
@@ -158,7 +159,8 @@ type ControlClient struct {
 	listenCallback        ListenCallback
 
 	conn    *websocket.Conn
-	connTLS bool // conn is over wss; guarded by connMu
+	connTLS bool         // conn is over wss; guarded by connMu
+	lastRx  atomic.Int64 // UnixNano of the last thing heard on /control
 	connMu  sync.Mutex
 
 	// features is what the CONTROLLER announced on the ack. Guarded by its
@@ -293,7 +295,7 @@ const (
 //
 // Applied per attempt, not per pass, so the wall-clock time to tour the
 // whole list scales with how many endpoints are configured — a pass at the
-// 60s tier costs roughly (len(endpoints)+1)*60s, not a flat 60s. Chosen
+// 20s tier costs roughly (len(endpoints)+1)*20s, not a flat 20s. Chosen
 // deliberately over a per-pass wait: it keeps individual dials evenly
 // spaced regardless of backoff tier, and a static list is expected to stay
 // short (the design's own examples show two or three entries), where the
@@ -303,8 +305,7 @@ var staticBackoff = []time.Duration{
 	5 * time.Second,
 	5 * time.Second,
 	10 * time.Second,
-	20 * time.Second,
-	60 * time.Second,
+	20 * time.Second, // held here: at 60 s a returning controller waited 93 s more (D132)
 }
 
 func staticRetryDelay(passNum int) time.Duration {
@@ -870,7 +871,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	// Both error paths close the conn: a returning ticker goroutine that left
 	// the conn open left the read loop wedged forever on a dead TCP path.
 	conn.SetReadDeadline(time.Now().Add(wsPongWait))
+	c.lastRx.Store(time.Now().UnixNano())
 	conn.SetPongHandler(func(string) error {
+		c.lastRx.Store(time.Now().UnixNano())
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 		return nil
 	})
@@ -902,6 +905,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		if err := conn.ReadJSON(&raw); err != nil {
 			return time.Since(connectedAt) >= staticHealthyDuration, err
 		}
+		c.lastRx.Store(time.Now().UnixNano())
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 
 		var peek struct {
@@ -1732,8 +1736,33 @@ func (c *ControlClient) SendListenState(state, reason string) error {
 	return c.writeJSON(msg)
 }
 
+// linkProbeWait is how long a suspect link has to answer a ping.
+const linkProbeWait = 5 * time.Second
+
+// probeLink asks a link that has just gone quiet to prove it is alive, and
+// lets the read loop fail if it does not. Without it a link that dies with no
+// close looks normal for up to wsPongWait: the Echo hears its wake word,
+// gives up after 3 s and says nothing (D131). It asks first, since a
+// controller that merely stalled is a healthy link. Any answer puts the
+// ordinary deadline back.
+func (c *ControlClient) probeLink() {
+	c.connMu.Lock()
+	conn := c.conn
+	c.connMu.Unlock()
+	if conn == nil {
+		return
+	}
+	log.Printf("[control] wake not answered and nothing heard since — checking the link")
+	conn.SetReadDeadline(time.Now().Add(linkProbeWait))
+	_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(linkProbeWait))
+}
+
 // SendListenEnd reports a session the device closed without being told to.
 func (c *ControlClient) SendListenEnd(session uint32, reason string) {
+	if reason == string(listen.ReasonAckTimeout) &&
+		time.Since(time.Unix(0, c.lastRx.Load())) >= listen.DefaultAckTimeout {
+		c.probeLink()
+	}
 	_ = c.writeJSON(map[string]interface{}{
 		"type":    "listen_end",
 		"session": session,

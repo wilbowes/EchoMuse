@@ -22,6 +22,13 @@ log = logging.getLogger("echomuse.tcp")
 # Numbers from include/uapi/linux/tcp.h, for a Python that lacks the names.
 TCP_THIN_LINEAR_TIMEOUTS = getattr(socket, "TCP_THIN_LINEAR_TIMEOUTS", 16)
 
+# Give up on a socket whose data has gone unacknowledged this long. The
+# WebSocket keepalive cannot: its ping waits behind the blocked audio, so its
+# own timeout never starts, and an announcement held the voice plane for 120 s
+# and a reply for 16 minutes on a dead link (D130). WS_PING_TIMEOUT_S is 30 s.
+TCP_USER_TIMEOUT = getattr(socket, "TCP_USER_TIMEOUT", 18)
+DEAD_AFTER_MS = 30_000
+
 _warned = False
 
 
@@ -35,6 +42,7 @@ def tune(sock) -> bool:
     if sock is None:
         return False
     try:
+        sock.setsockopt(socket.IPPROTO_TCP, TCP_USER_TIMEOUT, DEAD_AFTER_MS)
         sock.setsockopt(socket.IPPROTO_TCP, TCP_THIN_LINEAR_TIMEOUTS, 1)
         return True
     except OSError as e:
