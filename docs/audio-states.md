@@ -60,7 +60,7 @@ underneath on its own plane and is ducked rather than displaced.
 | # | Owner | Plane | Takes ownership by | Releases on |
 |---|---|---|---|---|
 | 1 | Voice turn (wake word or button) | voice | `em_player.interrupt()` — **unconditional**, even with nothing playing | `resume_interrupted()` at turn end |
-| 2 | HA announcement | voice | same `interrupt()` path | announcement playback completes |
+| 2 | HA announcement | voice | same `interrupt()` path | announcement playback completes, or the action button is pressed (`em_button.STOP`; the press starts no turn) |
 | 3 | Timer alarm ring | voice | `start_timer_alarm()`, bursts gated on `speaker_busy` | dismissal (button / spoken / CANCELLED) or `MAX_RING_S` = 15 min (Voice PE's) | **[today]** |
 | 4 | Media / music | music | `em_player.play()` | `stop()` / `pause()` / device gone |
 

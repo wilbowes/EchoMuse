@@ -34,6 +34,10 @@ HOLD = "hold"
 # (buttonSingleTapEvent). Ordered before the mute check for the same reason a
 # hold is: it is not speech, so the mute has no opinion about it.
 TAP_EVENT = "tap_event"
+# A tap while an announcement plays outside a turn: stop it, start nothing, as
+# a tap during a spoken reply does. Starting a turn left it talking, heard as
+# the question (2026-12-28). Not speech either, so it works muted.
+STOP = "stop"
 # A tap on an Echo with no microphone it can read (a board whose capture the
 # firmware does not support yet). A turn would stream nothing and time out,
 # so none is started and the ring shows the error cue.
@@ -54,6 +58,7 @@ def decide(
     turn_active: bool,
     tap_event: bool = False,
     has_mic: bool = True,
+    announcing: bool = False,
 ) -> str:
     """
     Classify a dot-button RELEASE.
@@ -70,11 +75,16 @@ def decide(
 
     `has_mic` false is a device that does not announce "mic". Holds and tap
     events still reach HA, since they are not speech; only the turn goes.
+
+    `announcing` is audio playing that may belong to no turn. A live turn wins:
+    its own playback is CANCEL's.
     """
     if held_ms >= hold_ms:
         return HOLD
     if tap_event:
         return TAP_EVENT
+    if announcing and not turn_active:
+        return STOP
     if not has_mic:
         return NO_MIC
     if muted:
