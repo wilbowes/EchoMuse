@@ -888,6 +888,21 @@ it reconnected. Both paths now share `Device._hold_voice_lead`, and
 `test_voice_pacing.py` drives each against a socket that takes everything at
 once: the older tests read the source of one of them.
 
+**Pacing whole clips broke two things that relied on the instant write**, found
+by review the same day it merged (2026-12-28, never released; off-hardware,
+real code against a modelled socket). A second clip (another `tts.speak`, a
+reply over an announcement) used to queue behind the first in the socket; now
+both were being written for their whole length and went out alternately, 92
+switches in 14 s of audio against 1 in v2.29.0. `em_device._one_voice_stream` lets
+one voice stream out at a time. And the flat 120 s announcement cap now stopped the
+writer, so a 150 s clip was cut at 124 s: playback is held only to
+`ANNOUNCE_LIMIT_S` (290 s, under Home Assistant's 300 s). A clip longer than
+that is cut there, where v2.29.0 played it out after telling HA it had failed.
+Taking turns has its own hazard: a clip blocked on a dead link holds the turn,
+and `close()` on the replaced connection waits behind the same full socket, so
+replies stayed silent after the Echo had redialled. `em_planes._retire` gives
+the close 1 s and then aborts (`tests/test_replaced_data_link.py`, real sockets).
+
 Three properties keep it safe: a stream behind realtime computes a **zero**
 delay (`em_pacing.lead_delay`), so a slow HA or a stalled link is never made
 worse; the **first period is exempt** and the lead builds at full speed, so the
