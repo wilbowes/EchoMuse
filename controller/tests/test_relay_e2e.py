@@ -71,7 +71,7 @@ async def world(tmp_path, code=CODE):
     port, sock = _port(), str(tmp_path / "s")
     relay = subprocess.Popen([BIN], stderr=subprocess.PIPE, env={
         "PORT": str(port), "RELAY_HOST": HOST, "RELAY_ACCESS_CODE": CODE,
-        "RELAY_BEHIND_TLS_PROXY": "1"})
+        "RELAY_BEHIND_TLS_PROXY": "1", "RELAY_ADDR_HEADER": "x-client-ip"})
     base = f"ws://127.0.0.1:{port}"
     key = em_relay.load_home_key(tls)
 

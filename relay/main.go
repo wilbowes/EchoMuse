@@ -47,6 +47,11 @@ func loadConfig(env func(string) string) (config, error) {
 	if c.cert == "" && env("RELAY_BEHIND_TLS_PROXY") != "1" {
 		return c, errors.New("set RELAY_TLS_CERT and RELAY_TLS_KEY, or RELAY_BEHIND_TLS_PROXY=1 where a proxy ends TLS")
 	}
+	// Behind a proxy every client has the proxy's address, so one stranger
+	// would use up the owner's allowance.
+	if c.cert == "" && c.addrHeader == "" {
+		return c, errors.New("set RELAY_ADDR_HEADER to the header your proxy puts the client's address in; it must overwrite what the client sent")
+	}
 	return c, nil
 }
 

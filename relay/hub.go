@@ -10,22 +10,25 @@ import (
 	"golang.org/x/time/rate"
 )
 
+// openTimeout is a var so that tests need not wait it out.
+var openTimeout = 10 * time.Second
+
 const (
 	maxHomes          = 16 // one owner: their controllers, not other people's
 	maxHomesPerAddr   = 4
 	maxEchoes         = 64
-	maxStreamsPerEcho = 8 // three planes, and redials that overlap old ones
-	openTimeout       = 10 * time.Second
+	maxStreamsPerEcho = 8          // three planes, and redials that overlap old ones
 	bytesPerSecond    = 512 * 1024 // per home, both directions together
 	burstBytes        = 2 * 1024 * 1024
+	frameCost         = 256 // added to each frame's size, so empty ones are not free
 )
 
 type message struct {
-	Type   string   `json:"type"`
-	ID     string   `json:"id,omitempty"`
-	Echo   string   `json:"echo,omitempty"`
-	Echoes []string `json:"echoes,omitempty"`
-	Version string `json:"version,omitempty"`
+	Type    string   `json:"type"`
+	ID      string   `json:"id,omitempty"`
+	Echo    string   `json:"echo,omitempty"`
+	Echoes  []string `json:"echoes,omitempty"`
+	Version string   `json:"version,omitempty"`
 }
 
 type home struct {
@@ -222,7 +225,7 @@ func (h *hub) run(s *stream, id string) {
 func pump(ctx context.Context, from, to *wsConn, limit *rate.Limiter) {
 	for {
 		b, err := from.read(websocket.BinaryMessage, time.Now().Add(pongWait))
-		if err != nil || limit.WaitN(ctx, len(b)) != nil || to.write(websocket.BinaryMessage, b) != nil {
+		if err != nil || limit.WaitN(ctx, len(b)+frameCost) != nil || to.write(websocket.BinaryMessage, b) != nil {
 			return
 		}
 	}

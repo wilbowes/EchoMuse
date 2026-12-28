@@ -6,14 +6,20 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/time/rate"
 )
+
+// authTimeout is a var so that tests need not wait it out.
+var authTimeout = 10 * time.Second
 
 const (
 	maxFrame     = 65536
-	authTimeout  = 10 * time.Second
 	writeTimeout = 30 * time.Second
 	pingEvery    = 25 * time.Second
 	pongWait     = 60 * time.Second
+
+	pingsPerSecond = 2 // a real client sends one every 20 s
+	pingBurst      = 20
 )
 
 // wsConn is a WebSocket with a write lock, keepalive and a single close.
@@ -44,6 +50,15 @@ func (c *wsConn) close() {
 func (c *wsConn) keepalive() {
 	c.ws.SetPongHandler(func(string) error {
 		return c.ws.SetReadDeadline(time.Now().Add(pongWait))
+	})
+	// Pings cost an answer each and pass the byte limit by.
+	pings := rate.NewLimiter(pingsPerSecond, pingBurst)
+	pong := c.ws.PingHandler()
+	c.ws.SetPingHandler(func(data string) error {
+		if !pings.Allow() {
+			return errRefused
+		}
+		return pong(data)
 	})
 	go func() {
 		t := time.NewTicker(pingEvery)

@@ -38,13 +38,18 @@ an attacker.
    the relay's host name and what it asks for, so a signature cannot be reused
    for another connection, role or relay.
 6. **An Echo reaches only a home that lists its key.** The list comes from the
-   controller, is held in memory, and removal closes live streams at once.
+   controller and is held in memory. On a removal the controller first drops
+   every connection of that Echo itself, then tells the relay: a relay that
+   wants to can stall being told.
 7. **When a controller's connection goes, its streams close.** The relay could
    not hear of a removal otherwise.
-8. **The relay connects to nothing.** It only joins two connections it accepted.
+8. **The relay connects to nothing.** It only joins two connections it accepted,
+   and the controller follows no redirect from it.
 9. **Refusals look the same** whatever the cause.
 10. **Everything is bounded** before authentication (sockets, time, size, rate
-    per address) and after it (streams, bytes per second).
+    per address) and after it (streams, bytes, pings). The controller bounds
+    the relay too: 64 KB from a connection not yet proved, a limit on streams
+    and on what may queue for a relay that does not read.
 11. **Logs carry counts only**: no address, key or home id.
 12. **A relay belongs to one owner.** It will not start without an access code,
     and has no open mode. The project runs none: whoever runs the controller
@@ -75,3 +80,11 @@ signature covers these lines joined by `\n`:
 | `/v1/home` | `code`: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready","version":"<its build>"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
 | `/v1/accept` | `id` | `{"type":"ready"}`, then binary frames |
 | `/v1/echo` | `home` | `{"type":"ready"}`, then binary frames |
+
+## Known limits
+
+- An Echo that went to the relay while its controller restarted stays there
+  until that connection drops, though home is back.
+- Behind a proxy the per-address limits trust one header. The proxy must
+  overwrite what a client sends in it; check that on a real deployment.
+- A relay can always refuse service. Nothing here prevents that.

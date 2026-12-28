@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	maxUnauthenticated = 512
+	maxUnauthenticated = 1024
+	maxUnauthPerAddr   = 32
 	addrPerSecond      = 2
 	addrBurst          = 60 // a home with ten Echoes reconnecting opens thirty
 	maxAddrs           = 20000
@@ -69,8 +70,13 @@ func (s *server) plane(role string, next func(*wsConn, []byte, hello, string)) h
 			http.Error(w, "", http.StatusServiceUnavailable)
 			return
 		}
+		if !s.addrs.enter(addr) {
+			<-s.unauth
+			http.Error(w, "", http.StatusTooManyRequests)
+			return
+		}
 		var once sync.Once
-		release := func() { once.Do(func() { <-s.unauth }) }
+		release := func() { once.Do(func() { s.addrs.exit(addr); <-s.unauth }) }
 		defer release()
 
 		ws, err := s.up.Upgrade(w, r, nil)
@@ -160,12 +166,34 @@ type addrEntry struct {
 type addrLimiter struct {
 	mu       sync.Mutex
 	m        map[string]*addrEntry
-	overflow *rate.Limiter // shared by new addresses while the map is full
+	open     map[string]int // sockets not yet authenticated
+	overflow *rate.Limiter  // shared by new addresses while the map is full
 	swept    time.Time
 }
 
 func newAddrLimiter() *addrLimiter {
-	return &addrLimiter{m: map[string]*addrEntry{}, overflow: rate.NewLimiter(50, 100)}
+	return &addrLimiter{m: map[string]*addrEntry{}, open: map[string]int{}, overflow: rate.NewLimiter(50, 100)}
+}
+
+// enter counts a socket that has yet to authenticate against its address, so
+// a few addresses cannot hold every place. The map is bounded by
+// maxUnauthenticated.
+func (l *addrLimiter) enter(addr string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.open[addr] >= maxUnauthPerAddr {
+		return false
+	}
+	l.open[addr]++
+	return true
+}
+
+func (l *addrLimiter) exit(addr string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.open[addr]--; l.open[addr] <= 0 {
+		delete(l.open, addr)
+	}
 }
 
 func (l *addrLimiter) allow(addr string, now time.Time) bool {

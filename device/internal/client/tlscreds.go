@@ -28,15 +28,16 @@ import (
 //
 // Credentials are re-read on every dial attempt, so a push takes effect
 // on the next reconnect without a process restart.
-const (
+// Vars for the tests.
+var (
 	credCAPath    = "/data/local/etc/echomuse/ca.pem"
 	credTokenPath = "/data/local/etc/echomuse/token"
-
-	// Must match the DNS SAN in the controller's server cert
-	// (controller/em_pki.py TLS_SERVER_NAME). It is an identity label,
-	// not a resolvable name — mDNS supplies the actual address.
-	tlsServerName = "echomuse-controller"
 )
+
+// Must match the DNS SAN in the controller's server cert
+// (controller/em_pki.py TLS_SERVER_NAME). It is an identity label,
+// not a resolvable name — mDNS supplies the actual address.
+const tlsServerName = "echomuse-controller"
 
 // BuildUnix is the firmware build timestamp (seconds since epoch), set at
 // build time via ldflags — see device/compile.sh. It floors the TLS
@@ -152,8 +153,8 @@ func (c linkCreds) dialerFor(baseURL string) (websocket.Dialer, error) {
 	return d, nil
 }
 
-// relayReady reports whether this Echo may try the relay.
-func relayReady() bool {
+// relayReady reports whether this Echo may try the relay. A var for the tests.
+var relayReady = func() bool {
 	if loadLinkCreds().tlsConf == nil {
 		return false
 	}

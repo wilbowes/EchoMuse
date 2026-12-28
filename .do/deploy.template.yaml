@@ -20,6 +20,8 @@ spec:
           value: ${APP_DOMAIN}
         - key: RELAY_BEHIND_TLS_PROXY
           value: "1"
+        - key: RELAY_ADDR_HEADER
+          value: do-connecting-ip
         - key: RELAY_ACCESS_CODE
           type: SECRET
           value: ""

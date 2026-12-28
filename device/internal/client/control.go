@@ -443,15 +443,19 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 		// Home did not answer this round, so try the relay once before the
 		// next one. Home is always first, and a controller that answered but
 		// refused or held this Echo is not gone round.
-		if err != nil && !healthy && !errors.Is(err, errRefused) && err != errPending &&
+		// One with another certificate is not home, whatever address it has.
+		if err != nil && !healthy && (!errors.Is(err, errRefused) || errors.Is(err, errNotOurs)) && err != errPending &&
 			ctx.Err() == nil && !c.Pairing() && !c.reached(home) && relayReady() {
 			log.Printf("[relay] home not found (%v) — trying the relay", err)
 			relayCtx, cancelRelay := context.WithCancel(ctx)
 			go data.Run(relayCtx)
+			homeErr := err
 			healthy, err = c.connect(ctx, viaRelay, data)
 			cancelRelay()
-			if errors.Is(err, errRefused) || err == errPending {
-				err = fmt.Errorf("the relay's far end refused us: %v", err)
+			if !c.reached(viaRelay) {
+				// What the ring says is about home, never about the relay.
+				log.Printf("[relay] not connected: %v", err)
+				err = homeErr
 			}
 		}
 
@@ -544,6 +548,11 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 		}
 	}
 }
+
+// errNotOurs is a TLS answer from something without our controller's
+// certificate: a hotel network answering for home's address, or a controller
+// whose CA was replaced.
+var errNotOurs = errors.New("not our controller's certificate")
 
 // viaRelay stands for the relay where connect takes a controller.
 var viaRelay = &discovery.ServerInfo{Host: "relay", Addr: "relay"}
@@ -653,6 +662,9 @@ const staticHealthyDuration = 30 * time.Second
 // only at the read loop's exit, the one place a healthy connection can
 // still end up back here.
 func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInfo, data *DataClient) (bool, error) {
+	c.serverAddrMu.Lock()
+	c.registeredWith = nil // about this dial only, or a later failure reads as home
+	c.serverAddrMu.Unlock()
 	var connectedAt time.Time
 
 	// Credentials are re-read on every dial: an approval installs them
@@ -702,7 +714,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	}
 	if err != nil {
 		if refusedByTLS(err) {
-			return false, fmt.Errorf("%w: %v", errRefused, err)
+			return false, fmt.Errorf("%w: %w: %v", errRefused, errNotOurs, err)
 		}
 		return false, err
 	}

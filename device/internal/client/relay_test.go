@@ -2,11 +2,20 @@ package client
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +40,72 @@ func TestNothingShippedSetsTestURL(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func selfSigned() (tls.Certificate, []byte) {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	c := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "x"},
+		DNSNames: []string{tlsServerName}, NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	d, _ := x509.CreateCertificate(rand.Reader, c, c, &k.PublicKey, k)
+	return tls.Certificate{Certificate: [][]byte{d}, PrivateKey: k},
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: d})
+}
+
+// A hotel network that answers for home's address must not keep the Echo off
+// the relay, whether it was at home earlier or meets another certificate.
+func TestSomethingElseAnsweringForHomeIsNotHome(t *testing.T) {
+	_, ca := selfSigned()
+	other, _ := selfSigned()
+	oldCA, oldTok, browse, reach, ready := credCAPath, credTokenPath, browseOnce, reachable, relayReady
+	t.Cleanup(func() {
+		credCAPath, credTokenPath, browseOnce, reachable, relayReady = oldCA, oldTok, browse, reach, ready
+	})
+	dir := t.TempDir()
+	credCAPath, credTokenPath = filepath.Join(dir, "ca.pem"), filepath.Join(dir, "token")
+	os.WriteFile(credCAPath, ca, 0o600)
+	browseOnce = func(context.Context) (*discovery.ServerInfo, error) { return nil, errors.New("away") }
+	reachable = func(string, time.Duration) bool { return true }
+
+	for name, c := range map[string]struct{ wasHome, tls bool }{
+		"closes the connection":                 {false, false},
+		"closes it, and we were home this boot": {true, false},
+		"has another certificate":               {false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					if c.tls {
+						tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{other}}).Handshake()
+					}
+					conn.Close()
+				}
+			}()
+			s := &discovery.ServerInfo{Host: "127.0.0.1", Addr: ln.Addr().String(), TLSPort: ln.Addr().(*net.TCPAddr).Port}
+			var tried atomic.Int32
+			relayReady = func() bool { tried.Add(1); return false }
+			cl := NewControlClient("G0X", nil, nil, nil)
+			cl.lastServer = s
+			if c.wasHome {
+				cl.registeredWith = s
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer cancel()
+			cl.Run(ctx, NewDataClient("G0X", nil, nil, nil))
+			if tried.Load() == 0 {
+				t.Fatal("never tried the relay")
+			}
+		})
+	}
 }
 
 // The real client against the real relay and the controller's real gate, with

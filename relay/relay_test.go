@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,11 @@ const testHost = "relay.example"
 var testCode = strings.Repeat("k", minCode)
 
 var b64 = base64.StdEncoding
+
+func TestMain(m *testing.M) {
+	authTimeout, openTimeout = 700*time.Millisecond, 700*time.Millisecond
+	os.Exit(m.Run())
+}
 
 type peer struct {
 	t    *testing.T
@@ -352,15 +359,16 @@ func TestBrowsersAndPlainRequestsRefused(t *testing.T) {
 }
 
 func TestConfigRefusesHalfMeasures(t *testing.T) {
-	good := map[string]string{"RELAY_HOST": testHost, "RELAY_ACCESS_CODE": strings.Repeat("k", minCode), "RELAY_BEHIND_TLS_PROXY": "1"}
+	good := map[string]string{"RELAY_HOST": testHost, "RELAY_ACCESS_CODE": strings.Repeat("k", minCode), "RELAY_BEHIND_TLS_PROXY": "1", "RELAY_ADDR_HEADER": "x-ip"}
 	cases := map[string]map[string]string{
-		"":              {},
-		"no host":       {"RELAY_HOST": ""},
-		"host is a url": {"RELAY_HOST": "https://x"},
-		"no code":       {"RELAY_ACCESS_CODE": ""},
-		"short code":    {"RELAY_ACCESS_CODE": "short"},
-		"no tls":        {"RELAY_BEHIND_TLS_PROXY": ""},
-		"half a cert":   {"RELAY_TLS_CERT": "x"},
+		"":                  {},
+		"no host":           {"RELAY_HOST": ""},
+		"host is a url":     {"RELAY_HOST": "https://x"},
+		"no code":           {"RELAY_ACCESS_CODE": ""},
+		"short code":        {"RELAY_ACCESS_CODE": "short"},
+		"no tls":            {"RELAY_BEHIND_TLS_PROXY": ""},
+		"proxy, no address": {"RELAY_ADDR_HEADER": ""},
+		"half a cert":       {"RELAY_TLS_CERT": "x"},
 	}
 	for name, change := range cases {
 		env := map[string]string{}
@@ -420,6 +428,110 @@ func TestStuckSocketDoesNotStallTheHub(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("hub lock held while a socket closes")
+	}
+}
+
+func TestSilentSocketIsClosed(t *testing.T) {
+	_, url := start(t)
+	ws, _, err := websocket.DefaultDialer.Dial(url+"/v1/home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.ReadMessage() // the challenge, never answered
+	gone(t, ws)
+}
+
+func TestAnUnansweredOpenIsClosed(t *testing.T) {
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	ctl := joinHome(t, s, url, h, e.pub)
+	echo := e.dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil)
+	o := want(t, ctl, "open")
+	gone(t, echo)
+	gone(t, h.dial(url, roleAccept, testHost, "", hello{ID: o.ID}, nil)) // too late
+}
+
+func TestSilentSocketsPerAddressBounded(t *testing.T) {
+	s, url := start(t)
+	open := 0
+	for i := 0; i < maxUnauthPerAddr+5; i++ {
+		if ws, _, err := websocket.DefaultDialer.Dial(url+"/v1/home", nil); err == nil {
+			defer ws.Close()
+			open++
+		}
+	}
+	if open != maxUnauthPerAddr {
+		t.Fatalf("%d silent sockets from one address", open)
+	}
+	time.Sleep(authTimeout + 300*time.Millisecond)
+	s.addrs.mu.Lock()
+	defer s.addrs.mu.Unlock()
+	if len(s.addrs.open) != 0 || len(s.unauth) != 0 {
+		t.Fatal("their places were not given back")
+	}
+}
+
+func TestNewConnectionsPerAddressLimited(t *testing.T) {
+	_, url := start(t)
+	refused := 0
+	for i := 0; i < addrBurst+20; i++ {
+		ws, r, err := websocket.DefaultDialer.Dial(url+"/v1/home", nil)
+		if err == nil {
+			ws.Close()
+		} else if r != nil && r.StatusCode == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+	if refused < 10 {
+		t.Fatalf("only %d refused", refused)
+	}
+}
+
+func TestBytesPerHomeLimited(t *testing.T) {
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	a, b := connect(t, url, h, e, joinHome(t, s, url, h, e.pub))
+	total := burstBytes + bytesPerSecond // the burst, then a second's worth
+	go func() {
+		for sent := 0; sent < total; sent += maxFrame {
+			a.WriteMessage(websocket.BinaryMessage, make([]byte, maxFrame))
+		}
+	}()
+	began := time.Now()
+	for got := 0; got < total; got += maxFrame {
+		b.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := b.ReadMessage(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if took := time.Since(began); took < 800*time.Millisecond {
+		t.Fatalf("took %v, so nothing limited it", took)
+	}
+}
+
+func TestAPingFloodIsClosed(t *testing.T) {
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	a, _ := connect(t, url, h, e, joinHome(t, s, url, h, e.pub))
+	for i := 0; i < pingBurst*3; i++ {
+		a.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second))
+	}
+	gone(t, a)
+}
+
+// Rule 11.
+func TestNothingIsLoggedPerConnection(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	a, _ := connect(t, url, h, e, joinHome(t, s, url, h, e.pub))
+	gone(t, newPeer(t).dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil))
+	a.Close()
+	time.Sleep(100 * time.Millisecond)
+	if out.Len() != 0 {
+		t.Fatalf("logged: %s", out.String())
 	}
 }
 

@@ -73,7 +73,8 @@ async def main(relay_bin: str, echo_bin: str) -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {"PORT": str(port), "RELAY_HOST": HOST, "RELAY_ACCESS_CODE": CODE, "RELAY_BEHIND_TLS_PROXY": "1"}
+    env = {"PORT": str(port), "RELAY_HOST": HOST, "RELAY_ACCESS_CODE": CODE, "RELAY_BEHIND_TLS_PROXY": "1",
+           "RELAY_ADDR_HEADER": "x-client-ip"}
     relay = subprocess.Popen([relay_bin], env=env)
 
     async def allowed():
@@ -82,8 +83,9 @@ async def main(relay_bin: str, echo_bin: str) -> int:
         async with websockets.unix_serve(device, tmp + "/s", ssl=em_pki.server_ssl_context(tls)):
             client = em_relay.Relay(HOST, home, tmp + "/s", allowed, code=CODE, base_url=f"ws://127.0.0.1:{port}")
             task = asyncio.create_task(client.run())
-            while not client.connected:
-                await asyncio.sleep(0.05)
+            async with asyncio.timeout(10):
+                while not client.connected:
+                    await asyncio.sleep(0.05)
             p = await asyncio.create_subprocess_exec(
                 echo_bin, "-test.run", "TestRelayEndToEnd", "-test.v", "-test.timeout", "55s",
                 env={**os.environ, "EM_RELAY_E2E": f"ws://127.0.0.1:{port}"})
