@@ -48,6 +48,27 @@ async def _persist_wake_candidate(device, sample: dict) -> None:
     await loop.run_in_executor(None, _store_wake_candidate, device.device_id, sample)
 
 
+# How long a replaced data connection gets to close politely.
+RETIRE_S = 1.0
+
+
+async def _retire(ws) -> None:
+    """
+    Close a data connection the Echo has replaced, and make sure it goes.
+
+    A dead link's socket is usually full, and close() then waits behind the
+    blocked audio like everything else on it, for minutes. The clip stuck in
+    that send holds the voice plane (em_device._one_voice_stream), so every
+    later reply would wait with it. abort() fails the send at once.
+    """
+    try:
+        await asyncio.wait_for(ws.close(code=1000, reason="replaced"), RETIRE_S)
+    except Exception as e:
+        log.debug(f"[data] replaced connection did not close cleanly: {e!r}")
+    finally:
+        ws.transport.abort()
+
+
 async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
     device = None
     remote = ws.remote_address
@@ -95,7 +116,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
         if replaced is not None and replaced is not ws:
             # #751: a redial means the old link is dead; left open it lasts
             # to the ping timeout. Playback carries on over this connection.
-            em_tasks.spawn(replaced.close(code=1000, reason="replaced"))
+            em_tasks.spawn(_retire(replaced))
         # The connection bridge rides this plane: ask what the device holds
         # now that there is somewhere for the answer to arrive.
         em_tasks.spawn(em_ble_proxy.sync_slots(device.device_id))

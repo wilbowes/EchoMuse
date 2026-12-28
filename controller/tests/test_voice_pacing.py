@@ -123,14 +123,16 @@ class _Socket:
     """Takes every frame at once, and remembers when."""
 
     def __init__(self):
-        self.audio, self.eos = [], 0
+        self.audio, self.eos, self.order = [], 0, []
 
     async def send(self, data):
         import em_wire
         if data[0] == em_wire.SPEAKER_FRAME_TYPE:
             self.audio.append(asyncio.get_event_loop().time())
+            self.order.append(data[1])
         elif data[0] == em_wire.SPEAKER_EOS_TYPE:
             self.eos += 1
+            self.order.append("eos")
 
 
 @pytest.fixture
@@ -202,3 +204,57 @@ def test_a_cancel_lands_inside_the_pacing_gap(device, play, monkeypatch):
     asyncio.run(run())
     assert len(device.data_ws.audio) < CLIP_PERIODS, "audio went on after the cancel"
     assert device.data_ws.eos == 1
+
+
+# ── One voice stream at a time ───────────────────────────────────────────────
+
+async def _marked(device, play, mark):
+    """`play`, with every sample byte set to `mark`."""
+    import em_wire
+    pcm = bytes([mark]) * (CLIP_PERIODS * em_wire.SPEAKER_BYTES)
+    if play is _whole:
+        await device.stream_speaker(pcm)
+        return
+
+    class _NoEq:
+        def process(self, chunk):
+            return chunk
+
+        def flush(self):
+            return b""
+
+    async def chunks():
+        yield pcm
+
+    await device.stream_speaker_chunks(chunks(), _NoEq())
+
+
+@pytest.mark.parametrize("first", [_whole, _streamed])
+@pytest.mark.parametrize("second", [_whole, _streamed])
+def test_overlapping_clips_go_out_one_after_the_other(device, first, second):
+    """
+    A second tts.speak, or a reply over an announcement. The Echo has no
+    stream id, so periods of two clips on the plane are played shuffled.
+    """
+    async def run():
+        a = asyncio.create_task(_marked(device, first, 1))
+        await asyncio.sleep(0.1)
+        await asyncio.gather(a, _marked(device, second, 2))
+
+    asyncio.run(run())
+    assert device.data_ws.order == (
+        [1] * CLIP_PERIODS + ["eos"] + [2] * CLIP_PERIODS + ["eos"])
+
+
+def test_a_clip_cancelled_while_it_waits_sends_nothing(device):
+    """Its end of stream would land inside the clip that is playing."""
+    async def run():
+        a = asyncio.create_task(_marked(device, _whole, 1))
+        await asyncio.sleep(0.05)
+        b = asyncio.create_task(_marked(device, _whole, 2))
+        await asyncio.sleep(0.05)
+        b.cancel()
+        await a
+
+    asyncio.run(run())
+    assert device.data_ws.order == [1] * CLIP_PERIODS + ["eos"]

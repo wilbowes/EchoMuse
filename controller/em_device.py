@@ -8,6 +8,7 @@ Moved out of em_controller (2026-11) with no change to the class body.
 
 import asyncio
 import collections
+import functools
 import json
 import logging
 import time
@@ -71,6 +72,22 @@ OWW_THRESHOLD = em_db.DEFAULT_DEVICE_CONFIG["owwThreshold"]
 # excursions on this fleet peak around 1.7s, and the device's own buffer holds
 # ~5.5s, so a blip inside this window is inaudible.
 DATA_RECONNECT_GRACE_S = 3.0
+
+
+def _one_voice_stream(send):
+    """
+    Let one voice stream onto an Echo's 0x02 plane at a time, in call order.
+
+    The Echo has no stream id, and pacing keeps a clip on the socket for nearly
+    its own length, so without this a second one (two tts.speak, a reply over
+    an announcement) alternates with it every 43 ms. Cancelled while it waits,
+    a stream sends nothing, not even its end.
+    """
+    @functools.wraps(send)
+    async def in_turn(self, *args):
+        async with self._voice_plane:
+            return await send(self, *args)
+    return in_turn
 
 
 class Device:
@@ -149,6 +166,7 @@ class Device:
         # buffer. Anything that must not write over live audio has to test
         # this, not `speaking`.
         self.speaker_busy = 0
+        self._voice_plane = asyncio.Lock()   # see _one_voice_stream
 
         # Transient state — read by em_device_view.merge_device()
         self.speaking  = False
@@ -1102,6 +1120,7 @@ class Device:
                 pass
         return delay
 
+    @_one_voice_stream
     async def stream_speaker(self, pcm: bytes):
         """
         Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS. Leaves
@@ -1153,6 +1172,7 @@ class Device:
             except BaseException:
                 pass  # WS gone / re-cancelled — device flush self-heals on reconnect
 
+    @_one_voice_stream
     async def stream_speaker_chunks(self, pcm_chunks, stream_eq):
         """
         Stream an asynchronous PCM source as one device speaker session.
