@@ -25,6 +25,7 @@ type message struct {
 	ID     string   `json:"id,omitempty"`
 	Echo   string   `json:"echo,omitempty"`
 	Echoes []string `json:"echoes,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 type home struct {

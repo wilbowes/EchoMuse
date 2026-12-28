@@ -10,7 +10,6 @@ import asyncio
 import hmac
 import logging
 import os
-import weakref
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
@@ -18,6 +17,7 @@ import em_db as db
 import em_device_view
 import em_device
 import em_linkauth
+from em_state import is_relayed, mark_relayed  # noqa: F401  (part of this gate)
 
 log = logging.getLogger("echomuse")
 
@@ -27,19 +27,6 @@ log = logging.getLogger("echomuse")
 # a plain, tokenless connection is the legacy default and must keep
 # working during the rollout.
 REQUIRE_DEVICE_TLS = os.environ.get("REQUIRE_DEVICE_TLS", "0") == "1"
-
-
-# Connections that arrived on the relay's private listener. Known by where they
-# arrived (docs/relay-security.md rule 3), never by an address or a header.
-_relayed: weakref.WeakSet = weakref.WeakSet()
-
-
-def mark_relayed(ws) -> None:
-    _relayed.add(ws)
-
-
-def is_relayed(ws) -> bool:
-    return ws in _relayed
 
 
 def peer(ws) -> tuple:

@@ -14,6 +14,9 @@ import (
 
 const minCode = 24
 
+// version is set at build time and shown on the owner's dashboard.
+var version = "dev"
+
 type config struct {
 	listen, host, code, addrHeader string
 	cert, key                      string

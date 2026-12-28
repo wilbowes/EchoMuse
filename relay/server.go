@@ -95,7 +95,7 @@ func (s *server) serveHome(c *wsConn, key []byte, _ hello, addr string) {
 		return
 	}
 	defer s.hub.leave(hm)
-	if c.writeJSON(message{Type: "ready"}) != nil {
+	if c.writeJSON(message{Type: "ready", Version: version}) != nil {
 		return
 	}
 	c.keepalive()

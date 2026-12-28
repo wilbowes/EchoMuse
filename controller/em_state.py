@@ -118,3 +118,16 @@ link = {"ip": "", "port": 8767, "tls_port": 0}
 
 def set_link_ports(ip: str, port: int, tls_port: int) -> None:
     link.update(ip=ip or "", port=port, tls_port=tls_port)
+
+
+# Connections that arrived on the relay's private listener. Known by where they
+# arrived (docs/relay-security.md rule 3), never by an address or a header.
+_relayed: weakref.WeakSet = weakref.WeakSet()
+
+
+def mark_relayed(ws) -> None:
+    _relayed.add(ws)
+
+
+def is_relayed(ws) -> bool:
+    return ws in _relayed

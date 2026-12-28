@@ -87,6 +87,7 @@
  "em_routes_link.py": 51.0,
  "em_routes_oww.py": 50.0,
  "em_routes_provision.py": 52.0,
+ "em_routes_relay.py": 90.0,
  "em_routes_shell.py": 86.0,
  "em_routes_static.py": 43.0,
  "em_routes_system.py": 41.0,

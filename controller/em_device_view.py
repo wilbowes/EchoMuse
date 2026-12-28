@@ -145,6 +145,15 @@ def _health_json(boot: dict | None) -> dict | None:
     }
 
 
+def _relay_view(row, live) -> dict:
+    """Connecting from away: whether this Echo can, may, and is doing so."""
+    return {
+        "relayCapable": "relay" in (getattr(live, "capabilities", None) or []),
+        "relayEnabled": bool(row["relay_enabled"]) if "relay_enabled" in row.keys() else False,
+        "relayed": bool(live and em_state.is_relayed(live.control_ws)),
+    }
+
+
 def merge_device(row, boot: dict | None = None) -> dict:
     """
     Merge a DB device row with live in-memory state.
@@ -210,10 +219,10 @@ def merge_device(row, boot: dict | None = None) -> dict:
         # the same thing a working device renders as (#349) — the wake word
         # fires, the ring lights, and the turn dies in milliseconds.
         "voiceSatellite":   em_esphome.get_status(device_id),
-        # Device-link security: token issued (persistent) + whether the
-        # current control connection came in over the TLS listener (live).
+        # Link security: token issued (persistent), and wss right now (live).
         "linkTokenIssued":  bool(row["token"]) if "token" in row.keys() else False,
         "linkTls":          getattr(live, "secure", False) if live else False,
+        **_relay_view(row, live),
         # Why the controller is turning this device away, while it is.
         "linkRefused":      _link_refusals.get(device_id),
         # The device's owner held its button and it is waiting for Approve.

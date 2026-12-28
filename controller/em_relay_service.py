@@ -106,6 +106,7 @@ async def push_allowed() -> None:
 def status() -> dict:
     return {"configured": _relay is not None,
             "connected": bool(_relay and _relay.connected),
+            "version": _relay.version if _relay else None,
             "error": _relay.last_error if _relay else None}
 
 
@@ -124,6 +125,14 @@ async def tell(device) -> None:
     if on:
         msg |= {"host": host, "home": em_relay.home_id(_home_key)}
     await device.send_control(msg)
+
+
+async def tell_all() -> None:
+    for device in list(em_state.devices.values()):
+        try:
+            await tell(device)
+        except Exception as e:  # noqa: BLE001  one dead link must not stop the rest
+            log.warning(f"[{device.device_id}] relay settings not sent: {type(e).__name__}")
 
 
 async def on_relay_key(device, msg: dict) -> None:

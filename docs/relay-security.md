@@ -72,6 +72,6 @@ signature covers these lines joined by `\n`:
 
 | Path | Extra fields | Then |
 |---|---|---|
-| `/v1/home` | `code`: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
+| `/v1/home` | `code`: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready","version":"<its build>"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
 | `/v1/accept` | `id` | `{"type":"ready"}`, then binary frames |
 | `/v1/echo` | `home` | `{"type":"ready"}`, then binary frames |

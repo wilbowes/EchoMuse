@@ -19,6 +19,7 @@ import logging
 import os
 import random
 import re
+import socket
 import ssl
 from collections.abc import Awaitable, Callable
 
@@ -38,6 +39,7 @@ HANDSHAKE_S = 10.0
 MAX_STREAMS = 128
 BACKOFF_S = (1, 2, 5, 10, 30, 60)
 
+_VERSION = re.compile(r"^[A-Za-z0-9._-]{1,40}\Z")
 _KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
 
 
@@ -125,6 +127,20 @@ def answer(key, role: str, host: str, subject: str, code: str, raw) -> str:
     return json.dumps(out)
 
 
+def explain(e: Exception) -> str:
+    """A failed connection in the owner's words, by type and never by the
+    text of the message, which differs between systems."""
+    if isinstance(e, socket.gaierror):
+        return "No server has that address."
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "Its certificate is not valid for that address."
+    if isinstance(e, websockets.exceptions.ConnectionClosed):
+        return "It closed the connection. Check that the relay has this access code."
+    if isinstance(e, (TimeoutError, OSError)):
+        return "It did not answer."
+    return "It answered, but not as an EchoMuse relay."
+
+
 class Relay:
     """One controller's standing connection to one relay."""
 
@@ -145,6 +161,7 @@ class Relay:
         self._push_lock = asyncio.Lock()
         self.connected = False
         self.last_error: str | None = None
+        self.version: str | None = None
 
     def _dial(self, role: str):
         return ws_connect(f"{self._base}/v1/{role}", ssl=self._ssl,
@@ -152,12 +169,14 @@ class Relay:
                           open_timeout=HANDSHAKE_S, close_timeout=2,
                           ping_interval=20, ping_timeout=30)
 
-    async def _greet(self, ws, role: str, subject: str = "") -> None:
+    async def _greet(self, ws, role: str, subject: str = "") -> dict:
         async with asyncio.timeout(HANDSHAKE_S):
             await ws.send(answer(self.key, role, self.host, subject,
                                  self.code, await ws.recv()))
-            if json.loads(await ws.recv()).get("type") != "ready":
+            ready = json.loads(await ws.recv())
+            if ready.get("type") != "ready":
                 raise Refused("no ready")
+            return ready
 
     async def push_allowed(self) -> None:
         """Send the current list. Call after any change: the relay closes the
@@ -178,8 +197,8 @@ class Relay:
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001  every cause ends in a redial
-                self.last_error = type(e).__name__ if not str(e) else str(e)
-                log.warning(f"relay connection lost: {self.last_error}")
+                self.last_error = explain(e)
+                log.warning(f"relay connection lost: {type(e).__name__}: {e}")
             if loop.time() - began > 60:
                 tries = 0
             wait = BACKOFF_S[min(tries, len(BACKOFF_S) - 1)]
@@ -189,7 +208,9 @@ class Relay:
 
     async def _session(self) -> None:
         async with self._dial("home") as ws:
-            await self._greet(ws, "home")
+            ready = await self._greet(ws, "home")
+            v = ready.get("version")
+            self.version = v if isinstance(v, str) and _VERSION.match(v) else None
             self._ws = ws
             try:
                 await self.push_allowed()
