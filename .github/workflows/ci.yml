@@ -37,7 +37,8 @@ jobs:
       # real shell, with busybox as the device has it. Without one the test
       # would skip, so it fails under CI instead — a skipped check of what is
       # written to a boot partition is not a pass.
-      # test_opus_turns.py decodes what an Echo sends, and fails without libopus.
+      # test_opus_turns.py decodes what an Echo sends and test_voice_opus.py
+      # encodes replies; both fail without libopus.
       - name: busybox, for the emOS update's device commands, and libopus
         run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox libopus0
       # test_relay_e2e.py attacks the real relay. Without this binary it skips.

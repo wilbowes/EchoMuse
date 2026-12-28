@@ -5,6 +5,9 @@ import "time"
 type Speaker interface {
 	Init() error
 	PumpPeriod(data []byte) error
+	// PumpDecoded is PumpPeriod for a period that arrived compressed:
+	// wireBytes is what it cost on the wire, for the stream's stats.
+	PumpDecoded(data []byte, wireBytes int) error
 	// EndStream marks the current audio stream as complete, so the driver
 	// can distinguish "channel drained because playback finished" from a
 	// mid-stream underrun.

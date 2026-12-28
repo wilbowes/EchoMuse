@@ -9,6 +9,7 @@ Moved out of em_controller (2026-11) with no change to the class body.
 import asyncio
 import collections
 import functools
+import itertools
 import json
 import logging
 import time
@@ -22,6 +23,7 @@ import em_limiter
 import em_listen
 import em_mbc
 import em_opus
+import em_opus_reply
 import em_pacing
 import em_platform
 import em_player
@@ -730,6 +732,15 @@ class Device:
         return "output_chain" in (self.capabilities or [])
 
     @property
+    def voice_opus_capable(self) -> bool:
+        """
+        Whether replies to this device go out as Opus (em_opus_reply.py). Needs the
+        output chain on the device too: run here, the limiter's ceiling would
+        be set before a lossy codec that can overshoot it.
+        """
+        return "voice_opus" in (self.capabilities or []) and self.output_chain_on_device
+
+    @property
     def playback_start_capable(self) -> bool:
         """
         Whether this firmware reports the moment a voice stream starts
@@ -1123,7 +1134,7 @@ class Device:
     @_one_voice_stream
     async def stream_speaker(self, pcm: bytes):
         """
-        Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS. Leaves
+        Stream resampled mono 48kHz PCM as voice frames, then 0x03 EOS. Leaves
         the time spent writing, without the pacing, in clip_write_seconds.
 
         Paced like stream_speaker_chunks. It was not until 2026-12-27: a whole
@@ -1135,26 +1146,21 @@ class Device:
         await self._set_speaking(True)
         started = asyncio.get_event_loop().time()
         self.clip_write_seconds = 0.0
+        framer = em_opus_reply.framer(self.voice_opus_capable)
         try:
-            offset = 0
-            while offset < len(pcm):
-                if self.cancel_event.is_set():
-                    break
-                chunk = pcm[offset:offset + em_wire.SPEAKER_BYTES]
-                if len(chunk) < em_wire.SPEAKER_BYTES:
-                    # Pad the final partial period with silence — without this,
-                    # up to one full period (~42ms at 48kHz) of the last word is
-                    # silently dropped because the old loop required a full period.
-                    chunk = chunk + bytes(em_wire.SPEAKER_BYTES - len(chunk))
-                await self._hold_voice_lead(
-                    offset / em_wire.SPEAKER_BYTES * em_wire.SPEAKER_PERIOD_SECONDS,
-                    started)
+            whole = len(pcm) - len(pcm) % framer.unit
+            # The final partial unit is padded with silence, never dropped: it
+            # is up to ~42ms of the last word.
+            units = itertools.chain(
+                (pcm[o:o + framer.unit] for o in range(0, whole, framer.unit)),
+                em_opus_reply.last_units(pcm[whole:], framer) if pcm else ())
+            for n, chunk in enumerate(units):
+                await self._hold_voice_lead(n * framer.seconds, started)
                 if self.cancel_event.is_set():
                     break
                 t_send = asyncio.get_event_loop().time()
-                await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
+                await self.send_data(framer.frame(chunk))
                 self.clip_write_seconds += asyncio.get_event_loop().time() - t_send
-                offset += em_wire.SPEAKER_BYTES
         finally:
             # NOT where speaking clears — see em_playback.run_post_turn_playback. This
             # returns when the last byte is written to the socket, which
@@ -1162,7 +1168,7 @@ class Device:
             # still has its whole buffer to play.
             # EOS must go out on EVERY exit, including task cancellation
             # (barge-in cancels this task mid-send): the device's barge-in
-            # flush discards 0x02 frames until it sees this stream's 0x03 —
+            # flush discards voice frames until it sees this stream's 0x03 —
             # a stream that ends without one would leave the discard armed
             # and swallow the next turn's audio. shield() lets the send
             # complete even though this task is mid-cancellation; the
@@ -1183,6 +1189,7 @@ class Device:
         end of the response.
         """
         self.begin_data_stream()
+        framer = em_opus_reply.framer(self.voice_opus_capable)
         pending = bytearray()
         total_pcm = 0
         eq_seconds = 0.0
@@ -1201,7 +1208,7 @@ class Device:
         paced_seconds = 0.0
 
         async def send_period(chunk: bytes) -> None:
-            """Send one whole device period, stamping the first one."""
+            """Send one framer unit of PCM, stamping the first one."""
             nonlocal first_send_time, send_seconds, sent_seconds, paced_seconds
             if first_send_time is None:
                 first_send_time = asyncio.get_event_loop().time()
@@ -1209,7 +1216,7 @@ class Device:
                 await self._set_speaking(True)
                 log.info(
                     f"[{self.device_id}] First streamed PCM period "
-                    "sent to device"
+                    f"sent to device ({framer.codec})"
                 )
             else:
                 # The first period is exempt so nothing delays the start of
@@ -1221,16 +1228,16 @@ class Device:
                 if self.cancel_event.is_set():
                     return
             _t_send = asyncio.get_event_loop().time()
-            await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
+            await self.send_data(framer.frame(chunk))
             send_seconds += asyncio.get_event_loop().time() - _t_send
-            sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS
+            sent_seconds += framer.seconds
 
         async def drain_whole_periods() -> None:
-            while len(pending) >= em_wire.SPEAKER_BYTES:
+            while len(pending) >= framer.unit:
                 if self.cancel_event.is_set():
                     break
-                chunk = bytes(pending[:em_wire.SPEAKER_BYTES])
-                del pending[:em_wire.SPEAKER_BYTES]
+                chunk = bytes(pending[:framer.unit])
+                del pending[:framer.unit]
                 await send_period(chunk)
 
         try:
@@ -1253,7 +1260,7 @@ class Device:
 
             # The flush can push `pending` back over a period, so it has to be
             # drained again before the remainder is padded. It used to pad
-            # straight from here, and `bytes(em_wire.SPEAKER_BYTES - len(chunk))` is a
+            # straight from here, with `bytes(SPEAKER_BYTES - len(chunk))`, which is a
             # ValueError once that goes negative: the drain loop above leaves
             # 0-4095 bytes and the tail adds 478, so any remainder over 3618
             # killed the response — 11.7% of them, measured as `negative
@@ -1262,9 +1269,13 @@ class Device:
             # enough to fit.
             await drain_whole_periods()
 
-            if pending and not self.cancel_event.is_set():
-                chunk = bytes(pending) + bytes(em_wire.SPEAKER_BYTES - len(pending))
-                await send_period(chunk)
+            # Only a stream that said something has a codec tail to push out:
+            # an empty one must not open a stream on the device.
+            if total_pcm or pending:
+                for chunk in em_opus_reply.last_units(bytes(pending), framer):
+                    if self.cancel_event.is_set():
+                        break
+                    await send_period(chunk)
         finally:
             # NOT where speaking clears — see the note in stream_speaker.
             # One EOS terminates the complete response. Sending EOS per HTTP

@@ -171,8 +171,9 @@ A backup `<db>.pre-v<N>.bak` is taken first, **N being the version left** (v32 �
    and still records the wake and plays the cue (`record_dropped_wake`);
    `em_arbiter` knows nothing of it.
 2. **Voice turn**: drain → `voice_lock` → mic to HA → TTS → EQ → guard →
-   limiter → `0x02` paced `VOICE_LEAD_S` 4.0s ahead, streamed, never
-   accumulated. **TTS is requested as WAV and passed through with no
+   limiter → `0x02` (or `0x09` Opus, `em_opus_reply`, only to an Echo announcing
+   `voice_opus` and `output_chain`) paced `VOICE_LEAD_S` 4.0s ahead,
+   streamed, never accumulated. **TTS is requested as WAV and passed through with no
    decoder** (`em_wav`); else ffmpeg `-threads 1`. `contextlib.aclosing` at
    every level. Retry only before the first PCM.
 3. **Media playback** (`em_player`): ffmpeg → same plane, `LEAD_S` 4.0s.
@@ -277,6 +278,8 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_shadow.py` | Device crossings vs controller detections |
 | `em_listen.py` | `resolve` — the only source for privacy statements; `SessionRouter` |
 | `em_opus.py` | Turn audio sent as Opus (`0x09`) back to the raw frame it stands for, at the socket |
+| `em_opus_reply.py` | Replies out as Opus (`0x09`), or raw where the Echo or this machine cannot |
+| `em_relay.py`, `em_relay_service.py`, `em_routes_relay.py` | Connecting from away through the owner's relay: protocol, running it, its setup (`docs/relay-security.md`) |
 | `em_config_sections.py` | Section scoping, `STATE_KEYS`, `FLEET_KEYS` |
 | `em_recordings.py` | Utterance WAVs; ownership-checked `resolve` |
 | `em_turnclock.py` | **No-speech measured from the first real audio frame**, not turn start; `FIRST_AUDIO_GRACE` |

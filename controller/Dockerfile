@@ -74,7 +74,7 @@ WORKDIR /app
 # build passes nothing and behaves as before.
 #
 # curl is for vendoring JS dependencies. libopus0 decodes turn audio
-# (em_opus): ffmpeg brings it in anyway, but losing it would silently put every
+# (em_opus) and encodes replies (em_opus_reply): ffmpeg brings it in anyway, but losing it would silently put every
 # Echo back on raw audio, so it is asked for and loaded here.
 ARG APT_SNAPSHOT=unset
 RUN echo "apt snapshot: ${APT_SNAPSHOT}" && apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends curl ffmpeg libopus0 && python3 -c 'import ctypes; ctypes.CDLL("libopus.so.0")' && rm -rf /var/lib/apt/lists/*

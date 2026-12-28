@@ -55,6 +55,7 @@
  "em_oidc.py": 91.0,
  "em_opus.py": 90.0,
  "em_ota.py": 18.0,
+ "em_opus_reply.py": 90.0,
  "em_output_mute.py": 96.0,
  "em_oww_assets.py": 80.0,
  "em_oww_check.py": 92.0,

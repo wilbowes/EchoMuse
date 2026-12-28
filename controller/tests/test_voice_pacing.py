@@ -102,7 +102,7 @@ def test_the_first_period_is_never_paced():
     first-period branch.
     """
     block = _sources.def_source("send_period")
-    block = block[:block.index("sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS")]
+    block = block[:block.index("sent_seconds += framer.seconds")]
     first = block.index("First streamed PCM period")
     assert block.index("self._hold_voice_lead(") > first, \
         "pacing must come after the first-period branch, never before it"
@@ -127,7 +127,7 @@ class _Socket:
 
     async def send(self, data):
         import em_wire
-        if data[0] == em_wire.SPEAKER_FRAME_TYPE:
+        if data[0] in (em_wire.SPEAKER_FRAME_TYPE, em_wire.VOICE_OPUS_TYPE):
             self.audio.append(asyncio.get_event_loop().time())
             self.order.append(data[1])
         elif data[0] == em_wire.SPEAKER_EOS_TYPE:
@@ -258,3 +258,35 @@ def test_a_clip_cancelled_while_it_waits_sends_nothing(device):
 
     asyncio.run(run())
     assert device.data_ws.order == [1] * CLIP_PERIODS + ["eos"]
+
+
+# ── The same, as Opus ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def opus_device(device):
+    import em_opus_reply
+    device.capabilities = ["voice_opus", "output_chain"]
+    fr = em_opus_reply.framer(device.voice_opus_capable)
+    if fr.codec != "opus":
+        import os
+        assert not os.environ.get("CI"), "CI must have libopus"
+        pytest.skip("no libopus")
+    return device, fr
+
+
+@pytest.mark.parametrize("play", [_whole, _streamed])
+def test_opus_is_paced_too(opus_device, play):
+    """Unpaced it is the fault #1460 fixed, in a twelfth of the data."""
+    import em_wire
+    device, fr = opus_device
+    asyncio.run(play(device))
+    sent = device.data_ws.audio
+    pcm = CLIP_PERIODS * em_wire.SPEAKER_BYTES + fr.tail
+    assert len(sent) == -(-pcm // fr.unit) and device.data_ws.eos == 1
+    ahead = max((n + 1) * fr.seconds - (t - sent[0]) for n, t in enumerate(sent))
+    assert ahead <= LEAD_S + 2 * fr.seconds, f"{ahead:.2f}s queued ahead of the device"
+
+
+@pytest.mark.parametrize("play", [_whole, _streamed])
+def test_a_cancel_lands_inside_the_opus_gap(opus_device, play, monkeypatch):
+    test_a_cancel_lands_inside_the_pacing_gap(opus_device[0], play, monkeypatch)
