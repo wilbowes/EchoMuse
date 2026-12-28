@@ -29,6 +29,7 @@ log = logging.getLogger("echomuse.opus")
 PACKET_SAMPLES = em_wire.SPEAKER_RATE * 40 // 1000
 BITRATE = 64_000
 COMPLEXITY = 5
+MUSIC_BITRATE = 128_000    # mono
 MAX_PACKET = 1500
 
 # opus_defines.h
@@ -82,8 +83,9 @@ class OpusFramer:
     unit = PACKET_SAMPLES * 2
     seconds = PACKET_SAMPLES / em_wire.SPEAKER_RATE
 
-    def __init__(self, lib):
+    def __init__(self, lib, frame_type: int = em_wire.VOICE_OPUS_TYPE, bitrate: int = BITRATE):
         self._lib = lib
+        self._type = frame_type
         err = ctypes.c_int()
         self._enc = lib.opus_encoder_create(
             em_wire.SPEAKER_RATE, 1, _APPLICATION_AUDIO, ctypes.byref(err))
@@ -92,7 +94,7 @@ class OpusFramer:
             raise RuntimeError(f"opus_encoder_create: {err.value}")
         self._out = ctypes.create_string_buffer(MAX_PACKET)
         lookahead = ctypes.c_int32()
-        for request, arg in ((_SET_BITRATE, ctypes.c_int32(BITRATE)),
+        for request, arg in ((_SET_BITRATE, ctypes.c_int32(bitrate)),
                              (_SET_COMPLEXITY, ctypes.c_int32(COMPLEXITY)),
                              (_GET_LOOKAHEAD, ctypes.byref(lookahead))):
             rc = lib.opus_encoder_ctl(ctypes.c_void_p(self._enc), ctypes.c_int(request), arg)
@@ -105,7 +107,7 @@ class OpusFramer:
         n = self._lib.opus_encode(self._enc, pcm, PACKET_SAMPLES, self._out, MAX_PACKET)
         if n < 0:
             raise RuntimeError(f"opus_encode: {n}")
-        return bytes([em_wire.VOICE_OPUS_TYPE]) + self._out.raw[:n]
+        return bytes([self._type]) + self._out.raw[:n]
 
     def __del__(self):
         if getattr(self, "_enc", None):
@@ -135,3 +137,35 @@ def last_units(pending: bytes, fr) -> list[bytes]:
     size += -size % fr.unit
     padded = bytes(pending) + bytes(size - len(pending))
     return [padded[i:i + fr.unit] for i in range(0, size, fr.unit)]
+
+
+class MusicOut:
+    """One music feed's frames: Opus, or raw for an Echo that cannot take it
+    or a controller without libopus."""
+
+    def __init__(self, raw_type: int, opus: bool):
+        self._raw_type = raw_type
+        self._pending = bytearray()
+        self._enc = None
+        lib = _load() if opus else None
+        if lib is not None:
+            try:
+                self._enc = OpusFramer(lib, em_wire.MUSIC_OPUS_TYPE, MUSIC_BITRATE)
+            except RuntimeError as e:
+                log.warning(f"[opus] encoder not started ({e}): this music goes out as raw audio")
+
+    def push(self, pcm: bytes) -> list[bytes]:
+        if self._enc is None:
+            return [bytes([self._raw_type]) + pcm]
+        self._pending += pcm
+        out = []
+        while len(self._pending) >= self._enc.unit:
+            out.append(self._enc.frame(bytes(self._pending[:self._enc.unit])))
+            del self._pending[:self._enc.unit]
+        return out
+
+    def finish(self) -> list[bytes]:
+        """What the encoder still owes, before the end of the stream."""
+        if self._enc is None:
+            return []
+        return [self._enc.frame(u) for u in last_units(bytes(self._pending), self._enc)]

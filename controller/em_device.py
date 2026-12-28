@@ -741,6 +741,16 @@ class Device:
         return "voice_opus" in (self.capabilities or []) and self.output_chain_on_device
 
     @property
+    def music_opus_capable(self) -> bool:
+        """
+        Whether music goes to this device as Opus: 128 kbps where raw is 768,
+        for about 2% of a core there (VVV, 2026-11-10). Needs the output chain
+        on the device, as voice_opus does, and the music plane.
+        """
+        return ("music_opus" in (self.capabilities or []) and self.output_chain_on_device
+                and self.audio_mix_capable)
+
+    @property
     def playback_start_capable(self) -> bool:
         """
         Whether this firmware reports the moment a voice stream starts

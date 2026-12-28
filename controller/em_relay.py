@@ -33,6 +33,8 @@ import em_tcp
 log = logging.getLogger("echomuse.relay")
 
 PROTO_LABEL = "echomuse-relay/1"
+# The relay this controller was tested with: relay/main.go's version.
+RELAY_VERSION = "1.0.0"
 MAX_FRAME = 65536
 READ_CHUNK = 32768
 HANDSHAKE_S = 10.0
@@ -54,6 +56,16 @@ _KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
 
 class Refused(Exception):
     """The relay sent something this protocol does not allow."""
+
+
+def outdated(version: str | None) -> bool:
+    """Whether a relay is older than the one we ship. One that sends no
+    version, or not one of ours, is told to update too."""
+    try:
+        got = tuple(int(n) for n in (version or "").split("."))
+    except ValueError:
+        return True
+    return got < tuple(int(n) for n in RELAY_VERSION.split("."))
 
 
 def valid_key(key) -> bool:

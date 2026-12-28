@@ -5,6 +5,8 @@ from em_player import MediaSession, SPEAKER_BYTES, PLAYING, PAUSED, IDLE
 
 
 class FakeDevice:
+    music_opus_capable = False   # test_music_opus.py has the other
+
     def __init__(self, device_id="office"):
         self.device_id = device_id
         self.eq_bands = [0.0] * 8

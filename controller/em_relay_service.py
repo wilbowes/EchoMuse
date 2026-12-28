@@ -135,6 +135,7 @@ def status() -> dict:
     return {"configured": _relay is not None,
             "connected": bool(_relay and _relay.connected),
             "version": _relay.version if _relay else None,
+            "outdated": bool(_relay and _relay.connected and em_relay.outdated(_relay.version)),
             "error": _relay.last_error if _relay else None}
 
 

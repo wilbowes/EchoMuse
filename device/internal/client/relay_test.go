@@ -12,12 +12,16 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/wilbowes/EchoMuse/internal/discovery"
 	"github.com/wilbowes/EchoMuse/internal/relay"
@@ -106,6 +110,79 @@ func TestSomethingElseAnsweringForHomeIsNotHome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An Echo goes home only to its own controller, and only when idle.
+func TestGoingHomeFromTheRelay(t *testing.T) {
+	mine, ca := selfSigned()
+	other, _ := selfSigned()
+	oldCA, oldEvery, browse := credCAPath, homeCheckEvery, browseOnce
+	t.Cleanup(func() { credCAPath, homeCheckEvery, browseOnce = oldCA, oldEvery, browse })
+	credCAPath = filepath.Join(t.TempDir(), "ca.pem")
+	os.WriteFile(credCAPath, ca, 0o600)
+	homeCheckEvery = 30 * time.Millisecond
+	for name, tc := range map[string]struct {
+		cert tls.Certificate
+		busy bool
+		goes bool
+	}{"home": {mine, false, true}, "something else": {other, false, false}, "in use": {mine, true, false}} {
+		t.Run(name, func(t *testing.T) {
+			ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{tc.cert}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					c.(*tls.Conn).Handshake()
+					c.Close()
+				}
+			}()
+			c, data := NewControlClient("G0X", nil, nil, nil), NewDataClient("G0X", nil, nil, nil)
+			c.lastServer = &discovery.ServerInfo{Host: "127.0.0.1", TLSPort: ln.Addr().(*net.TCPAddr).Port}
+			if tc.busy {
+				data.lastAudio.Store(time.Now().UnixNano())
+			}
+			conn, closed := wsPair(t)
+			done := make(chan struct{})
+			defer close(done)
+			go c.watchForHome(done, data, conn)
+			select {
+			case <-closed:
+				if !tc.goes {
+					t.Fatal("left the relay")
+				}
+			case <-time.After(700 * time.Millisecond):
+				if tc.goes {
+					t.Fatal("stayed on the relay")
+				}
+			}
+		})
+	}
+}
+
+// wsPair is a live WebSocket and a channel that closes when it does.
+func wsPair(t *testing.T) (*websocket.Conn, <-chan struct{}) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil); err == nil {
+			ws.ReadMessage()
+			ws.Close()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	closed := make(chan struct{})
+	go func() { conn.ReadMessage(); close(closed) }()
+	return conn, closed
 }
 
 // The real client against the real relay and the controller's real gate, with

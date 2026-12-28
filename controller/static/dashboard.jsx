@@ -11525,6 +11525,12 @@ function RelaySetup() {
             </div>
           </>
         )}
+        {st && st.connected && st.outdated && (
+          <div style={{ ...mono, color: 'var(--warn)' }}>
+            Your relay is out of date. It faces the internet, so update it: at DigitalOcean,
+            open the app and select Force rebuild and deploy.
+          </div>
+        )}
         {st && (!st.host || (again && !st.connected)) && (
           <>
             <div style={mono}>1. Make an access code. It keeps strangers off your relay.</div>

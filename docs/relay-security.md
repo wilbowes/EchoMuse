@@ -83,8 +83,6 @@ signature covers these lines joined by `\n`:
 
 ## Known limits
 
-- An Echo that went to the relay while its controller restarted stays there
-  until that connection drops, though home is back.
 - Behind a proxy the per-address limits trust one header. The proxy must
   overwrite what a client sends in it; check that on a real deployment.
 - A relay can always refuse service. Nothing here prevents that.

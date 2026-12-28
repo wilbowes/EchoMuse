@@ -89,6 +89,9 @@ const (
 	// in place of frameTypeSpeaker. Sent only to a device announcing
 	// "voice_opus"; the stream still ends with frameTypeEOS.
 	frameTypeVoiceOpus = byte(0x09)
+	// frameTypeMusicOpus is the same for frameTypeMusic, sent to a device
+	// announcing "music_opus".
+	frameTypeMusicOpus = byte(0x0A)
 )
 
 // Listen states, reported to the controller as listen_state. See
@@ -198,6 +201,8 @@ const (
 )
 
 type DataClient struct {
+	lastAudio atomic.Int64 // UnixNano of the last sound the controller sent
+
 	deviceID string
 	mic      mic.Subscribable
 	spk      speaker.Speaker
@@ -727,6 +732,15 @@ func (d *DataClient) routeWakeFrame(state string, chunk []byte, at time.Time,
 
 // ListenOpen reports whether a private-listening session is streaming the
 // user's words to the controller.
+// quietFor is long enough for anything already sent here to have been heard:
+// music is fed up to about 5 s ahead.
+const quietFor = 30 * time.Second
+
+// Quiet reports whether nobody is talking to this Echo or listening to it.
+func (d *DataClient) Quiet() bool {
+	return !d.ListenOpen() && !d.advertsYieldToTurn() && time.Since(time.Unix(0, d.lastAudio.Load())) >= quietFor
+}
+
 func (d *DataClient) ListenOpen() bool {
 	_, open := d.listenGate.IsOpen()
 	return open
@@ -1170,10 +1184,12 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		}
 	}()
 
-	var voice *voiceOpus
+	var voice, music *voiceOpus
 	if d.spk != nil {
 		voice = newVoiceOpus(d.spk.PumpDecoded)
 		defer voice.close()
+		music = newVoiceOpus(d.spk.PumpMusicDecoded)
+		defer music.close()
 	}
 
 	for {
@@ -1184,6 +1200,9 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 		if msgType != websocket.BinaryMessage || len(data) == 0 {
 			continue
+		}
+		if data[0] != frameTypeBleGatt {
+			d.lastAudio.Store(time.Now().UnixNano())
 		}
 		switch data[0] {
 		case frameTypeSpeaker:
@@ -1212,9 +1231,18 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 					log.Printf("[data] PumpMusic error: %v", err)
 				}
 			}
+		case frameTypeMusicOpus:
+			if music != nil {
+				if err := music.packet(data[1:]); err != nil {
+					log.Printf("[data] music error: %v", err)
+				}
+			}
 		case frameTypeMusicEOS:
 			log.Println("[data] Music: end of stream")
 			if d.spk != nil {
+				if err := music.end(); err != nil {
+					log.Printf("[data] music error: %v", err)
+				}
 				d.spk.EndMusicStream()
 			}
 		case frameTypeBleGatt:

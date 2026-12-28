@@ -22,6 +22,8 @@ type Speaker interface {
 	// next four seconds are already on the device when a wake word fires,
 	// and audio that has left the controller cannot be ducked there.
 	PumpMusic(data []byte) error
+	// PumpMusicDecoded is PumpMusic for audio that arrived compressed.
+	PumpMusicDecoded(data []byte, wireBytes int) error
 	EndMusicStream()
 	// FlushMusic is for the user genuinely stopping or pausing. A voice turn
 	// must duck instead — flushing throws away the buffered audio that makes

@@ -139,4 +139,7 @@ SPEAKER_EOS_TYPE   = 0x03
 # drops the frame, which is a silent reply. The stream still ends with
 # SPEAKER_EOS_TYPE.
 VOICE_OPUS_TYPE    = 0x09
+# The same for music (MUSIC_FRAME_TYPE), to a device that announced
+# "music_opus".
+MUSIC_OPUS_TYPE    = 0x0A
 MIC_HEADER_LEN     = 3   # [type][seq_hi][seq_lo]

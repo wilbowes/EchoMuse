@@ -14,8 +14,11 @@ import (
 
 const minCode = 24
 
-// version is set at build time and shown on the owner's dashboard.
-var version = "dev"
+// version is raised with every change to this directory that an owner should
+// deploy. The controller carries the one it expects (em_relay.RELAY_VERSION;
+// controller/tests/test_relay_routes.py holds them equal) and says when an
+// owner's relay is behind. Nothing asks us or anyone else.
+const version = "1.0.0"
 
 type config struct {
 	listen, host, code, addrHeader string

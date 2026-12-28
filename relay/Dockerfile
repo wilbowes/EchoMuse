@@ -4,8 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
-ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /relay .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /relay .
 
 FROM scratch
 COPY --from=build /relay /relay

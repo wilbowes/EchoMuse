@@ -565,6 +565,65 @@ func (c *ControlClient) reached(server *discovery.ServerInfo) bool {
 	return server != nil && c.registeredWith == server
 }
 
+// homeCheckEvery is how often an Echo on the relay looks for home. A var for
+// the tests.
+var homeCheckEvery = 3 * time.Minute
+
+// watchForHome ends a relay connection once home answers again, so an Echo
+// that never left, and went round only because its controller restarted, does
+// not stay on it. Home has to prove itself with our controller's certificate,
+// and nobody may be using the Echo. The redial tries home first.
+func (c *ControlClient) watchForHome(done <-chan struct{}, data *DataClient, conn *websocket.Conn) {
+	t := time.NewTicker(homeCheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if data.Quiet() && c.homeAnswers() && data.Quiet() {
+				log.Printf("[relay] home answers — going back")
+				conn.Close()
+				return
+			}
+		}
+	}
+}
+
+func (c *ControlClient) homeAnswers() bool {
+	creds := loadLinkCreds()
+	if creds.tlsConf == nil {
+		return false
+	}
+	var at []*discovery.ServerInfo
+	if static, err := discovery.ConfiguredEndpoints(); err == nil && static != nil {
+		at = append(at, static.Endpoints...)
+	}
+	if s := c.lastKnownServer(); s != nil {
+		at = append(at, s)
+	} else if len(at) == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if s, err := browseOnce(ctx); err == nil && s != nil {
+			at = append(at, s)
+		}
+	}
+	for _, s := range at {
+		if s.TLSPort == 0 {
+			continue
+		}
+		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: creds.tlsConf}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(s.TLSPort)))
+		cancel()
+		if err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
 // onRelayConfig stores or removes the relay settings and answers with this
 // Echo's public key. Only over the pinned-CA link.
 func (c *ControlClient) onRelayConfig(raw json.RawMessage) {
@@ -911,6 +970,10 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 			}
 		}
 	}()
+
+	if server == viaRelay {
+		go c.watchForHome(done, data, conn)
+	}
 
 	for {
 		var raw json.RawMessage
@@ -1507,7 +1570,7 @@ func capabilities() []string {
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "voice_opus", "relay", "ble_connect"}
+		"wake_word_off", "sendspin", "identify_ring", "playback_start", "voice_opus", "music_opus", "relay", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}

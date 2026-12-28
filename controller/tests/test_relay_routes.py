@@ -4,6 +4,7 @@ import asyncio
 import json
 import socket
 import ssl
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -94,6 +95,17 @@ def test_a_later_relay_does_not_switch_old_echoes_back_on(env):
     db.set_relay_enabled("G0X", True)
     call(routes._delete_relay)
     assert not db.relay_enabled("G0X")
+
+
+def test_the_relay_and_the_controller_agree_on_its_version():
+    src = (Path(__file__).resolve().parents[2] / "relay" / "main.go").read_text()
+    assert f'const version = "{em_relay.RELAY_VERSION}"' in src
+
+
+@pytest.mark.parametrize("version,old", [
+    (em_relay.RELAY_VERSION, False), ("99.0.0", False), ("0.9.9", True), (None, True), ("junk", True)])
+def test_an_old_relay_is_noticed(version, old):
+    assert em_relay.outdated(version) == old
 
 
 def test_the_switch(env, monkeypatch):

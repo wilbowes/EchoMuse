@@ -88,3 +88,5 @@ func TestALinkLostMidSongAbandonsTheStream(t *testing.T) {
 		t.Fatal("linkLost must not predate the period the link delivered")
 	}
 }
+
+func (*recordingSpeaker) PumpMusicDecoded([]byte, int) error { return nil }

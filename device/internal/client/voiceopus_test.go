@@ -137,13 +137,17 @@ func TestABadPacketIsSkippedAndTheReplyGoesOn(t *testing.T) {
 
 type orderSpeaker struct {
 	recordingSpeaker
-	got played
+	got, music played
 }
 
 func (s *orderSpeaker) PumpDecoded(b []byte, wire int) error { return s.got.pump(b, wire) }
 func (s *orderSpeaker) EndStream()                           { s.got.events = append(s.got.events, "end") }
 
-// Over a real connection: the remainder must reach the speaker before the end
+func (s *orderSpeaker) PumpMusicDecoded(b []byte, wire int) error { return s.music.pump(b, wire) }
+func (s *orderSpeaker) EndMusicStream()                           { s.music.events = append(s.music.events, "end") }
+
+// Over a real connection, with music under the reply, frame about: each has
+// its own decoder and its own plane. The remainder must reach the speaker before the end
 // does, or it opens a new stream that nothing ever closes.
 func TestTheLastPeriodArrivesBeforeTheEndOfStream(t *testing.T) {
 	frames := replyFrames(t)
@@ -156,8 +160,10 @@ func TestTheLastPeriodArrivesBeforeTheEndOfStream(t *testing.T) {
 		c.ReadMessage() // identify
 		for _, f := range frames {
 			c.WriteMessage(websocket.BinaryMessage, f)
+			c.WriteMessage(websocket.BinaryMessage, append([]byte{frameTypeMusicOpus}, f[1:]...))
 		}
 		c.WriteMessage(websocket.BinaryMessage, []byte{frameTypeEOS})
+		c.WriteMessage(websocket.BinaryMessage, []byte{frameTypeMusicEOS})
 		c.UnderlyingConn().Close()
 	}))
 	defer srv.Close()
@@ -174,11 +180,16 @@ func TestTheLastPeriodArrivesBeforeTheEndOfStream(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("connect did not return after the link closed")
 	}
-	ev := spk.got.events
-	if len(ev) < 2 || ev[len(ev)-1] != "end" || strings.Count(strings.Join(ev, " "), "end") != 1 {
-		t.Errorf("speaker saw %v", ev)
+	for name, got := range map[string]played{"reply": spk.got, "music": spk.music} {
+		ev := got.events
+		if len(ev) < 2 || ev[len(ev)-1] != "end" || strings.Count(strings.Join(ev, " "), "end") != 1 {
+			t.Errorf("%s: speaker saw %v", name, ev)
+		}
+		if len(got.audio) < replySamples*2 {
+			t.Errorf("%s: played %d bytes of %d", name, len(got.audio), replySamples*2)
+		}
 	}
-	if len(spk.got.audio) < replySamples*2 {
-		t.Errorf("played %d bytes of a %d-byte reply", len(spk.got.audio), replySamples*2)
+	if !bytes.Equal(spk.got.audio, spk.music.audio) {
+		t.Error("the same packets decoded differently: the decoders are mixed up")
 	}
 }

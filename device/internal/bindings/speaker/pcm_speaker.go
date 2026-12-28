@@ -862,6 +862,12 @@ func (p *PcmSpeaker) PumpMusic(data []byte) error {
 	return err
 }
 
+// PumpMusicDecoded is PumpMusic for a period that arrived compressed.
+func (p *PcmSpeaker) PumpMusicDecoded(data []byte, wireBytes int) error {
+	_, err := p.music.pump(toStereo(data), wireBytes)
+	return err
+}
+
 // SetDuck sets the gain applied to music while it plays under voice, in dB of
 // attenuation (0 = no ducking). The change is ramped by the mixer rather than
 // applied at once, because a gain step at a period boundary is a click — and

@@ -128,6 +128,7 @@ below (`capabilities()` in `control.go`):
 | `playback_start` | always | Sends `playback_started` when a voice stream's first period reaches its ALSA write, so the controller raises the meter ring at the moment sound begins instead of estimating it from the prime window. Without it the controller keeps the estimate, which errs early by up to that window |
 | `relay` | always | Can reach its controller through a relay when home does not answer. Takes `relay_config` and answers with `relay_key`, both only on a TLS link at home. See [relay-security.md](relay-security.md) |
 | `voice_opus` | always | Decodes voice replies sent as Opus packets (`0x09` on `/data`), about a twelfth of the data of raw `0x02` audio. The controller uses it only for a device that also runs the `output_chain`, and falls back to `0x02` when it has no encoder. Music (`0x04`) stays raw |
+| `music_opus` | always | Decodes music sent as Opus packets (`0x0A` on `/data`), a sixth of the data of raw `0x04` audio. Used only for a device that also runs the output chain |
 | `ambient_light` | only if the sensor is actually readable (`als.Present()`) | Reports light readings |
 | `thermal` | only if the kernel exposes a thermal zone | `cpuTempC` and `maxTempC` on the `stats` report become CPU Temperature and Hottest Zone Temperature in Home Assistant, diagnostic sensors disabled by default; a reading it could not take is `null` |
 | `ssh` | only if the image carries `/sbin/tinysshd` (emOS) | The config keys `sshEnabled` and `sshAuthorizedKeys` (Ed25519 only) are written for emOS's init, which runs SSH itself so it works when the firmware does not. The `stats` report carries `ssh`: `{listening, hostKey}`, read from the kernel's socket table and the host key, never from the setting; `null` without the capability |
@@ -261,6 +262,7 @@ board implementer must not read a single global table.
 | `0x04` | music | Music PCM chunk on its own plane — **only if `audio_mix`** |
 | `0x05` | music EOS | End of music stream — **only if `audio_mix`** |
 | `0x09` | voice opus | One Opus packet (RFC 6716) of a voice response, 48 kHz mono, in place of `0x02`; the stream still ends with `0x03` and its decoder state ends with it — **only if `voice_opus`** |
+| `0x0A` | music opus | One Opus packet of music, 48 kHz mono, in place of `0x04`; the stream still ends with `0x05` — **only if `music_opus`** |
 | `0x08` | ble gatt | One JSON request of the Bluetooth connection bridge — **only if the device announced `ble_connect`** |
 
 **Device → Controller (capture)**
