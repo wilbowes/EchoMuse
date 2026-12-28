@@ -130,3 +130,14 @@ def test_the_manifest_covers_every_stock_model():
     listed = {Path(p).name for p in manifest(MANIFEST.read_text()) if OWW_DIR in p}
     for model in em_oww_assets.STOCK_MODELS:
         assert f"{model}.onnx" in listed, model
+
+
+def test_every_curl_retries():
+    """One failed download fails the whole image build, and a release waits on
+    it: raw.githubusercontent.com did that twice on 2026-12-28."""
+    code = "\n".join(line for line in DOCKERFILE.read_text().splitlines()
+                     if not line.lstrip().startswith("#"))
+    calls = re.findall(r"\bcurl -[^\n]*", code)
+    assert len(calls) >= 12, "the Dockerfile's curl calls were not found"
+    bare = [c for c in calls if "--retry 5 --retry-all-errors" not in c]
+    assert not bare, bare
