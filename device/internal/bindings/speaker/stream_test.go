@@ -220,6 +220,16 @@ func TestACancelDoesNotEndTheNextStreamEarly(t *testing.T) {
 			s.flush()
 			return 0
 		}},
+		{"before the reply's first period, its bare EOS last", func(t *testing.T, s *audioStream, play func()) int {
+			s.flush()
+			s.endStream()
+			return 0
+		}},
+		{"before the reply's first period, its bare EOS first", func(t *testing.T, s *audioStream, play func()) int {
+			s.endStream()
+			s.flush()
+			return 0
+		}},
 		{"pressed twice during a reply", func(t *testing.T, s *audioStream, play func()) int {
 			pumpN(t, s, 42)
 			s.take()

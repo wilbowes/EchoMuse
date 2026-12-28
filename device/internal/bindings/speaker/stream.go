@@ -170,6 +170,16 @@ func (s *audioStream) pump(period []byte, wireBytes int) (bool, error) {
 	}
 }
 
+// arriving reports whether a stream is still coming in over the wire: begun
+// and not yet ended. A stream whose EOS was lost with the link would read as
+// arriving forever, so it also needs a period within stale.
+func (s *audioStream) arriving(now time.Time, stale time.Duration) bool {
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	return active && now.UnixNano()-s.lastWireNs.Load() < stale.Nanoseconds()
+}
+
 // endStream marks the EOS. Called from the WS read goroutine the instant the
 // frame arrives, so by the time the pump loop drains the channel the flag is
 // already set and the drain is not counted as an underrun.
@@ -181,23 +191,18 @@ func (s *audioStream) pump(period []byte, wireBytes int) (bool, error) {
 // Measured after this was briefly wrong: a 2800ms response reported complete
 // after 15 periods (640ms), which ended the turn, cleared the ring and
 // released the duck while the device was still holding most of the audio.
-// arriving reports whether a stream is still coming in over the wire: begun
-// and not yet ended. A stream whose EOS was lost with the link would read as
-// arriving forever, so it also needs a period within stale.
-func (s *audioStream) arriving(now time.Time, stale time.Duration) bool {
-	s.mu.Lock()
-	active := s.active
-	s.mu.Unlock()
-	return active && now.UnixNano()-s.lastWireNs.Load() < stale.Nanoseconds()
-}
-
+//
+// An EOS with no stream to end does not arm it either: the controller closes a reply
+// cancelled before its first period with a bare EOS, and one arriving after
+// the cancel's flush undid what flush had just cleared (#1450).
 func (s *audioStream) endStream() {
 	s.mu.Lock()
+	wasActive := s.active
 	s.active = false
 	wasDiscarding := s.discarding
 	s.discarding = false
 	s.mu.Unlock()
-	if wasDiscarding {
+	if wasDiscarding || !wasActive {
 		return
 	}
 	s.eosPending.Store(true)
