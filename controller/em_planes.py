@@ -63,7 +63,7 @@ async def _retire(ws) -> None:
     """
     try:
         await asyncio.wait_for(ws.close(code=1000, reason="replaced"), RETIRE_S)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  expected on a dead link; aborted below
         log.debug(f"[data] replaced connection did not close cleanly: {e!r}")
     finally:
         ws.transport.abort()

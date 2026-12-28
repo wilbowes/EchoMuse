@@ -169,17 +169,20 @@ async def run(
             log.warning(f"[{log_name}] AnnounceRequest with no media_id")
         else:
             async with asyncio.timeout(min(timeout, limit)) as cap:
-                async def timed_play(pcm: bytes):
-                    cap.reschedule(end)
-                    try:
-                        return await play(pcm)
-                    finally:
-                        if not cap.expired():
-                            cap.reschedule(min(loop.time() + timeout, end))
+                timed = None
+                if play is not None:
+                    speak = play
+
+                    async def timed(pcm: bytes):
+                        cap.reschedule(end)
+                        try:
+                            return await speak(pcm)
+                        finally:
+                            if not cap.expired():
+                                cap.reschedule(min(loop.time() + timeout, end))
 
                 ok = await _preannounce_then_play(
-                    media_id, preannounce_media_id, fetch,
-                    timed_play if play is not None else None, log_name, tail)
+                    media_id, preannounce_media_id, fetch, timed, log_name, tail)
     except (asyncio.TimeoutError, TimeoutError):
         log.error(f"[{log_name}] Announce timed out after "
                   f"{loop.time() - end + limit:.0f}s")
