@@ -877,6 +877,17 @@ test_voice_pacing.py` guards the lead against `audioChanDepth` **read from the
 Go source**, so raising one without the other fails in CI rather than on
 hardware.
 
+**The whole-clip path was missed until 2026-12-27.** Only
+`stream_speaker_chunks` was paced; `stream_speaker` (announcements, and a reply
+fetched complete) still wrote as fast as the socket took it. 15LE, WiFi at
+-50dBm with 1.9% retries: a 63 s announcement went out in 3.9 s, the ping
+waited behind it, and we closed the link at 30 s. Four drops
+in 30 clips of 40 s or more, none in 174 shorter ones.
+The Echo played everything it had, so all that was lost was its hearing while
+it reconnected. Both paths now share `Device._hold_voice_lead`, and
+`test_voice_pacing.py` drives each against a socket that takes everything at
+once: the older tests read the source of one of them.
+
 Three properties keep it safe: a stream behind realtime computes a **zero**
 delay (`em_pacing.lead_delay`), so a slow HA or a stalled link is never made
 worse; the **first period is exempt** and the lead builds at full speed, so the
