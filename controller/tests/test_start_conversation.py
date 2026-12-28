@@ -157,7 +157,7 @@ def test_a_wedged_chime_cannot_outlast_the_announcement_cap():
             fetch=fetch_returning(b"pcm"),
             play=play,
             on_finished=replies,
-            timeout=0.05,
+            limit=0.05,
             preannounce_media_id="chime",
         )
     )
