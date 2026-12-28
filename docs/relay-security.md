@@ -46,8 +46,9 @@ an attacker.
 10. **Everything is bounded** before authentication (sockets, time, size, rate
     per address) and after it (streams, bytes per second).
 11. **Logs carry counts only**: no address, key or home id.
-12. **A relay will not start half configured.** It needs an access code, or an
-    explicit setting that it is open to anybody.
+12. **A relay belongs to one owner.** It will not start without an access code,
+    and has no open mode. The project runs none: whoever runs the controller
+    runs its relay.
 13. **Only an Echo that listens privately may connect.** One set to stream to
     the controller is refused at the switch and again at the gate, so a remote
     room is never sent across the internet continuously.
@@ -71,6 +72,6 @@ signature covers these lines joined by `\n`:
 
 | Path | Extra fields | Then |
 |---|---|---|
-| `/v1/home` | `code`, on a relay with an access code: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
+| `/v1/home` | `code`: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
 | `/v1/accept` | `id` | `{"type":"ready"}`, then binary frames |
 | `/v1/echo` | `home` | `{"type":"ready"}`, then binary frames |

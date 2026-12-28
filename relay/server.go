@@ -21,7 +21,7 @@ const (
 
 type server struct {
 	host       string // the name clients dial; part of every signature
-	code       string // access code, or "" on an open relay
+	code       string // access code
 	addrHeader string // header a trusted proxy puts the client address in
 	hub        *hub
 	addrs      *addrLimiter

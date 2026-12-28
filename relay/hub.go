@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxHomes          = 5000
+	maxHomes          = 16 // one owner: their controllers, not other people's
 	maxHomesPerAddr   = 4
 	maxEchoes         = 64
 	maxStreamsPerEcho = 8 // three planes, and redials that overlap old ones

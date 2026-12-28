@@ -35,14 +35,8 @@ func loadConfig(env func(string) string) (config, error) {
 	if c.host == "" || strings.ContainsAny(c.host, "/: \t\r\n") {
 		return c, errors.New("RELAY_HOST must be this relay's public host name, with no scheme or port")
 	}
-	open := env("RELAY_OPEN") == "1"
-	switch {
-	case c.code == "" && !open:
-		return c, errors.New("set RELAY_ACCESS_CODE, or RELAY_OPEN=1 to let any controller use this relay")
-	case c.code != "" && open:
-		return c, errors.New("RELAY_ACCESS_CODE and RELAY_OPEN=1 contradict each other; set one")
-	case c.code != "" && len(c.code) < minCode:
-		return c, errors.New("RELAY_ACCESS_CODE must be at least 24 characters; generate it, do not choose it")
+	if len(c.code) < minCode {
+		return c, errors.New("RELAY_ACCESS_CODE must be set, to at least 24 characters; generate it, do not choose it")
 	}
 	if (c.cert == "") != (c.key == "") {
 		return c, errors.New("RELAY_TLS_CERT and RELAY_TLS_KEY go together")
@@ -77,7 +71,7 @@ func main() {
 			log.Printf("homes=%d streams=%d", homes, streams)
 		}
 	}()
-	log.Printf("relay listening on %s, access code %v", cfg.listen, cfg.code != "")
+	log.Printf("relay listening on %s", cfg.listen)
 	if cfg.cert != "" {
 		log.Fatal(srv.ServeTLS(ln, cfg.cert, cfg.key))
 	}

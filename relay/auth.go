@@ -83,7 +83,7 @@ func accessMAC(code string, text []byte) []byte {
 }
 
 // verifyHello checks an answer to nonce. A home must also prove it knows the
-// access code, when this relay has one.
+// access code.
 func verifyHello(role, host, nonce, code string, h hello) (ed25519.PublicKey, error) {
 	key, ok := decodeKey(h.Key)
 	if !ok || h.V != protoVersion {
@@ -97,7 +97,10 @@ func verifyHello(role, host, nonce, code string, h hello) (ed25519.PublicKey, er
 	if !ed25519.Verify(key, text, sig) {
 		return nil, errRefused
 	}
-	if role == roleHome && code != "" {
+	if role == roleHome {
+		if code == "" { // loadConfig refuses this; never fall open if it is wrong
+			return nil, errRefused
+		}
 		mac, err := base64.StdEncoding.Strict().DecodeString(h.Code)
 		if err != nil || !hmac.Equal(mac, accessMAC(code, text)) {
 			return nil, errRefused

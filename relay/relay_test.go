@@ -17,6 +17,8 @@ import (
 
 const testHost = "relay.example"
 
+var testCode = strings.Repeat("k", minCode)
+
 var b64 = base64.StdEncoding
 
 type peer struct {
@@ -35,8 +37,8 @@ func newPeer(t *testing.T) *peer {
 
 func (p *peer) id() string { k, _ := decodeKey(p.pub); return homeID(k) }
 
-func start(t *testing.T, code string) (*server, string) {
-	s := newServer(config{host: testHost, code: code})
+func start(t *testing.T) (*server, string) {
+	s := newServer(config{host: testHost, code: testCode})
 	srv := httptest.NewServer(s.handler())
 	t.Cleanup(srv.Close)
 	return s, "ws" + strings.TrimPrefix(srv.URL, "http")
@@ -99,9 +101,9 @@ func gone(t *testing.T, ws *websocket.Conn) {
 	}
 }
 
-func joinHome(t *testing.T, s *server, url string, h *peer, code string, echoes ...string) *websocket.Conn {
+func joinHome(t *testing.T, s *server, url string, h *peer, echoes ...string) *websocket.Conn {
 	t.Helper()
-	ws := h.dial(url, roleHome, testHost, code, hello{}, nil)
+	ws := h.dial(url, roleHome, testHost, testCode, hello{}, nil)
 	want(t, ws, "ready")
 	ws.WriteJSON(message{Type: "allow", Echoes: echoes})
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
@@ -134,9 +136,9 @@ func connect(t *testing.T, url string, h, e *peer, ctl *websocket.Conn) (echo, f
 }
 
 func TestBytesBothWays(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, e := newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub)
+	ctl := joinHome(t, s, url, h, e.pub)
 	a, b := connect(t, url, h, e, ctl)
 	for _, d := range [][2]*websocket.Conn{{a, b}, {b, a}} {
 		for _, n := range []int{0, 1, maxFrame} {
@@ -155,26 +157,26 @@ func TestBytesBothWays(t *testing.T) {
 
 // Rule 5: a signature is good for one nonce, role, host and subject.
 func TestTamperedHandshakesRefused(t *testing.T) {
-	_, url := start(t, "")
+	_, url := start(t)
 	h, other := newPeer(t), newPeer(t)
 	cases := map[string]func() *websocket.Conn{
-		"wrong host": func() *websocket.Conn { return h.dial(url, roleHome, "evil.example", "", hello{}, nil) },
+		"wrong host": func() *websocket.Conn { return h.dial(url, roleHome, "evil.example", testCode, hello{}, nil) },
 		"another key": func() *websocket.Conn {
-			return h.dial(url, roleHome, testHost, "", hello{}, func(x *hello) { x.Key = other.pub })
+			return h.dial(url, roleHome, testHost, testCode, hello{}, func(x *hello) { x.Key = other.pub })
 		},
 		"other role": func() *websocket.Conn {
-			return h.dial(url, roleHome, testHost, "", hello{}, func(x *hello) {
-				x.Sig = b64.EncodeToString(ed25519.Sign(h.priv, signedText(roleEcho, testHost, "", "x")))
+			return h.dial(url, roleHome, testHost, testCode, hello{}, func(x *hello) {
+				x.Sig = b64.EncodeToString(ed25519.Sign(h.priv, signedText(roleEcho, testHost, testCode, "x")))
 			})
 		},
 		"no signature": func() *websocket.Conn {
-			return h.dial(url, roleHome, testHost, "", hello{}, func(x *hello) { x.Sig = "" })
+			return h.dial(url, roleHome, testHost, testCode, hello{}, func(x *hello) { x.Sig = "" })
 		},
 		"short key": func() *websocket.Conn {
-			return h.dial(url, roleHome, testHost, "", hello{}, func(x *hello) { x.Key = "AAAA" })
+			return h.dial(url, roleHome, testHost, testCode, hello{}, func(x *hello) { x.Key = "AAAA" })
 		},
 		"version": func() *websocket.Conn {
-			return h.dial(url, roleHome, testHost, "", hello{}, func(x *hello) { x.V = 2 })
+			return h.dial(url, roleHome, testHost, testCode, hello{}, func(x *hello) { x.V = 2 })
 		},
 	}
 	for name, dial := range cases {
@@ -206,19 +208,18 @@ func TestSignatureIsNotReplayable(t *testing.T) {
 }
 
 func TestAccessCode(t *testing.T) {
-	code := strings.Repeat("k", minCode)
-	s, url := start(t, code)
+	s, url := start(t)
 	gone(t, newPeer(t).dial(url, roleHome, testHost, "", hello{}, nil))
-	gone(t, newPeer(t).dial(url, roleHome, testHost, code+"x", hello{}, nil))
-	joinHome(t, s, url, newPeer(t), code)
+	gone(t, newPeer(t).dial(url, roleHome, testHost, testCode+"x", hello{}, nil))
+	joinHome(t, s, url, newPeer(t))
 }
 
 // Rules 6 and 9: unknown home, unlisted Echo and wrong home all just close.
 func TestEchoReachesOnlyItsHome(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h1, h2, e, stranger := newPeer(t), newPeer(t), newPeer(t), newPeer(t)
-	c1 := joinHome(t, s, url, h1, "", e.pub)
-	joinHome(t, s, url, h2, "")
+	c1 := joinHome(t, s, url, h1, e.pub)
+	joinHome(t, s, url, h2)
 	gone(t, stranger.dial(url, roleEcho, testHost, "", hello{Home: h1.id()}, nil))
 	gone(t, e.dial(url, roleEcho, testHost, "", hello{Home: h2.id()}, nil))
 	gone(t, e.dial(url, roleEcho, testHost, "", hello{Home: newPeer(t).id()}, nil))
@@ -229,10 +230,10 @@ func TestEchoReachesOnlyItsHome(t *testing.T) {
 }
 
 func TestAnotherHomeCannotClaimAStream(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, thief, e := newPeer(t), newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub)
-	joinHome(t, s, url, thief, "")
+	ctl := joinHome(t, s, url, h, e.pub)
+	joinHome(t, s, url, thief)
 	echo := e.dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil)
 	o := want(t, ctl, "open")
 	gone(t, thief.dial(url, roleAccept, testHost, "", hello{ID: o.ID}, nil))
@@ -243,9 +244,9 @@ func TestAnotherHomeCannotClaimAStream(t *testing.T) {
 }
 
 func TestRemovalClosesLiveStreams(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, e, keep := newPeer(t), newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub, keep.pub)
+	ctl := joinHome(t, s, url, h, e.pub, keep.pub)
 	a, b := connect(t, url, h, e, ctl)
 	k, _ := connect(t, url, h, keep, ctl)
 	ctl.WriteJSON(message{Type: "allow", Echoes: []string{keep.pub}})
@@ -258,27 +259,27 @@ func TestRemovalClosesLiveStreams(t *testing.T) {
 }
 
 func TestStreamsCloseWithTheHome(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, e := newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub)
+	ctl := joinHome(t, s, url, h, e.pub)
 	a, _ := connect(t, url, h, e, ctl)
 	ctl.Close()
 	gone(t, a)
 }
 
 func TestReplacedHomeStartsWithNobodyAllowed(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, e := newPeer(t), newPeer(t)
-	old := joinHome(t, s, url, h, "", e.pub)
-	want(t, h.dial(url, roleHome, testHost, "", hello{}, nil), "ready")
+	old := joinHome(t, s, url, h, e.pub)
+	want(t, h.dial(url, roleHome, testHost, testCode, hello{}, nil), "ready")
 	gone(t, old)
 	gone(t, e.dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil))
 }
 
 func TestStreamsPerEchoBounded(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	h, e := newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub)
+	ctl := joinHome(t, s, url, h, e.pub)
 	for i := 0; i < maxStreamsPerEcho; i++ {
 		e.dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil)
 		want(t, ctl, "open")
@@ -287,17 +288,26 @@ func TestStreamsPerEchoBounded(t *testing.T) {
 }
 
 func TestHomesPerAddressBounded(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	for i := 0; i < maxHomesPerAddr; i++ {
-		joinHome(t, s, url, newPeer(t), "")
+		joinHome(t, s, url, newPeer(t))
 	}
-	gone(t, newPeer(t).dial(url, roleHome, testHost, "", hello{}, nil))
+	gone(t, newPeer(t).dial(url, roleHome, testHost, testCode, hello{}, nil))
+}
+
+func TestARelayWithNoCodeAdmitsNobody(t *testing.T) {
+	p, n := newPeer(t), randomID()
+	text := signedText(roleHome, testHost, "", n)
+	h := hello{V: 1, Key: p.pub, Sig: b64.EncodeToString(ed25519.Sign(p.priv, text)), Code: b64.EncodeToString(accessMAC("", text))}
+	if _, err := verifyHello(roleHome, testHost, n, "", h); err == nil {
+		t.Fatal("no code configured, and a home was let in")
+	}
 }
 
 func TestBadAllowListClosesTheHome(t *testing.T) {
-	s, url := start(t, "")
+	s, url := start(t)
 	for _, bad := range [][]string{{"AAAA"}, make([]string, maxEchoes+1)} {
-		ws := joinHome(t, s, url, newPeer(t), "")
+		ws := joinHome(t, s, url, newPeer(t))
 		ws.WriteJSON(message{Type: "allow", Echoes: bad})
 		gone(t, ws)
 	}
@@ -334,7 +344,7 @@ func TestClientAddr(t *testing.T) {
 }
 
 func TestBrowsersAndPlainRequestsRefused(t *testing.T) {
-	_, url := start(t, "")
+	_, url := start(t)
 	_, resp, err := websocket.DefaultDialer.Dial(url+"/v1/home", http.Header{"Origin": {"https://x.example"}})
 	if err == nil || resp.StatusCode != 404 {
 		t.Fatal("accepted a browser")
@@ -349,7 +359,6 @@ func TestConfigRefusesHalfMeasures(t *testing.T) {
 		"host is a url": {"RELAY_HOST": "https://x"},
 		"no code":       {"RELAY_ACCESS_CODE": ""},
 		"short code":    {"RELAY_ACCESS_CODE": "short"},
-		"code and open": {"RELAY_OPEN": "1"},
 		"no tls":        {"RELAY_BEHIND_TLS_PROXY": ""},
 		"half a cert":   {"RELAY_TLS_CERT": "x"},
 	}
@@ -390,7 +399,7 @@ func (l stuckListener) Accept() (net.Conn, error) {
 }
 
 func TestStuckSocketDoesNotStallTheHub(t *testing.T) {
-	s := newServer(config{host: testHost})
+	s := newServer(config{host: testHost, code: testCode})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +410,7 @@ func TestStuckSocketDoesNotStallTheHub(t *testing.T) {
 	t.Cleanup(func() { close(release); srv.Close() })
 	url := "ws://" + ln.Addr().String()
 	h, e := newPeer(t), newPeer(t)
-	ctl := joinHome(t, s, url, h, "", e.pub)
+	ctl := joinHome(t, s, url, h, e.pub)
 	connect(t, url, h, e, ctl)
 	ctl.WriteJSON(message{Type: "allow"}) // closes the stream under the lock
 	time.Sleep(100 * time.Millisecond)
@@ -421,7 +430,7 @@ func FuzzHello(f *testing.F) {
 		if json.Unmarshal(b, &h) != nil {
 			return
 		}
-		if _, err := verifyHello(roleHome, testHost, "n", "", h); err == nil {
+		if _, err := verifyHello(roleHome, testHost, "n", testCode, h); err == nil {
 			t.Fatal("forged")
 		}
 	})
