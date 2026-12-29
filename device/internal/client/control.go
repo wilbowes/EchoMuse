@@ -1397,11 +1397,15 @@ func capabilities() []string {
 	// owwThreshold2) on the same features and names the model that fired on
 	// oww_wake (#112). Without it the dashboard offers no second word (unless
 	// the controller scores the wake word) and says the firmware needs updating.
+	//
+	// "wake_clip": this firmware can send the ~2 s of audio before each of its
+	// own wakes, when wakeClipUpload is on for this Echo (wakeclip.go). Whether
+	// it IS on is listen_state's wakeClips.
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "ble_connect"}
+		"wake_word_off", "sendspin", "identify_ring", "playback_start", "wake_clip", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}
@@ -1634,8 +1638,11 @@ func (c *ControlClient) SendOwwWake(model string, score, threshold float32, capt
 // stream — the "is it" to oww_local_only's "could it". Sent on every change
 // and after every ack, since the controller keeps no memory of it across a
 // reconnect.
-func (c *ControlClient) SendListenState(state, reason string) error {
-	msg := map[string]interface{}{"type": "listen_state", "state": state}
+// wakeClips says each wake also sends the audio before it (wakeclip.go), which
+// the dashboard must show beside "listening privately".
+func (c *ControlClient) SendListenState(state, reason string, wakeClips bool) error {
+	msg := map[string]interface{}{"type": "listen_state", "state": state,
+		"wakeClips": wakeClips}
 	if reason != "" {
 		msg["reason"] = reason
 	}
@@ -1693,6 +1700,10 @@ const FeatureBleConnect = "ble_connect"
 // wake-stream frames are arriving — a device that went quiet on it would be
 // deaf.
 const FeatureListenSession = "listen_session"
+
+// FeatureWakeClip is announced by a controller that stores wake clips
+// (frameTypeWakeClip). Without it none are kept or sent.
+const FeatureWakeClip = "wake_clip"
 
 // FeatureOutputChain is announced by a controller that sends this device's
 // audio UNPROCESSED and leaves EQ, bass guard and limiter to the device.

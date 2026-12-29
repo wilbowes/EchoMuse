@@ -34,6 +34,7 @@ import em_tap_burst
 import em_tasks
 import em_tcp
 import em_volume
+import em_wake_clip
 import em_wake_samples
 import em_wakelevel
 import em_wire
@@ -232,6 +233,10 @@ class Device:
         # Wake-word training clips use the already-streamed wake audio. The
         # default is off because these clips may contain private speech.
         self.wake_clip_capture: bool = False
+        # Clips a privately listening Echo sends after its own wakes
+        # (em_wake_clip): the stored setting, and the one arriving.
+        self.wake_clip_upload: bool = False
+        self.wake_clips = em_wake_clip.Assembler()
         self.wake_clip_min_score: float = 0.20
         self.wake_capture: em_wake_samples.WakeCapture = em_wake_samples.WakeCapture()
         # streamReply: play a reply from HA's early streaming signal rather than
@@ -305,6 +310,7 @@ class Device:
         # it with the configured mode and the firmware's capability.
         self.listen_reported: str | None = None
         self.listen_reason: str = ""
+        self.listen_clips: bool = False
         # Which session audio reaches a turn (em_listen.SessionRouter), and
         # the session the current turn is listening on.
         self.listen_router = em_listen.SessionRouter()
@@ -874,6 +880,12 @@ class Device:
         return "oww_trigger" in (self.capabilities or [])
 
     @property
+    def wake_clip_capable(self) -> bool:
+        """Whether this firmware can send the audio before each of its own
+        wakes (em_wake_clip). Whether it IS comes from listen_view.clips."""
+        return em_wake_clip.CAPABILITY in (self.capabilities or [])
+
+    @property
     def oww_local_capable(self) -> bool:
         """Whether this firmware can listen privately (docs/listening.md).
         "Could it" — whether it IS comes from listen_view."""
@@ -885,6 +897,7 @@ class Device:
         return em_listen.resolve(
             em_shadow.normalise_mode(self.oww_on_device),
             self.capabilities, self.listen_reported, self.listen_reason,
+            self.listen_clips,
         )
 
     @property

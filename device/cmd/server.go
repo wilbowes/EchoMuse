@@ -1684,8 +1684,12 @@ func syncListenState(dc *client.DataClient, cc *client.ControlClient, force bool
 		dc.ShadowScorer() != nil,
 		shadowState.lastErr,
 	)
-	if dc.SetListenState(state) || force {
-		if err := cc.SendListenState(state, reason); err != nil {
+	changed := dc.SetListenState(state)
+	clips := dc.SetWakeClips(snap.WakeClipUpload != nil && *snap.WakeClipUpload &&
+		state == client.ListenLocal &&
+		cc.HasFeature(client.FeatureWakeClip))
+	if changed || clips || force {
+		if err := cc.SendListenState(state, reason, dc.WakeClips()); err != nil {
 			log.Printf("[listen] could not report state %s: %v", state, err)
 		}
 	}

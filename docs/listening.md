@@ -40,6 +40,16 @@ streams the audio that follows the wake word, until any one of:
 4. the session has been open for `maxOpen` (30s),
 5. the Echo is muted, or its data connection drops.
 
+**One setting adds to that: wake clips** (`wakeClipUpload`, off by default, set
+on each Echo by itself and never fleet-wide). With it on, a wake also sends the
+audio that led up to it, at most 2 seconds, so that a false wake can be heard
+and reviewed. It is held in the Echo's memory, never written to its storage,
+and sent only after the session has closed. Only a wake that opened a session
+has a clip; a score under the bar never does. Muting, a dropped connection or
+turning the setting off discards a clip not yet sent, and it never reaches back
+past a mute. The Echo reports the setting in `listen_state` (`wakeClips`), and
+the dashboard says so beside "listening privately".
+
 Rules 3–5 are enforced **on the Echo**, so a lost message, a crashed controller
 or a network partition cannot leave it streaming.
 
@@ -61,6 +71,8 @@ session, and the Echo goes back to listening locally.
 
 - Say: *audio leaves the Echo only after it hears the wake word, and only
   until you finish speaking.*
+- With wake clips on, say instead: *...and the 2 seconds before it.* The first
+  statement is not true of that Echo.
 - Say: *a false wake sends a few seconds of audio you did not intend.* That is
   true of every wake word system, Amazon's included, and we publish it rather
   than be caught by it.

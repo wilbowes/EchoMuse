@@ -2670,6 +2670,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 blePanel={device.connected && device.bleConnectCapable
                   ? <BleProxyKey deviceId={device.device_id} status={device.bleProxy} isAdmin={isAdmin}/>
                   : null}
+                wakeClipPanel={<WakeClipSwitch deviceId={device.device_id}
+                  capable={!device.connected || !!device.wakeClipCapable}
+                  on={!!(device.config || {}).wakeClipUpload} isAdmin={isAdmin}/>}
                 sshPanel={device.sshCapable
                   ? <SshAccess deviceId={device.device_id} status={device.ssh}
                       own={device.config || {}} isAdmin={isAdmin}/>
@@ -10104,7 +10107,7 @@ Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => {
 const STATE_KEYS = ['startupVolume'];
 // Mirror of em_config_sections.DEVICE_KEY_DEFAULTS — one Echo's own, never
 // the fleet's: off unless set on that Echo.
-const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '' };
+const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '', wakeClipUpload: false };
 
 // Effective config = fleet, with the device's own values layered over it for
 // the sections it overrides. This must FILTER rather than blind-merge
@@ -10264,7 +10267,8 @@ function onDeviceMode(config) {
 // private unless the Echo said so: `streams === null` is "not known yet".
 function listenStatusText(listen) {
   switch (listen.state) {
-    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word';
+    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word'
+      + (listen.clips ? '. Each wake then also sends the 2 seconds before it (wake clips are on)' : '');
     case 'degraded':   return `Now: button only — ${listen.reason}`;
     case 'controller': return 'Now: streaming continuously to the controller';
     case 'diagnostic': return 'Now: streaming continuously (diagnostic)';
@@ -10314,7 +10318,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
                             stockSoundCapable = false,
-                            wakeMicCapable = true, board = '',
+                            wakeMicCapable = true, board = '', wakeClipPanel = null,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
                             sshPanel = null, overrides = null,
@@ -10685,7 +10689,8 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
           {onDeviceMode(config) !== 'on' && <ScopeChip tone="controller">Controller</ScopeChip>}
         </>}
         desc="The words this Echo wakes to. It listens for them itself unless Wake word detection below says the controller does. Sensitivity sets how sure it must be; when the controller listens, near-misses are counted on the Activity tab."
-        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
+        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}
+        after={onDeviceMode(config) === 'on' ? wakeClipPanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {WW_MODELS.map(m => wakeTile({ value: m.value, label: m.label, sub: m.value }))}
@@ -10775,17 +10780,17 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
               <Slider label="Arbitration window" sub="ms within which Echoes that hear you count as one request, and one answers; 0 disables" value={config.wakeArbitrationMs ?? 700} min={0} max={2000} step={50} unit="ms" onChange={v => set('wakeArbitrationMs', v)}/>
-              <Toggle label="Save wake-word samples"
+              {!(onDeviceMode(config) === 'on' && wakeClipPanel) && <Toggle label="Save wake-word samples"
                 sub={onDeviceMode(config) === 'off'
                   ? 'saves clips for review in Activity'
-                  : "only works with wake word detection On the controller"}
+                  : "only works with wake word detection On the controller; for an Echo that listens itself, turn on wake clips on that Echo's page"}
                 disabled={onDeviceMode(config) !== 'off'}
-                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>
+                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>}
               <Slider label="Minimum sample score" sub="lower catches more near-misses, but more ordinary speech too"
                 disabled={onDeviceMode(config) !== 'off'}
                 value={config.wakeClipMinScore ?? 0.20} min={0.05} max={0.95} step={0.01} formatValue={v => v.toFixed(2)} onChange={v => set('wakeClipMinScore', v)}/>
               <Slider label="Clips kept per device" sub="how many captured clips are kept for review — oldest are pruned as new ones arrive"
-                disabled={onDeviceMode(config) !== 'off'}
+                disabled={onDeviceMode(config) !== 'off' && !(onDeviceMode(config) === 'on' && wakeClipPanel)}
                 value={config.wakeClipKeep ?? 50} min={10} max={500} step={10} unit="clips"
                 formatValue={v => Math.round(v)} onChange={v => set('wakeClipKeep', Math.round(v))}/>
               {/* Accessibility first: the ring is the only other sign the Echo
@@ -11200,6 +11205,35 @@ function BleProxyKey({ deviceId, status, isAdmin }) {
       {key && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Home Assistant asks for this on the BT Proxy device. Anyone with it can use this Echo's connections.</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
+  );
+}
+
+// WakeClipSwitch: whether ONE privately listening Echo also sends the audio
+// before each of its own wakes. Saved at once, not with "Push config": it is
+// this Echo's, never the fleet's (em_config_sections.DEVICE_KEYS). What the
+// Echo is really doing is the "Now:" line (listen.clips), never this switch.
+function WakeClipSwitch({ deviceId, capable, on, isAdmin }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (enabled) => {
+    setBusy(true); setError('');
+    try {
+      await API.post(`/api/devices/${deviceId}/wake_clip`, { enabled });
+    } catch (e) {
+      setError(e.error || e.message || 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Toggle label="Save wake clips" disabled={!isAdmin || busy || (!capable && !on)}
+        sub={capable
+          ? 'after each wake, this Echo also sends the 2 seconds before it, to review in Activity. A false wake sends whatever the room was saying. Saves at once'
+          : "needs newer firmware on this Echo"}
+        value={on} onChange={save}/>
+      {error && <div style={{ color: 'var(--error)', fontSize: 'var(--fs-sm)' }}>{error}</div>}
+    </>
   );
 }
 

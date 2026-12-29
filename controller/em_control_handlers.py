@@ -466,6 +466,7 @@ async def on_oww_wake(device: em_device.Device, msg: dict) -> None:
         if ev is None:
             log.warning(f"[{device_id}] malformed oww_wake dropped: {msg!r}")
         else:
+            device.wake_clips.note_wake(msg, device.oww_model, time.time())
             try:
                 device.listen_wakes.put_nowait(ev)
                 _heard, _how = em_wake_claim.wake_dating(device, ev)
@@ -514,6 +515,7 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
     before = device.listen_view
     device.listen_reported = str(msg.get("state") or "") or None
     device.listen_reason   = str(msg.get("reason") or "")
+    device.listen_clips    = msg.get("wakeClips") is True
     after = device.listen_view
     if after.private and not before.private:
         # Wake the stream listener off its 10s frame wait
@@ -526,6 +528,7 @@ async def on_listen_state(device: em_device.Device, msg: dict) -> None:
             f"[{device_id}] listening: {after.state}"
             f"{' (streams continuously)' if after.streams else ''}"
             f"{f' — {after.reason}' if after.reason else ''}"
+            f"{', and sends the audio before each wake' if after.clips else ''}"
         )
         if after.state == em_listen.STATE_DEGRADED:
             em_dbwriter.submit(db.log_device, device_id, "warning", "device",
