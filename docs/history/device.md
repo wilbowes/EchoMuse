@@ -144,6 +144,9 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
     to the volume-up side (2026-11-28 captures): 93 of 93 bursts within 30
     degrees of it. Its loopback is its own PCM, bit-exact zero when idle (3 x
     120s), so playback comes from there (`PlayedWithin`, held 500ms).
+    Its LEDs also straddle the buttons, so one bright LED was always 15 degrees
+    off: a direction between two LEDs now lights both alike, on every board
+    (`directionLift`, Wil's idea).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
 

@@ -375,11 +375,10 @@ func (s *Server) LEDModeSystem() { s.SetLEDMode(ledModeSystem) }
 // LEDModeDirection releases the LED ring back to the beamformer arc.
 func (s *Server) LEDModeDirection() { s.SetLEDMode(ledModeDirection) }
 
-// SetDirectionLEDs overlays a direction marker onto the current LED ring state.
 // ringLEDFor is the LED nearest angleDeg on a 12-LED ring whose LED 0 sits at
 // led0 degrees, both clockwise from 12 o'clock. Biscuit's LEDs sit on the
-// hours (240); the Dot 3's straddle them (195), so a microphone on the hour
-// lands halfway and takes the LED clockwise of it, its neighbour lit beside.
+// hours (240); the Dot 3's straddle them (195), so 6 o'clock lands halfway and
+// takes the LED clockwise of it: directionLift lights both.
 func ringLEDFor(angleDeg, led0 float64) int {
 	i := int(math.Floor((angleDeg-led0)/30+0.5)) % 12
 	if i < 0 {
@@ -388,6 +387,28 @@ func ringLEDFor(angleDeg, led0 float64) int {
 	return i
 }
 
+// directionLift is how much each LED brightens to point at angleDeg: the LED
+// there strongly and its neighbours softly, or, for a direction nearer the gap
+// between two LEDs than either, those two alike and nothing else. One bright
+// LED is up to 15 degrees off, which on the Dot 3 was every button: a talker at
+// 6 o'clock got the LED past it (Wil, 2026-12-29).
+func directionLift(angleDeg, led0 float64) (lift [12]int) {
+	near := ringLEDFor(angleDeg, led0)
+	// How far past that LED's centre, -15 to 15.
+	off := math.Mod(angleDeg-led0-float64(near)*30+720+180, 360) - 180
+	next, prev := (near+1)%12, (near+11)%12
+	switch {
+	case off > 7.5:
+		lift[near], lift[next] = 150, 150
+	case off < -7.5:
+		lift[near], lift[prev] = 150, 150
+	default:
+		lift[near], lift[next], lift[prev] = 150, 60, 60
+	}
+	return lift
+}
+
+// SetDirectionLEDs overlays a direction marker onto the current LED ring state.
 func (s *Server) SetDirectionLEDs(angleDeg float64) {
 	if angleDeg < 0 {
 		return
@@ -412,34 +433,23 @@ func (s *Server) SetDirectionLEDs(angleDeg float64) {
 	}
 
 	const nLEDs = 12
-	primary := ringLEDFor(angleDeg, board.CurrentLayout().RingLED0)
-	secondary := (primary + 1) % nLEDs
-	tertiary := (primary + nLEDs - 1) % nLEDs
+	lift := directionLift(angleDeg, board.CurrentLayout().RingLED0)
 
 	s.baseLEDsMu.Lock()
 	base := s.baseLEDs
 	s.baseLEDsMu.Unlock()
 
-	leds := make([]led.Led, nLEDs)
-	for i := range leds {
-		leds[i] = base[i]
-		leds[i].ID = i
-	}
-
 	// Scene-agnostic highlight: brighten the base ring colour toward white
 	// rather than painting hardcoded green — the listening ring can be any
 	// colour now (LED scenes), and a green marker on e.g. a crimson ring
-	// read as a glitch. Primary gets a strong lift, neighbours a soft one.
-	brighten := func(l led.Led, add int) led.Led {
-		l.R = clampAdd(l.R, add)
-		l.G = clampAdd(l.G, add)
-		l.B = clampAdd(l.B, add)
-		return l
+	// read as a glitch.
+	leds := make([]led.Led, nLEDs)
+	for i := range leds {
+		l := base[i]
+		l.ID = i
+		l.R, l.G, l.B = clampAdd(l.R, lift[i]), clampAdd(l.G, lift[i]), clampAdd(l.B, lift[i])
+		leds[i] = l
 	}
-	leds[primary] = brighten(base[primary], 150)
-	leds[secondary] = brighten(base[secondary], 60)
-	leds[tertiary] = brighten(base[tertiary], 60)
-	leds[primary].ID, leds[secondary].ID, leds[tertiary].ID = primary, secondary, tertiary
 
 	if err := lc.SetLEDs(leds...); err != nil {
 		log.Printf("SetDirectionLEDs error: %v", err)
