@@ -32,6 +32,9 @@ def _extract():
     # git describe — what compile.sh produces from a clean tree today
     (b"junk\x00v2.12.0-63-g99628d3\x00junk", "v2.12.0-63-g99628d3"),
     (b"\x00v3.0.0-1-gabcdef0\x00",           "v3.0.0-1-gabcdef0"),
+    (b"\x00v2027.1.0-3-gabcdef0\x00",        "v2027.1.0-3-gabcdef0"),
+    # past an EA tag, which is most of main between two GAs
+    (b"\x00v2027.1.0-ea.1-5-gabcdef0\x00",   "v2027.1.0-ea.1-5-gabcdef0"),
     # date scheme — dirty tree, and every binary predating the change
     (b"junk 20260614-1152-dev junk",         "20260614-1152-dev"),
     (b"20260614-0513-release",               "20260614-0513-release"),
