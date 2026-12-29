@@ -251,7 +251,7 @@ in `pkg/board/hardware.go`, found once by `board.Resolve`, opened via
 - **Donut** (4ch S32_LE, no centre mic): **`Loopback` (`DL1_AWB_Record`) must be
   open AND delivering before the mics open**, or the TAS2770 loses its clock
   until reboot; the binding waits for audio, retries 4s, and a stated loopback
-  the kernel lacks means NO mics. `MicMutes` = ADC_A, ADC_B. `RingLED0` 240
+  the kernel lacks means NO mics. `MicMutes` = ADC_A, ADC_B. `RingLED0` 225
   biscuit / 195 donut (`ringLEDFor`). idme `miccal` not applied. The loopback
   is the AEC reference once `echoref` locks. Bluetooth is `btmtksdio.ko`,
   loaded by emOS init after the WiFi modules; its `read()` returns 0 when
