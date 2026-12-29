@@ -606,15 +606,15 @@ func (p *PcmSpeaker) silenceLoop() {
 			if first {
 				p.reportPlaybackStart()
 			}
-		} else if p.voice.playing {
+		} else if p.voice.playing.Load() {
 			p.report(p.voice.drained(), "voice")
 		}
 		if p.music.ready(primePeriods) {
 			music, _ = p.music.take()
-		} else if p.music.playing {
+		} else if p.music.playing.Load() {
 			p.report(p.music.drained(), "music")
 		}
-		if music == nil && !p.music.playing && !p.music.isActive() {
+		if music == nil && !p.music.playing.Load() && !p.music.isActive() {
 			music = p.pullSource()
 		}
 

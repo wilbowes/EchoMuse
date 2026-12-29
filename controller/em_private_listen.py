@@ -172,6 +172,14 @@ async def _private_wake_turn(device: em_device.Device, ev: dict) -> None:
                           f"Wake ceded to {won_by} (arbitration)")
         return
 
+    if device.listen_router.has_ended(session):
+        # Closed on the Echo (listen_end) while the claim was being held. Same
+        # as a wake that arrives already closed: a turn on it hears nothing.
+        device.last_wake = None
+        await em_leds.leds_off(device)
+        log.info(f"[{device.device_id}] wake for session {session} dropped — "
+                 f"the Echo closed it during arbitration")
+        return
     await device.listen_ack(session)
     device.oww_paused.set()
     device.oww_paused_since = asyncio.get_event_loop().time()

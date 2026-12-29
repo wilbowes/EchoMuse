@@ -209,9 +209,52 @@ def test_a_wedged_playback_gives_up_and_replies():
             fetch=fetch_returning(b"\x00\x00" * 100),
             play=wedged,
             on_finished=replies,
-            timeout=0.05,
+            limit=0.05,
         )
     )
+    assert replies.calls == [False]
+
+
+def test_a_long_clip_is_played_to_its_end():
+    """
+    Playback is paced, so it takes as long as the clip: the fetch's timeout
+    must not cut it (#1453 cut a 150s announcement at 124s).
+    """
+    replies, finished = Replies(), []
+
+    async def long_clip(pcm):
+        await asyncio.sleep(0.2)
+        finished.append(True)
+
+    asyncio.run(
+        em_announce.run(
+            "http://ha/x.flac",
+            fetch=fetch_returning(b"\x00\x00" * 100),
+            play=long_clip,
+            on_finished=replies,
+            timeout=0.05,
+            preannounce_media_id="http://ha/chime.flac",
+        )
+    )
+    assert finished == [True, True] and replies.calls == [True]
+
+
+def test_a_fetch_that_hangs_after_the_chime_still_times_out():
+    """Playing the chime must not leave the message's fetch without its cap."""
+    replies = Replies()
+
+    async def fetch(url):
+        if "chime" not in url:
+            await asyncio.sleep(30)
+        return b"\x00\x00" * 100
+
+    async def go():
+        await asyncio.wait_for(em_announce.run(
+            "http://ha/x.flac", fetch=fetch, play=play_nothing,
+            on_finished=replies, timeout=0.05,
+            preannounce_media_id="http://ha/chime.flac"), 2)
+
+    asyncio.run(go())
     assert replies.calls == [False]
 
 
@@ -301,7 +344,7 @@ def test_our_cap_sits_under_has():
     HA's _ANNOUNCEMENT_TIMEOUT_SEC is 5 minutes. Ours must be comfortably
     below it — the point of a cap here is to be the side that gives up first.
     """
-    assert em_announce.ANNOUNCE_TIMEOUT_S < 300
+    assert em_announce.ANNOUNCE_TIMEOUT_S < em_announce.ANNOUNCE_LIMIT_S < 300
 
 
 # ── The wiring, pinned against the source ────────────────────────────────────

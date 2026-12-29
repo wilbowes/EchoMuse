@@ -511,10 +511,9 @@ func (c *Canceller) WriteFar(period []byte) {
 }
 
 // Process runs echo cancellation on one mic buffer: 16kHz mono S16LE, any
-// multiple of the frame (c.frame). The mic ALSA reader does NOT deliver single
-// 512-sample periods — GoTinyAlsa's GetAudioStream reads pcm_get_buffer_size
-// per chunk (PeriodSize × PeriodCount = 2560 frames = 160ms), so the buffer
-// arriving here is 2 default speex frames long. The pre-2026-07-08 version of this
+// multiple of the frame (c.frame). The mic reader does not promise one frame
+// per buffer: it read the whole 160ms ALSA ring at a time until #1238. The
+// pre-2026-07-08 version of this
 // guard required exactly one frame and silently passed everything through —
 // AEC had therefore never processed a single sample on hardware (ring pegged
 // at ringCap, 0dB cancellation at every delay setting, zero underruns to give

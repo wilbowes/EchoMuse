@@ -20,6 +20,8 @@ resolve(config) returns everything em_controller's LED helpers need:
   spin_frame  — fn(pos) -> list of 12 {id,r,g,b} dicts for spinner frame N
 """
 
+import em_turnclock
+
 NUM_LEDS = 12
 
 # The device's own "no controller" orange, at full brightness — allLEDs(255*br,
@@ -202,8 +204,8 @@ def resolve(config: dict) -> dict:
     # TTLs are bounded by what each phase can legitimately take, not by a
     # single generous constant. The old flat 180s meant a controller that
     # died mid-turn left the ring animating for three minutes, which reads
-    # as broken long before it self-clears. Ceilings used: the mic stream's
-    # 20s hard cap for listening, and observed worst-case HA think time of
+    # as broken long before it self-clears. Ceilings used: the longest wait
+    # and mic stream for listening (LISTENING_TTL), and observed worst-case HA think time of
     # 14.7s (2026-07-25, n=57) for the spinner — each with ~2-3x headroom.
     # meter is the exception: response length is unbounded, so its TTL is
     # set per playback from the actual audio duration (see METER_TTL_PAD).
@@ -225,7 +227,7 @@ def resolve(config: dict) -> dict:
         "pattern":   "solid",
         "colors":    [list(c) for c in preset["listening"]],
         "listening": True,
-        "ttlSec":    30,
+        "ttlSec":    em_turnclock.LISTENING_TTL,
     }
     # Playback: the ring throbs with the live speaker level (device-side
     # RMS at the ALSA write). Solid scenes throb the spinner head colour;

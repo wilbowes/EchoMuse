@@ -52,6 +52,26 @@ def fleet_diff(want: dict, fleet: dict) -> dict:
     return {k: (fleet.get(k), v) for k, v in want.items() if fleet.get(k) != v}
 
 
+def locate_model(api, want: dict) -> dict:
+    """`want` with owwModel as THIS controller stores it.
+
+    A custom model's config value is its path, and that depends on where the
+    controller keeps its data: /data in the add-on, /app/data on the rig. The
+    baseline names one, the rig could not resolve it, and Echoes kept whatever
+    copy they already had. So it is matched by file name, and a controller
+    without the file is an error rather than a config that points at nothing.
+    """
+    name = want.get("owwModel") or ""
+    if not name.endswith(".onnx"):
+        return want
+    for m in api("GET", "/api/oww_models")["models"]:
+        if Path(m["path"]).name == Path(name).name:
+            return {**want, "owwModel": m["path"]}
+    sys.exit(f"baseline: this controller has no {Path(name).name}. On the rig, put it "
+             f"in UAT_WAKE_MODELS (default ~/.echomuse-uat/models) and run rig.py up "
+             f"again; elsewhere, upload it in Config, 02 Wake word")
+
+
 class Controller:
     def __init__(self, url: str, token: str, cookie: str | None = None):
         self.url, self.token, self.cookie = url.rstrip("/"), token, cookie
@@ -86,7 +106,7 @@ def check(api, suffixes: list[str] = ()) -> tuple[str, list[str]]:
     resp = api("GET", "/api/global/config")
     fleet = resp.get("config", resp)
     out = [f"fleet {k}: {have!r}, baseline {w!r}"
-           for k, (have, w) in sorted(fleet_diff(want, fleet).items())]
+           for k, (have, w) in sorted(fleet_diff(locate_model(api, want), fleet).items())]
     for dev in _echoes(api, list(suffixes)):
         sections = api("GET", f"/api/devices/{dev}/config")["config_sections"]
         if sections:
@@ -96,7 +116,7 @@ def check(api, suffixes: list[str] = ()) -> tuple[str, list[str]]:
 
 def apply(api, suffixes: list[str] = ()) -> None:
     """Write only what differs: the fleet keys, then clear each Echo's overrides."""
-    want = desired(load())
+    want = locate_model(api, desired(load()))
     resp = api("GET", "/api/global/config")
     fleet = resp.get("config", resp)
     if fleet_diff(want, fleet):

@@ -63,12 +63,13 @@ func MonoMs(t time.Time) int64 { return t.Sub(monoEpoch).Milliseconds() }
 // ─── Message types ────────────────────────────────────────────────────────────
 
 type controlMessage struct {
-	Type      string          `json:"type"`
-	DeviceID  string          `json:"device_id,omitempty"`
-	ClickType int             `json:"clickType,omitempty"`
-	Down      bool            `json:"down,omitempty"`
-	LEDs      json.RawMessage `json:"leds,omitempty"`
-	LockMic   bool            `json:"lock_mic,omitempty"`
+	Type             string          `json:"type"`
+	DeviceID         string          `json:"device_id,omitempty"`
+	ClickType        int             `json:"clickType,omitempty"`
+	Down             bool            `json:"down,omitempty"`
+	LEDs             json.RawMessage `json:"leds,omitempty"`
+	LockMic          bool            `json:"lock_mic,omitempty"`
+	NoSpeechTimeoutS json.RawMessage `json:"no_speech_timeout_s,omitempty"`
 	// Features is the controller's own capability list, sent on the ack.
 	// It is the mirror of the device's `capabilities` in the register
 	// message, and exists for the same reason: negotiate by capability,
@@ -99,7 +100,20 @@ type LEDCallback func(leds []led.Led, listening *bool)
 // LEDAnimCallback receives the raw led_anim spec JSON (the "anim" object);
 // the server package unmarshals it into its own AnimSpec type.
 type LEDAnimCallback func(spec json.RawMessage)
-type MicStartCallback func(lockMic bool)
+type MicStartCallback func(lockMic bool, timeout time.Duration)
+
+// Decode separately so a malformed optional field cannot discard mic_start.
+func (m controlMessage) micTimeout() time.Duration {
+	if !m.LockMic {
+		return 0
+	}
+	var seconds int
+	if json.Unmarshal(m.NoSpeechTimeoutS, &seconds) != nil || seconds < 1 || seconds > 15 {
+		return noSpeechTimeout
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 type MicStopCallback func()
 type StateCallback func()
 type ConfigAppliedCallback func(msg config.ConfigMessage)
@@ -845,7 +859,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 			if c.micStartCallback != nil {
 				var msg controlMessage
 				_ = json.Unmarshal(raw, &msg)
-				c.micStartCallback(msg.LockMic)
+				c.micStartCallback(msg.LockMic, msg.micTimeout())
 			}
 
 		case "mic_stop":
@@ -1383,11 +1397,15 @@ func capabilities() []string {
 	// owwThreshold2) on the same features and names the model that fired on
 	// oww_wake (#112). Without it the dashboard offers no second word (unless
 	// the controller scores the wake word) and says the firmware needs updating.
+	//
+	// "wake_clip": this firmware can send the ~2 s of audio before each of its
+	// own wakes, when wakeClipUpload is on for this Echo (wakeclip.go). Whether
+	// it IS on is listen_state's wakeClips.
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
-		"response_level", "wake_mic", "pairing",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "ble_connect"}
+		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
+		"wake_word_off", "sendspin", "identify_ring", "playback_start", "wake_clip", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}
@@ -1620,8 +1638,11 @@ func (c *ControlClient) SendOwwWake(model string, score, threshold float32, capt
 // stream — the "is it" to oww_local_only's "could it". Sent on every change
 // and after every ack, since the controller keeps no memory of it across a
 // reconnect.
-func (c *ControlClient) SendListenState(state, reason string) error {
-	msg := map[string]interface{}{"type": "listen_state", "state": state}
+// wakeClips says each wake also sends the audio before it (wakeclip.go), which
+// the dashboard must show beside "listening privately".
+func (c *ControlClient) SendListenState(state, reason string, wakeClips bool) error {
+	msg := map[string]interface{}{"type": "listen_state", "state": state,
+		"wakeClips": wakeClips}
 	if reason != "" {
 		msg["reason"] = reason
 	}
@@ -1680,10 +1701,18 @@ const FeatureBleConnect = "ble_connect"
 // deaf.
 const FeatureListenSession = "listen_session"
 
+// FeatureWakeClip is announced by a controller that stores wake clips
+// (frameTypeWakeClip). Without it none are kept or sent.
+const FeatureWakeClip = "wake_clip"
+
 // FeatureOutputChain is announced by a controller that sends this device's
 // audio UNPROCESSED and leaves EQ, bass guard and limiter to the device.
 // Absent, the controller is still processing and the device must not.
 const FeatureOutputChain = "output_chain"
+
+// FeatureOpusTurns is announced by a controller that can decode turn audio
+// sent as Opus (frameTypeOpus). Absent, turns go up as raw PCM.
+const FeatureOpusTurns = "opus_turns"
 
 // SendBleAdverts forwards a batch of BLE advertisements to the controller
 // (bluetooth_proxy path). adverts is marshalled as-is — []bluetooth.Advert,

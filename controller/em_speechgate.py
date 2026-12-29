@@ -38,6 +38,18 @@ Lives on the controller, not the device, so it covers both listening modes,
 every trigger (wake, button, follow-up) and any board built against the wire
 spec. Privacy is unaffected: this runs after the Echo's own gate has opened.
 
+Two ways of scoring, chosen per turn by `scoring_for` (#1293). Whispers sit
+right at the bar of the one the numbers above came from: 23 of 30 passed at
+1 m, against 30 of 30 scored the way Silero is normally run. That way also
+passes more ducked-music residue, so it is used only when the Echo was silent.
+
+A private wake's session starts before the wake word has quite ended, so the
+Echo has the start of a command run on from it. That tail is speech, and opened
+the gate with nobody talking after it: 10 of 44 silent wakes (15LE, 2026-12-26
+and 27, December's music turns), all by the fourth frame. So those frames are
+held like any other but cannot open it (`tail_frames`). The score then takes a
+few frames to fade, so for those the bar is TAIL_THRESHOLD.
+
 Fails open. Without the model the turn streams exactly as before.
 
 `SpeechGate` is pure and tested; `Silero` needs onnxruntime and is not.
@@ -45,7 +57,9 @@ Fails open. Without the model the turn streams exactly as before.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import os
 import threading
 from collections import deque
@@ -69,10 +83,64 @@ MAX_HOLD_S = 8.0
 RELEASE_LEAD_S = 1.2
 FRAME_S = 0.08
 
-# 640 samples (40ms) per model call, two per 80ms frame. The frame's
+# RESIDUE: 640 samples (40ms) per model call, two per 80ms frame. The frame's
 # probability is their mean, which is how openwakeword's wrapper scores and
 # what the thresholds above were measured with.
 CHUNK = 640
+# QUIET: the 512 samples Silero is trained on, the frame scoring as its best
+# chunk. Frames are not a whole number of these, so the rest is carried over.
+QUIET_CHUNK = 512
+RESIDUE, QUIET = "residue", "quiet"
+# Silero misses speech that is quiet in absolute terms. Of 20 whispers at about
+# -45 dBFS in a room at -54 (15LE, 2026-12-26), replaying the recordings opened
+# 14 as they were and 20 with 6 dB added; live, 8 of 10 fresh ones. So a QUIET
+# turn is scored as if its room sat at QUIET_FLOOR_DBFS, against the floor the
+# Echo reports (-54 to -49 that night). Following the room matters: 6 dB in one
+# at -39 opened on its own noise. Only what is scored is raised, never what HA
+# is sent.
+QUIET_FLOOR_DBFS = -45.0
+QUIET_GAIN_MAX_DB = 6.0
+# How long after the Echo last spoke its own sound may still be in the room
+# and in the echo canceller. Generous: a whispered follow-up straight after a
+# reply is judged as it always was.
+SETTLE_S = 2.0
+# Frames of a private wake's turn that cannot open the gate: listen.WakeLead
+# (260ms) in 80ms frames. With 4, none of those 44 opened, and all 60 commands
+# said in one breath with the wake word still did, 24 of them one word ("stop",
+# "next"), half whispered; at 12, three were lost.
+WAKE_TAIL_FRAMES = 4
+# And while the tail's score fades, the next frames need more. Live with the
+# four alone, a silent wake still opened the gate at 0.63 on the fifth frame,
+# where a "stop" said in one breath with the wake word scored 0.98 or more.
+# 0.7 to 0.9, for 3 to 5 frames, all part the recordings the same way.
+TAIL_FADE_FRAMES = 4
+TAIL_THRESHOLD = 0.8
+
+
+def scoring_for(*, playing: bool, since_spoke_s: float | None) -> str:
+    """How to score a turn: QUIET only when the Echo was making no sound.
+    `playing` is music from any source, or a reply still sounding;
+    `since_spoke_s` is None if it has not spoken since it connected."""
+    if playing or (since_spoke_s is not None and since_spoke_s < SETTLE_S):
+        return RESIDUE
+    return QUIET
+
+
+def gain_for(scoring: str, noise_floor: float) -> float:
+    """Linear gain on what Silero hears. `noise_floor` is the room's RMS, 0..1;
+    0 is not measured yet, which gets none."""
+    if scoring != QUIET or noise_floor <= 0:
+        return 1.0
+    db = QUIET_FLOOR_DBFS - 20 * math.log10(noise_floor)
+    return 10 ** (min(max(db, 0.0), QUIET_GAIN_MAX_DB) / 20)
+
+
+def tail_frames(session: int | None) -> int:
+    """Frames at the start of a turn that may be the wake word. `session` is
+    the one the Echo opened on its own wake, a barge-in's included; None is a
+    wake scored here, whose tail is dropped (em_listen.tail_discard), or a
+    button or follow-up, which has none."""
+    return WAKE_TAIL_FRAMES if session is not None else 0
 
 
 class SpeechGate:
@@ -80,8 +148,9 @@ class SpeechGate:
     last RELEASE_LEAD_S of them and everything after."""
 
     def __init__(self, threshold: float = THRESHOLD, max_hold_s: float = MAX_HOLD_S,
-                 release_lead_s: float = RELEASE_LEAD_S):
+                 release_lead_s: float = RELEASE_LEAD_S, skip: int = 0):
         self.threshold = threshold
+        self.skip = skip         # first frames held but never opening it
         self._held: deque[bytes] = deque(maxlen=max(1, int(max_hold_s / FRAME_S)))
         self._lead = max(0, round(release_lead_s / FRAME_S))
         self.trimmed = 0         # held frames not released when it opened
@@ -96,11 +165,15 @@ class SpeechGate:
         self.frames_seen += 1
         if self.open:
             return [frame]
-        self.peak = max(self.peak, prob)
+        early = self.frames_seen <= self.skip
+        fading = self.skip and self.frames_seen <= self.skip + TAIL_FADE_FRAMES
+        bar = max(self.threshold, TAIL_THRESHOLD) if fading else self.threshold
+        if not early:
+            self.peak = max(self.peak, prob)
         if len(self._held) == self._held.maxlen:
             self.dropped += 1
         self._held.append(frame)
-        if prob < self.threshold:
+        if early or prob < bar:
             return []
         self.open = True
         self.opened_at = self.frames_seen - 1
@@ -161,24 +234,52 @@ class Silero:
     """Per-turn Silero state over the shared session. Not thread-safe: one
     turn scores its frames in order, one at a time."""
 
-    def __init__(self, session):
+    def __init__(self, session, scoring: str = RESIDUE, gain: float = 1.0):
         self._sess = session
+        self.scoring = scoring
+        self.gain = gain
+        self._chunk = QUIET_CHUNK if scoring == QUIET else CHUNK
+        self._rest = np.zeros(0, dtype=np.float32)
         self._h = np.zeros((2, 1, 64), dtype=np.float32)
         self._c = np.zeros((2, 1, 64), dtype=np.float32)
         self._sr = np.array(16000, dtype=np.int64)
 
     def prob(self, frame: bytes) -> float:
         x = np.frombuffer(frame, dtype=np.int16).astype(np.float32) / 32767.0
+        if self.gain != 1.0:
+            x = np.clip(x * self.gain, -1.0, 1.0)
+        if self.scoring == QUIET:
+            x = np.concatenate([self._rest, x])
+            self._rest = x[len(x) - len(x) % self._chunk:]
         ps = []
-        for i in range(0, len(x) - CHUNK + 1, CHUNK):
+        for i in range(0, len(x) - self._chunk + 1, self._chunk):
             out, self._h, self._c = self._sess.run(
-                None, {"input": x[None, i:i + CHUNK], "h": self._h,
+                None, {"input": x[None, i:i + self._chunk], "h": self._h,
                        "c": self._c, "sr": self._sr})
             ps.append(float(out[0][0]))
-        return float(np.mean(ps)) if ps else 0.0
+        if not ps:
+            return 0.0
+        return max(ps) if self.scoring == QUIET else float(np.mean(ps))
 
 
-def new_turn() -> Silero | None:
+async def frame_prob(vad: Silero, frame: bytes) -> float:
+    """The Echo's own score where the frame came with one (em_opus), else ours."""
+    speech = getattr(frame, "speech", None)
+    if speech is not None:
+        return speech
+    return await asyncio.get_running_loop().run_in_executor(None, vad.prob, frame)
+
+
+def new_turn(scoring: str = RESIDUE, noise_floor: float = 0.0) -> Silero | None:
     """A scorer for one turn, or None if the model is unavailable."""
     sess = _get_session()
-    return Silero(sess) if sess is not None else None
+    return Silero(sess, scoring, gain_for(scoring, noise_floor)) if sess is not None else None
+
+
+def rms_is_speech(chunk: bytes, noise_floor: float) -> bool:
+    """Whether one S16_LE PCM frame clears 3x the room noise floor (min 0.004)."""
+    samples = np.frombuffer(chunk, dtype=np.int16)
+    if samples.size == 0:
+        return False
+    rms = float(np.sqrt(np.mean((samples.astype(np.float64) / 32768.0) ** 2)))
+    return rms >= max(3.0 * noise_floor, 0.004)

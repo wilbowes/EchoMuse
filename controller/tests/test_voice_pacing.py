@@ -19,8 +19,11 @@ em_controller cannot be imported here (websockets, aiohttp), so the rule is
 tested through em_pacing and the wiring is asserted against the source.
 """
 
+import asyncio
 import re
 from pathlib import Path
+
+import pytest
 
 import _sources
 import em_pacing
@@ -92,19 +95,6 @@ def test_the_lead_stays_under_the_device_buffer():
 
 # ── The wiring ───────────────────────────────────────────────────────────────
 
-def test_the_pacing_wait_is_raced_against_cancel():
-    """
-    A barge-in or mute must land INSIDE the pacing gap. A bare sleep would
-    add pacing latency to the one thing that must never be delayed.
-    """
-    block = _sources.def_source("send_period")
-    block = block[:block.index("sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS")]
-    assert "em_pacing.lead_delay(" in block, "send_period must consult the pacer"
-    assert "cancel_event.wait()" in block, \
-        "the pacing wait must be raced against cancel_event, not a bare sleep"
-    assert "asyncio.sleep(" not in block, "a bare sleep here swallows a barge-in"
-
-
 def test_the_first_period_is_never_paced():
     """
     Nothing may delay the start of playback; the lead builds at full speed
@@ -114,5 +104,157 @@ def test_the_first_period_is_never_paced():
     block = _sources.def_source("send_period")
     block = block[:block.index("sent_seconds += em_wire.SPEAKER_PERIOD_SECONDS")]
     first = block.index("First streamed PCM period")
-    assert block.index("em_pacing.lead_delay(") > first, \
+    assert block.index("self._hold_voice_lead(") > first, \
         "pacing must come after the first-period branch, never before it"
+
+
+# ── Both ways out, driven ────────────────────────────────────────────────────
+#
+# Until 2026-12-27 only the streamed path was paced, and the tests here read
+# its source. A whole clip (an announcement, a reply fetched complete) sent
+# 63 s of audio in 3.9 s and we closed the link on a healthy Echo. So these
+# drive each path against a socket that takes everything at once.
+
+LEAD_S = 0.2
+CLIP_PERIODS = 24                   # ~1.0 s
+
+
+class _Socket:
+    """Takes every frame at once, and remembers when."""
+
+    def __init__(self):
+        self.audio, self.eos, self.order = [], 0, []
+
+    async def send(self, data):
+        import em_wire
+        if data[0] == em_wire.SPEAKER_FRAME_TYPE:
+            self.audio.append(asyncio.get_event_loop().time())
+            self.order.append(data[1])
+        elif data[0] == em_wire.SPEAKER_EOS_TYPE:
+            self.eos += 1
+            self.order.append("eos")
+
+
+@pytest.fixture
+def device(monkeypatch):
+    import _oww_stub
+    _oww_stub.install()
+    import em_device
+    import em_wire
+
+    async def _no_push(_device):
+        pass
+
+    monkeypatch.setattr(em_device, "push_device_state", _no_push)
+    monkeypatch.setattr(em_wire, "VOICE_LEAD_S", LEAD_S)
+    d = em_device.Device("dev1", "10.0.0.1", [], None)
+    d.data_ws = _Socket()
+    yield d
+    _oww_stub.uninstall()
+
+
+async def _whole(device):
+    import em_wire
+    await device.stream_speaker(bytes(CLIP_PERIODS * em_wire.SPEAKER_BYTES))
+
+
+async def _streamed(device):
+    import em_wire
+
+    class _NoEq:
+        def process(self, pcm):
+            return pcm
+
+        def flush(self):
+            return b""
+
+    async def chunks():
+        yield bytes(CLIP_PERIODS * em_wire.SPEAKER_BYTES)
+
+    await device.stream_speaker_chunks(chunks(), _NoEq())
+
+
+@pytest.mark.parametrize("play", [_whole, _streamed])
+def test_the_socket_never_holds_more_than_the_lead(device, play):
+    import em_wire
+    asyncio.run(play(device))
+    sent = device.data_ws.audio
+    assert len(sent) == CLIP_PERIODS and device.data_ws.eos == 1
+    period = em_wire.SPEAKER_PERIOD_SECONDS
+    ahead = max((n + 1) * period - (t - sent[0]) for n, t in enumerate(sent))
+    assert ahead <= LEAD_S + 2 * period, f"{ahead:.2f}s queued ahead of the device"
+
+
+@pytest.mark.parametrize("play", [_whole, _streamed])
+def test_a_cancel_lands_inside_the_pacing_gap(device, play, monkeypatch):
+    """
+    A barge-in or mute must not wait out the gap, and the device still gets
+    its end of stream: without one its flush swallows the next reply.
+    """
+    import em_pacing
+    monkeypatch.setattr(em_pacing, "lead_delay",
+                        lambda sent, elapsed, lead: 30.0 if sent > 0.1 else 0.0)
+
+    async def run():
+        task = asyncio.create_task(play(device))
+        await asyncio.sleep(0.05)
+        device.cancel_event.set()
+        await asyncio.wait_for(task, timeout=2)
+
+    asyncio.run(run())
+    assert len(device.data_ws.audio) < CLIP_PERIODS, "audio went on after the cancel"
+    assert device.data_ws.eos == 1
+
+
+# ── One voice stream at a time ───────────────────────────────────────────────
+
+async def _marked(device, play, mark):
+    """`play`, with every sample byte set to `mark`."""
+    import em_wire
+    pcm = bytes([mark]) * (CLIP_PERIODS * em_wire.SPEAKER_BYTES)
+    if play is _whole:
+        await device.stream_speaker(pcm)
+        return
+
+    class _NoEq:
+        def process(self, chunk):
+            return chunk
+
+        def flush(self):
+            return b""
+
+    async def chunks():
+        yield pcm
+
+    await device.stream_speaker_chunks(chunks(), _NoEq())
+
+
+@pytest.mark.parametrize("first", [_whole, _streamed])
+@pytest.mark.parametrize("second", [_whole, _streamed])
+def test_overlapping_clips_go_out_one_after_the_other(device, first, second):
+    """
+    A second tts.speak, or a reply over an announcement. The Echo has no
+    stream id, so periods of two clips on the plane are played shuffled.
+    """
+    async def run():
+        a = asyncio.create_task(_marked(device, first, 1))
+        await asyncio.sleep(0.1)
+        await asyncio.gather(a, _marked(device, second, 2))
+
+    asyncio.run(run())
+    assert device.data_ws.order == (
+        [1] * CLIP_PERIODS + ["eos"] + [2] * CLIP_PERIODS + ["eos"])
+
+
+def test_a_clip_cancelled_while_it_waits_sends_nothing(device):
+    """Its end of stream would land inside the clip that is playing."""
+    async def run():
+        a = asyncio.create_task(_marked(device, _whole, 1))
+        await asyncio.sleep(0.05)
+        b = asyncio.create_task(_marked(device, _whole, 2))
+        await asyncio.sleep(0.05)
+        b.cancel()
+        await a
+
+    asyncio.run(run())
+    assert device.data_ws.order == [1] * CLIP_PERIODS + ["eos"]

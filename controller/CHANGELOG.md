@@ -1,5 +1,63 @@
 # Changelog
 
+## 2.29.0
+
+An Echo can now wake to two words, and the end of the wake word stops turning up in front of your command. Pair with firmware v2.21.0, which this controller offers, and emOS v0.12.
+
+### Before you update
+
+**No database changes since 2.28.0.** You can go back to 2.28.0 without restoring anything.
+
+**Sendspin now needs Music Assistant 2.10.7 or later.** The Echo now sends only what the current Sendspin spec defines. Music Assistant 2.10.0 to 2.10.6 expects the older forms and can no longer pair with an Echo on firmware v2.21.0 (#1371).
+
+### New
+
+- **A second wake word per Echo.** On an Echo's Config tab under Wake word, tap 2 on a second word's tile. It has its own sensitivity, and both words go to your main Home Assistant assistant. The Activity tab shows which word woke each turn. The same word, or two models that say the same phrase, can't be picked for both, and Home Assistant's wake word picker still shows the first word only. Needs firmware v2.21.0 (#112).
+- **A custom wake word can bring its own sensitivity.** A model trained with a recommended setting uses it until you move the slider (#112).
+- **Festive mode**, off by default, in the Ring section: while the Echo is idle its ring shows a slow chase of dim red and green. Mute, volume and link rings still show over it (#1381).
+
+### Improved
+
+- **The session starts where your wake word ended**, found by the Echo on every wake, instead of a fixed 260 ms before the wake word fired. In testing the end of the wake word stopped turning up in front of the command (#1173), and it should help commands that lost their first word (#987, #1070). A wake word you trained yourself keeps the old timing for now. Needs firmware v2.21.0.
+- **An Echo that can't load its wake word files gets them again straight away** and starts listening without a restart. It used to wait up to 15 minutes and then needed one. The files are also written to flash before they count as installed (#1355).
+- Switching Sendspin off and on no longer loses the Echo from Music Assistant until Music Assistant restarts (#1360).
+- The speaking meter on the ring starts when the reply starts playing on the Echo, rather than on an estimate (#1120).
+- The Echo's log says which settings each config change altered (#1334).
+- The setup wizard names each boot backup for its Echo and refuses to restore another Echo's (#1345). At step 7 it lists only the Echo's console, and a USB claim that fails at steps 1–2 names the adb server left running from the unlock (#1346). It also says "unlocked Echo" in place of amonet-biscuit, and lists the Echo 2nd gen's USB id (#1340).
+
+### Fixed
+
+- **An Echo could stop hearing its wake word for good** after enough microphone read errors, while still showing as listening. It now reopens the microphone. Needs firmware v2.21.0 (#1396).
+- **After the controller restarted or the link dropped mid-turn, a button or follow-up turn could keep streaming** on an Echo set to listen privately. The Echo now stops it. Needs firmware v2.21.0 (#1397).
+- **An Echo with a certificate file it can't read now refuses to connect, rather than connecting without encryption.** Hold the action button for 7 s to pair it again. Needs firmware v2.21.0 (#1399).
+- **A voice turn hung for up to 30 s when Home Assistant cancelled it mid-command**, for example to play an announcement. It now ends straight away (#1390).
+- **An Echo could cut off its own replies** with nobody talking when its wake threshold was at or under the barge-in bar. Needs firmware v2.21.0 (#1281).
+- **SSH couldn't be turned on for an Echo that follows the fleet's Advanced settings**, which every Echo does by default (#1415).
+- **One dashboard tab left open on a sleeping phone could freeze voice turns on every Echo.** A tab that stops reading is now dropped after 2 s (#1392).
+- **Deploy all could put older firmware on an Echo running a newer build**, although the dialog said it would leave it alone. A downgrade now needs to be forced (#1394).
+- **An emOS update could make an untested image the known-good one** if the link dropped between writing it and the restart. It now stays on trial until the Echo restarts into it (#1395).
+- The media player plays only http and https URLs (#1398).
+- The wizard's unlock check couldn't read the boot loader on the recovery that amonet 1 installs, so the check never ran there (#903).
+
+### Known issues
+
+- **On FireOS 5, the Echo can drop off WiFi for about half a minute, or reboot by itself, within a few minutes of EchoMuse starting or after a button press.** It can also leave the mute button's light off while the Echo is still muted. Android crashes because EchoMuse stops its media service. This is not new in this release, and a fix is being tested. Echoes running emOS are not affected.
+- If an Echo loses its link just as it hears the wake word, its ring can stay green for up to 30 s. It is not listening: the microphone closes after 3 s.
+- Two wake words that sound alike can be confused: the Echo wakes once, but the Activity tab may name the other word.
+- With Hey Mycroft, the end of the wake word can still reach speech-to-text in front of the command (#1173).
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+- The emOS update refuses an amonet 1 Echo that boots from slot B (#973).
+- An Echo that restarts and rejoins a playing Sendspin group can fall out of sync until the next track (#856).
+- A speech-to-text engine that detects the end of speech itself (Cloud STT v2, some Wyoming engines) can cut a command off at a pause.
+
+### Checked
+
+UAT on six Echoes (FireOS 5; emOS on three Dot 2nd gens, one of them set up from scratch through the wizard; Dot 3rd gen; Echo 2nd gen), 2026-12-24: pass with findings, 48 dashboard controls and 24 guided steps (22 pass, 2 pass with findings). Report: docs/uat-results/2.29.0.md.
+
+### Thanks
+
+@MikeFez (#1390), @danielhernik (#1281), @forming (#1120), @Seyamalam (#1209, #1364), @breakthestatic (#1376, #1377), and @DaSonOfPoseidon (#1205, #1304, #1372, #1384, #1385, #1387, #1388) for the code checks behind this release.
+
 ## 2.28.0
 
 The Echo Dot 3rd gen joins the setup wizard, barge-in listens on more of the Echo's microphones, and you can sign in through your own identity provider. Pair with firmware v2.20.0 and emOS v0.12, which this controller offers.

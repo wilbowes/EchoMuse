@@ -117,17 +117,31 @@ func newHoldMin(ms, fs float64) *holdMin {
 	return &holdMin{n: n, idx: make([]int, n), val: make([]float64, n)}
 }
 
+// wrap folds an index below 2n back into the ring. A compare, not `%`: the
+// 32-bit ARM build has no divide instruction and the modulo was a runtime
+// call (runtime.udiv) three times per sample.
+func (h *holdMin) wrap(i int) int {
+	if n := len(h.val); i >= n {
+		return i - n
+	}
+	return i
+}
+
 func (h *holdMin) push(v float64) float64 {
-	c := len(h.val)
-	for h.size > 0 && h.val[(h.head+h.size-1)%c] >= v {
+	// The value leaving the window goes before the new one is stored, so at
+	// most n-1 remain and head+size stays inside wrap's range. One leaves
+	// per push at most. The age is a difference because t is 32 bits on an
+	// Echo and wraps after 12.4 hours of unbroken audio.
+	if h.size > 0 && h.t-h.idx[h.head] >= h.n {
+		h.head = h.wrap(h.head + 1)
 		h.size--
 	}
-	h.idx[(h.head+h.size)%c], h.val[(h.head+h.size)%c] = h.t, v
+	for h.size > 0 && h.val[h.wrap(h.head+h.size-1)] >= v {
+		h.size--
+	}
+	at := h.wrap(h.head + h.size)
+	h.idx[at], h.val[at] = h.t, v
 	h.size++
-	for h.idx[h.head] <= h.t-h.n {
-		h.head = (h.head + 1) % c
-		h.size--
-	}
 	h.t++
 	return min(h.val[h.head], 0)
 }

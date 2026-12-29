@@ -37,8 +37,9 @@ jobs:
       # real shell, with busybox as the device has it. Without one the test
       # would skip, so it fails under CI instead — a skipped check of what is
       # written to a boot partition is not a pass.
-      - name: busybox, for the emOS update's device commands
-        run: tools/ci/apt_install.sh busybox
+      # test_opus_turns.py decodes what an Echo sends, and fails without libopus.
+      - name: busybox, for the emOS update's device commands, and libopus
+        run: tools/ci/apt_install.sh busybox libopus0
       - name: Run pytest
         working-directory: controller
         run: python -m pytest tests/ -v --cov --cov-report=term --cov-report=json:coverage.json
@@ -197,6 +198,8 @@ jobs:
           node controller/tests/wifi_ssid.test.mjs
           node controller/tests/wake_sensitivity.test.mjs
           node controller/tests/wake_slots.test.mjs
+          node controller/tests/pickup_preset.test.mjs
+          node controller/tests/config_copy.test.mjs
           node controller/tests/login_lcd.test.mjs
           node controller/tests/oidc_login.test.mjs
           node controller/tests/delete_ha_warning.test.mjs
