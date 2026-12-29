@@ -825,7 +825,11 @@ jack tables and the Android `stop <service>` names.
   0 in 11 min 42 s after. Life time estimate 01/01 before and since 2026-09-06.
   Found from the folder's modification time: the file is always gone again.
   `/sys/block/mmcblk0/stat` field 5 is the count, and reading it writes
-  nothing.
+  nothing. On VVV (FireOS 5) 989 requests in 41 min before, about
+  1,450 an hour, and 190 in 21 min after, 543 an hour, with the sockets folder
+  untouched since the install. The rest is Android's own: `batterystats.bin`,
+  `procstats`, `property`, `timeservice_db`. (VVV also moved from a 12-24 build
+  to this one, so the fall is not all this change's.)
 - The Dot 3's boot reason after a plain `adb reboot` is `wdt_by_pass_pwk`,
   which the dashboard shows as a warning: its normal reboot misread as a
   fault (not fixed).
