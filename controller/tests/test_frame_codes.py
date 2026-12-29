@@ -60,3 +60,10 @@ def test_the_interface_document_lists_the_same_codes():
     up = up[:up.index("\n\n")]
     rows = [int(c, 16) for c in re.findall(r"^\| `(0x[0-9A-Fa-f]+)`", up, re.M)]
     assert sorted(rows) == sorted(UPSTREAM.values())
+
+
+def test_the_interface_document_lists_every_controller_feature():
+    doc = (ROOT / "docs/device-controller-interface.md").read_text()
+    ack = next(line for line in doc.splitlines() if line.startswith("| `ack` |"))
+    listed = ack[ack.index("Current: "):]
+    assert set(re.findall(r"`(\w+)`", listed)) == set(em_wire.CONTROLLER_FEATURES)
