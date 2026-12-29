@@ -349,8 +349,11 @@ var biscuitHardware = &Hardware{
 		{Name: "mtk-kpd", Fallback: "/dev/input/event1"}, // action, mute
 		{Name: "keys", Fallback: "/dev/input/event2"},    // volume
 	},
-	LEDRing:     I2C{Driver: "is31fl3236", Fallback: "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"},
-	RingLED0:    240,
+	LEDRing: I2C{Driver: "is31fl3236", Fallback: "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"},
+	// The LEDs straddle the hours, three to a quarter. Three lit one at a time
+	// on C95 and read off the clock face all give 225 (Wil, 2026-12-24); it
+	// was 240, which put the light 15 degrees off.
+	RingLED0:    225,
 	MuteLEDGPIO: "444",
 	Capture:     PCM{Name: "TLV320AIC3101 Capture", Fallback: &PCMAddr{0, 24}},
 	Playback:    PCM{Name: "TLV320AIC3204 Playback", Fallback: &PCMAddr{0, 23}},
@@ -383,7 +386,7 @@ var biscuitHardware = &Hardware{
 var radarHardware = &Hardware{
 	Keys:       []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
 	LEDRing:    I2C{Driver: "is31fl3236"},
-	RingLED0:   240,
+	RingLED0:   240, // biscuit's old number, not checked on a radar
 	Capture:    PCM{Name: "TLV320AIC3101 Capture"},
 	Playback:   PCM{Name: "TLV320AIC3204 Playback"},
 	Mics:       radarMics,

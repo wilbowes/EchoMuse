@@ -376,9 +376,9 @@ func (s *Server) LEDModeSystem() { s.SetLEDMode(ledModeSystem) }
 func (s *Server) LEDModeDirection() { s.SetLEDMode(ledModeDirection) }
 
 // ringLEDFor is the LED nearest angleDeg on a 12-LED ring whose LED 0 sits at
-// led0 degrees, both clockwise from 12 o'clock. Biscuit's LEDs sit on the
-// hours (240); the Dot 3's straddle them (195), so 6 o'clock lands halfway and
-// takes the LED clockwise of it: directionLift lights both.
+// led0 degrees, both clockwise from 12 o'clock. On both Dots the LEDs straddle
+// the hours (225 and 195), so 6 o'clock lands halfway and takes the LED
+// clockwise of it: directionLift lights both.
 func ringLEDFor(angleDeg, led0 float64) int {
 	i := int(math.Floor((angleDeg-led0)/30+0.5)) % 12
 	if i < 0 {
@@ -390,8 +390,8 @@ func ringLEDFor(angleDeg, led0 float64) int {
 // directionLift is how much each LED brightens to point at angleDeg: the LED
 // there strongly and its neighbours softly, or, for a direction nearer the gap
 // between two LEDs than either, those two alike and nothing else. One bright
-// LED is up to 15 degrees off, which on the Dot 3 was every button: a talker at
-// 6 o'clock got the LED past it (Wil, 2026-12-29).
+// LED is up to 15 degrees off, which on both Dots is every hour: a talker at 6
+// o'clock got the LED past it (41C8, Wil, 2026-12-29).
 func directionLift(angleDeg, led0 float64) (lift [12]int) {
 	near := ringLEDFor(angleDeg, led0)
 	// How far past that LED's centre, -15 to 15.

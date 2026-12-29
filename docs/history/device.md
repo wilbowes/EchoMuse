@@ -144,8 +144,8 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
     to the volume-up side (2026-11-28 captures): 93 of 93 bursts within 30
     degrees of it. Its loopback is its own PCM, bit-exact zero when idle (3 x
     120s), so playback comes from there (`PlayedWithin`, held 500ms).
-    Its LEDs also straddle the buttons, so one bright LED was always 15 degrees
-    off: a direction between two LEDs now lights both alike, on every board
+    The LEDs of both Dots straddle the hours, so one bright LED was 15 degrees
+    off at every button: a direction between two LEDs now lights both alike, on every board
     (`directionLift`, Wil's idea).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
@@ -792,8 +792,10 @@ above the rest). Its TDM is 4ch S32_LE at 16kHz on two tlv320aic3101, and:
   fitted.
 
 - **`RingLED0`** is the angle of the ring's LED 0 in the microphones' frame:
-  240 on biscuit, 195 on the donut, whose LEDs straddle the hours, LED 0 the
-  first clockwise past 6 o'clock (`ringLEDFor`).
+  225 on biscuit, 195 on the donut (`ringLEDFor`). Both rings straddle the
+  hours. Biscuit had 240 until 2026-12-29, 15 degrees off: LEDs 7, 10 and 2
+  lit on C95 read as 75, 165 and 285 degrees (Wil, 2026-12-24). Radar still
+  has 240, unchecked.
 
 - The idme `miccal.0-3` values are not applied: read as Q30 they are within
   0.3dB of each other, and stock's config names a Q14 default, so the format
