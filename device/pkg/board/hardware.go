@@ -216,7 +216,8 @@ type MicArray struct {
 	Centre int
 	// RadiusMm is the edge microphones' distance from the centre, which the
 	// ring's pointer turns into arrival times (beamformer/pointer.go). It
-	// needs a loopback in the frame too, to know when the Echo is playing.
+	// needs a loopback too, in the frame or as its own PCM, to know when the
+	// Echo is playing.
 	// 0: not measured on this board, and the ring shows the microphone in
 	// use instead.
 	RadiusMm float64
@@ -318,8 +319,12 @@ var donutMics = MicArray{
 	Perimeter: []Mic{
 		{Ch: 1, Angle: 90}, {Ch: 2, Angle: 180}, {Ch: 3, Angle: 270}, {Ch: 0, Angle: 0},
 	},
-	Centre:  -1,
-	EchoRef: -1,
+	Centre: -1,
+	// 65mm between opposite microphones (Wil, 2026-11-04). Until this was
+	// stated the ring showed the microphone Lock picked: 41C8, 2026-12-29,
+	// talker at 6 o'clock, it chose 9 on 7 wakes of 8, then 3 on the next two.
+	RadiusMm: 32.5,
+	EchoRef:  -1,
 	// The speaker sits under these mics: during a reply 41C8's raw capture
 	// peaked at -10dBFS, so at the default 6dB of headroom 1-2.5% of samples
 	// clipped and the canceller left the echo only 7.5dB down; at 12dB none

@@ -147,6 +147,8 @@ type Beamformer struct {
 	// point is where the ring points (pointer.go), nil on a board whose
 	// array has not been measured: there it shows the locked microphone.
 	point *pointer
+	// playing is NotePlaying's last word.
+	playing bool
 }
 
 // New creates a Beamformer for a board's microphone array.
@@ -469,7 +471,7 @@ func (b *Beamformer) analysePeriod(period []byte) {
 	// burst then has to beat the echo's ratio, not just its level.
 	if b.lockedChannel < 0 {
 		if b.point != nil {
-			b.point.store(b.chanBuf, b.playbackIn(period))
+			b.point.store(b.chanBuf, b.playing || b.playbackIn(period))
 		}
 		b.historyIdx = (b.historyIdx + 1) % historyPeriods
 		if b.historyCount < historyPeriods {
@@ -481,6 +483,11 @@ func (b *Beamformer) analysePeriod(period []byte) {
 		b.baselineReady++
 	}
 }
+
+// NotePlaying says whether the Echo is playing during the audio about to be
+// given to Process, for a board whose loopback is not in the frame (the Dot
+// 3). Called by the goroutine that calls Process.
+func (b *Beamformer) NotePlaying(playing bool) { b.playing = playing }
 
 // playbackIn reports whether the loopback channel carries playback anywhere
 // in a period; false on a board with none in the frame.

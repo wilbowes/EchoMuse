@@ -136,7 +136,14 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
     eye, not measured against marked positions.
   - The microphone `Lock` picks is unchanged. Picking it by arrival time
     instead gave no clear gain in transcripts (60 commands, offline).
-  - Owed: radar and donut (`RadiusMm` 0 keeps the old behaviour).
+  - Owed: radar (`RadiusMm` 0 keeps the old behaviour).
+  - **2026-12-29, the Dot 3 too.** 41C8, talker at 6 o'clock in a quiet lounge:
+    `Lock` picked the 9 o'clock microphone on 7 wakes of 8, then the 3 o'clock
+    one on the next two. Its array is 65mm between opposite microphones (Wil,
+    2026-11-04). The Go code on 16 minutes of film sound from one speaker close
+    to the volume-up side (2026-11-28 captures): 93 of 93 bursts within 30
+    degrees of it. Its loopback is its own PCM, bit-exact zero when idle (3 x
+    120s), so playback comes from there (`PlayedWithin`, held 500ms).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
 
