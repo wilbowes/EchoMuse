@@ -164,6 +164,22 @@ func (g *Gate) Recent(crossAt time.Time) []byte {
 	return out
 }
 
+// Before copies the ringed audio of the last `span` up to and including the
+// frame captured at crossAt. Bounded by time as well as by the ring: frames
+// stop while the microphone is muted, so the ring's oldest can be from before
+// a mute that ended a moment ago.
+func (g *Gate) Before(crossAt time.Time, span time.Duration) []byte {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []byte
+	for _, f := range g.frames {
+		if !f.at.After(crossAt) && crossAt.Sub(f.at) < span {
+			out = append(out, f.pcm...)
+		}
+	}
+	return out
+}
+
 // OpenLead starts a session for a wake whose last frame was captured at
 // crossAt. The session begins `lead` before that frame's end, where the wake
 // word ended (wakeend) or WakeLead without templates, so a command run on from

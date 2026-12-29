@@ -55,6 +55,9 @@ type Device struct {
 	// turn, so a privately listening Echo sends nothing; the button still
 	// works. Not stored: the controller pushes it on every connect.
 	WakeWordEnabled bool
+	// WakeClipUpload also sends the ~2 s before each wake, for finding out
+	// what set it off. Off unless this Echo's own setting turns it on.
+	WakeClipUpload bool
 	// DuckDb is how far MUSIC is attenuated while a voice turn plays over
 	// it, in dB (negative = quieter). Config rather than a constant because
 	// it is a taste parameter that needs iterating in a real room, the same
@@ -303,6 +306,9 @@ func (d *Device) Apply(msg ConfigMessage) {
 	if msg.WakeWordEnabled != nil {
 		d.WakeWordEnabled = *msg.WakeWordEnabled
 	}
+	if msg.WakeClipUpload != nil {
+		d.WakeClipUpload = *msg.WakeClipUpload
+	}
 	if msg.BargeInThreshold > 0 {
 		d.BargeInThreshold = msg.BargeInThreshold
 	}
@@ -500,6 +506,7 @@ func (d *Device) Snapshot() ConfigMessage {
 	// mutex-guarded struct.
 	bargeInEnabled := d.BargeInEnabled
 	wakeWordEnabled := d.WakeWordEnabled
+	wakeClipUpload := d.WakeClipUpload
 	owwModel2 := d.OwwModel2
 	agcEnabled := true
 	if d.AgcEnabled != nil {
@@ -536,6 +543,7 @@ func (d *Device) Snapshot() ConfigMessage {
 		BargeInThreshold:    d.BargeInThreshold,
 		ResponseLevel:       d.ResponseLevel,
 		WakeWordEnabled:     &wakeWordEnabled,
+		WakeClipUpload:      &wakeClipUpload,
 		StartupVolume:       d.StartupVolume,
 		VolumeButtonSound:   &volumeButtonSound,
 		AdcDigitalGain:      &adcDigitalGain,
@@ -616,7 +624,9 @@ type ConfigMessage struct {
 	SSHAuthorizedKeys *string `json:"sshAuthorizedKeys,omitempty"`
 	BargeInEnabled    *bool   `json:"bargeInEnabled,omitempty"`
 	// A pointer because false ("No wake word") is the value that matters.
-	WakeWordEnabled     *bool    `json:"wakeWordEnabled,omitempty"`
+	WakeWordEnabled *bool `json:"wakeWordEnabled,omitempty"`
+	// A pointer because false must turn it off again.
+	WakeClipUpload      *bool    `json:"wakeClipUpload,omitempty"`
 	BargeInThreshold    float64  `json:"bargeInThreshold,omitempty"`
 	DuckDb              *float64 `json:"duckDb,omitempty"`
 	ResponseLevel       string   `json:"responseLevel,omitempty"`

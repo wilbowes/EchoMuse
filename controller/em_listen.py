@@ -100,6 +100,9 @@ class ListenView:
     state:   str
     streams: bool | None
     reason:  str = ""
+    # Each wake also sends the ~2 s before it (em_wake_clip), as the Echo
+    # reports it. Only ever true while listening privately.
+    clips:   bool = False
 
     @property
     def private(self) -> bool:
@@ -108,7 +111,7 @@ class ListenView:
 
 
 def resolve(configured: str, capabilities, reported: str | None,
-            reported_reason: str = "") -> ListenView:
+            reported_reason: str = "", reported_clips: bool = False) -> ListenView:
     """
     The state in force for one Echo.
 
@@ -136,7 +139,7 @@ def resolve(configured: str, capabilities, reported: str | None,
         return ListenView(STATE_LEGACY, True,
                           "update the firmware for private listening")
     if reported == "local":
-        return ListenView(STATE_LOCAL, False)
+        return ListenView(STATE_LOCAL, False, clips=reported_clips)
     if reported == "degraded":
         return ListenView(STATE_DEGRADED, False,
                           reported_reason or "cannot run its wake word — button only")

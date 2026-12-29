@@ -240,7 +240,7 @@ class Controller:
 ECHO_CAPS = ["mic", "speaker", "leds", "led_anim", "buttons", "oww_shadow",
              "oww_trigger", "button_hold", "audio_mix", "oww_local_only",
              "output_chain", "wake_cue", "volume_cue", "response_level",
-             "wake_word_off"]
+             "wake_word_off", "wake_clip"]
 
 
 @dataclass

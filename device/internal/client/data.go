@@ -85,6 +85,10 @@ const (
 	// against a controller announcing opus_turns; the always-on wake stream
 	// is never encoded, because the controller scores it.
 	frameTypeOpus = byte(0x09)
+	// frameTypeWakeClip is one frame of a wake clip (wakeclip.go):
+	// [0x0B][session u32 BE][seq u16 BE][flags][PCM]. Sent only to a
+	// controller announcing FeatureWakeClip, with wakeClipUpload on.
+	frameTypeWakeClip = byte(0x0B)
 )
 
 // Listen states, reported to the controller as listen_state. See
@@ -273,6 +277,8 @@ type DataClient struct {
 	// listenGate decides what of the wake stream may leave the device when
 	// listenState is ListenLocal. Always present; idle in the other states.
 	listenGate *listen.Gate
+	// wakeClip is the audio before the last wake, when clips are on.
+	wakeClip wakeClip
 	// wakeEnd finds where this wake's wake word ended, so the session starts
 	// there instead of the fixed listen.WakeLead; nil without templates for
 	// the model. Swapped by SetWakeEnd from the config goroutine.
@@ -605,6 +611,7 @@ func (d *DataClient) SetListenState(state string) bool {
 	}
 	if old == ListenLocal {
 		d.endListen(d.listenGate.CloseAny(listen.ReasonStopped))
+		d.wakeClip.drop()
 	}
 	log.Printf("[listen] state %s -> %s", old, state)
 	return true
@@ -673,8 +680,14 @@ func (d *DataClient) OpenListen(crossAt time.Time, word int) (session uint32, ok
 			how += fmt.Sprintf(", match cost %.3f", cost)
 		}
 	}
+	// Taken before the session empties the ring.
+	var clip []byte
+	if d.wakeClip.enabled() {
+		clip = d.listenGate.Before(crossAt, listen.DefaultRing)
+	}
 	session, ok = d.listenGate.OpenLead(crossAt, time.Now(), lead)
 	if ok {
+		d.wakeClip.offer(session, clip)
 		log.Printf("[listen] session %d starts %dms before the crossing frame's end (%s)", session, lead.Milliseconds(), how)
 	}
 	return session, ok
@@ -735,6 +748,9 @@ func (d *DataClient) CloseListen(session uint32) bool { return d.listenGate.Clos
 
 // CloseAnyListen ends whatever session is open, reporting it.
 func (d *DataClient) CloseAnyListen(r listen.Reason) {
+	// Muted, link lost or stopped: a waiting wake clip goes with it, session
+	// open or not.
+	d.wakeClip.drop()
 	d.endListen(d.listenGate.CloseAny(r))
 }
 
@@ -752,6 +768,9 @@ func (d *DataClient) endListen(e *listen.End) {
 		return
 	}
 	log.Printf("[listen] session %d closed on the device: %s", e.Session, e.Reason)
+	if e.Reason == listen.ReasonAckTimeout {
+		d.wakeClip.drop() // the controller never took this wake
+	}
 	if d.onListenEnd != nil {
 		d.onListenEnd(*e)
 	}
@@ -1699,6 +1718,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 						d.noteStream(chunk)
 					}
 					d.routeWakeFrame(state, chunk, at, sendFrame, sendListenFrame)
+					d.sendWakeClip(state, writeFrame)
 				}
 				continue
 			}

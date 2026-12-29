@@ -1117,6 +1117,10 @@ it still asks GitHub when you press it.
   above. Playing, downloading, labeling and deleting them is admin-only.
   Labeling a clip additionally copies it into a permanent archive on disk,
   organised by label — still never uploaded, still admin-only to reach.
+  An Echo that detects its own wake word has a separate switch on its own
+  page, **Save wake clips** (off by default): after each wake it also sends the
+  controller the 2 seconds before it, which on a false wake is whatever the
+  room was saying. Those clips are kept and reviewed the same way.
 - **Device serials, WiFi credentials, network names and your fleet's
   configuration.** These live only in the controller's database.
 - **Support bundles** are built only when you ask for one, and sharing the
