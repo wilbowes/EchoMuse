@@ -15,10 +15,11 @@ what you meant and writes the spoken reply.
 
 ## What you need
 
-- **An unlocked Echo Dot 2nd gen or Echo 2nd gen.** Unlocking isn't part of
+- **An unlocked Echo:** an Echo Dot 2nd gen, an Echo 2nd gen, or an Echo Dot
+  3rd gen with the model number D9N29T on its base. Unlocking isn't part of
   this guide, and EchoMuse doesn't do it. [firebreak](https://github.com/bboe/firebreak)
-  does, and bboe, who wrote it, helps with it in `#support-device-unlocking`
-  on the [Discord](https://discord.gg/vAPHMDvREG). **You unlock at your own
+  does, and bboe, who wrote it, helps with it in
+  [#support-device-unlocking](https://discord.gg/vAPHMDvREG) on our Discord. **You unlock at your own
   risk.** Come back here once the unlock has finished. Either firebreak
   target (`unlock`, its default, or `unlock fireos5`) works with this guide.
   Note which one you used: it decides which button gets you out of trouble
@@ -87,8 +88,8 @@ Home Assistant renamed add-ons to **Apps**. If your version still says
    `192.0.2.10`, and select **Save**. Echoes living on a different VLAN
    from Home Assistant don't change this; that's Stage 3.
 
-   The other options can stay as they are. **Device approval policy** is
-   `strict`, which means every new Echo waits for you to approve it.
+   The other options can stay as they are. Every new Echo waits for you to
+   approve it.
 
 5. On the **Info** tab, turn on **Start on boot** and **Show in sidebar**,
    then select **Start**.
@@ -433,26 +434,33 @@ picker, wait for the ring to settle, and select the button again. After the
 first press it reads **Connect Console** and only opens the picker; it
 doesn't restart the Echo a second time.
 
-> **Only two ring patterns need you:** the ring goes **red and stops**, or
-> **one segment keeps orbiting a full blue ring for more than a minute**.
+> **Two red lights at the bottom of the ring are normal here.** The two
+> pulsing blue segments turn red when emOS has been waiting for WiFi for two
+> minutes. Nothing is broken, even though the wizard says red means a boot
+> stage failed. Don't restore anything: carry on to step 8.
+>
+> **Only two ring patterns need you:** **one red light partway round the
+> ring, not moving**, or **one segment that keeps orbiting a full blue ring
+> for more than a minute**.
 > Anything else means emOS is still starting, so leave it alone. That
-> includes **solid amber**: the Echo is putting back its own last good
-> version and restarts by itself. Unplugging it while it's amber is the one
-> way to make that worse. Don't keep unplugging and replugging an Echo that
+> includes **solid amber**: the Echo has put back its own last good version
+> and is about to restart by itself. It does that while the ring is still
+> blue, and unplugging it partway through is the one way to make things
+> worse. Don't keep unplugging and replugging an Echo that
 > won't start either; doing that repeatedly is what turns an Echo you can
 > fix over the cable into one that needs its case opened.
 >
 > For either of those two patterns, put the original software back.
 >
-> **On an Echo 2nd gen**, leave it plugged in and ask on our
-> [Discord](https://discord.gg/Bb5GfuV7Sa) before doing anything: the steps
-> below are for the Echo Dot.
+> **On an Echo 2nd gen or an Echo Dot 3rd gen**, leave it plugged in and ask
+> on our [Discord](https://discord.gg/Bb5GfuV7Sa) before doing anything: the
+> steps below are only for the Echo Dot 2nd gen.
 >
 > 1. If the wizard still says "Working on this step…" (the line near the
 >    top of the wizard's right-hand panel), select **Cancel step** just
 >    below it. The step then shows a **Restore escrowed boot image** panel,
 >    with **This step failed** below it.
-> 2. Unplug the Echo Dot. Hold **+** (volume up) if step 3's transcript said
+> 2. Unplug the Echo Dot 2nd gen. Hold **+** (volume up) if step 3's transcript said
 >    **amonet 2**, or **mute** if it said **amonet 1**, and plug the cable
 >    back in while still holding it. (If you don't know which, firebreak's
 >    default `unlock` gives amonet 2 and `unlock fireos5` gives amonet 1.)
@@ -686,6 +694,10 @@ transcripts, recordings, network names and account names;
 
 ## Where next
 
+- [Talk to your Echo](talking.md): asking, interrupting, timers and
+  announcements. A good page to share with everyone at home.
+- [The ring and the buttons](ring-and-buttons.md): what each light means.
+- [Music and speakers](music.md): playing music in one room or several.
 - [Echo Device Card](device-card.md): what every tab and reading on an Echo's card means.
 - [Fixing common problems](fixing-problems.md): step-by-step fixes, from missed wakes to replacing your router.
 - [Configuration](configuration.md): every dashboard setting, including the
@@ -695,4 +707,3 @@ transcripts, recordings, network names and account names;
 - [FAQ](faq.md): Home Assistant entities, muting, music and more.
 - [The voice pipeline](voice-pipeline.md): what happens between the wake
   word and the answer, and what to tune when it mishears.
-- [LED ring states](led-ring-states.md): what every ring colour means.

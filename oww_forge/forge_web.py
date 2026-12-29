@@ -269,6 +269,7 @@ def _wakewords_state() -> list:
             "model_built": model.exists(),
             "model_size_kb": round(model.stat().st_size / 1e3) if model.exists() else None,
             "model_mtime": model.stat().st_mtime if model.exists() else None,
+            "tflite_built": (forge.MODELS / f"{name}.tflite").exists(),
             "progress": progress,
         })
     return words
@@ -709,11 +710,17 @@ async def api_test(request):
 
 async def api_delete(request):
     name = request.match_info["name"]
+    try:  # before anything is removed: a decoded %2F can put "../" in name
+        sidecars = [forge.model_path(name, ext) for ext in forge.MODEL_SIDECARS]
+    except ValueError:
+        raise web.HTTPBadRequest(text="not a wake word name")
     _require_wakeword(name)
     if _job and _job.poll() is None and name in _job.label:
         raise web.HTTPConflict(text="a job for this wake word is running")
     shutil.rmtree(forge.WAKEWORDS / name, ignore_errors=True)
     (forge.MODELS / f"{name}.onnx").unlink(missing_ok=True)
+    for path in sidecars:
+        path.unlink(missing_ok=True)
     return web.json_response({"ok": True})
 
 
@@ -730,13 +737,28 @@ async def api_rename(request):
     return web.json_response({"ok": True, "name": new})
 
 
-async def api_model_download(request):
+def _model_file(request, ext: str):
     name = request.match_info["name"]
-    path = forge.MODELS / f"{name}.onnx"
-    if not path.exists():
+    try:
+        path = forge.model_path(name, ext)
+    except ValueError:
+        raise web.HTTPNotFound()
+    if not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={
-        "Content-Disposition": f'attachment; filename="{name}.onnx"'})
+        "Content-Disposition": f'attachment; filename="{name}{ext}"'})
+
+
+async def api_model_download(request):
+    return _model_file(request, ".onnx")
+
+
+async def api_tflite_download(request):
+    return _model_file(request, ".tflite")
+
+
+async def api_tflite_json_download(request):
+    return _model_file(request, ".json")
 
 
 async def index(request):
@@ -766,6 +788,8 @@ def make_app() -> web.Application:
     app.router.add_delete("/api/wakewords/{name}", api_delete)
     app.router.add_post("/api/wakewords/{name}/rename", api_rename)
     app.router.add_get("/api/models/{name}.onnx", api_model_download)
+    app.router.add_get("/api/models/{name}.tflite", api_tflite_download)
+    app.router.add_get("/api/models/{name}.json", api_tflite_json_download)
     return app
 
 

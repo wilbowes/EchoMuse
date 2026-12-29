@@ -223,9 +223,9 @@ loud it actually is. If you have an automation with a volume threshold in
 it, check that threshold.
 
 The physical buttons step 1dB per press across the audible range, 35
-presses from barely audible to full, rather than spending presses near the
-bottom of a scale where nothing is audible — silencing the device is the mute
-button's job. The cyan ring spans that same range in 36 states, three
+presses from barely audible to full. They don't go all the way to silent; to do
+that, set the volume to 0% in Home Assistant. The mute button is for the
+microphones and doesn't silence the speaker. The cyan ring spans that same range in 36 states, three
 brightnesses for each of its 12 lights, so every press moves it by one.
 
 Home Assistant's percentage covers the same range: 0% is silent, 1% is the
@@ -340,6 +340,16 @@ silent. That means the Echo waits to hear back from the controller first,
 one network round trip. Needs firmware that announces `wake_cue`; on older
 firmware the toggle is disabled and says so.
 
+### Follow-up listening time
+How long you have to start answering when Home Assistant asks you a question,
+from 1 to 15 seconds (default 5). It only covers the wait: once you start
+talking, you have up to 20 seconds. A longer time keeps the microphone open
+longer when nobody answers. The wake word and the action button always wait
+5 seconds.
+
+On older firmware the Echo always waits 5 seconds while it listens for the
+wake word itself, so the setting is disabled and says so.
+
 ### Sensitivity (Precise ↔ Eager)
 The confidence bar the recogniser must clear.
 
@@ -433,8 +443,11 @@ detection** set to **On the controller**. The controller keeps a short
 in-memory audio buffer and saves a clip when its score reaches **Minimum
 sample score**, plus every actual wake trigger. In the developer diagnostic
 mode (shown as **Diagnostic (streams)**) it also saves crossings reported by
-the Echo. A clip includes audio before and
-after the score peak; it does not continuously write room audio to disk.
+the Echo. A clip starts about 3 seconds before the score that opened it. A
+trigger clip then keeps about 0.5 seconds after the crossing, so it can be
+replayed through the model. That half second can include the start of the
+command spoken after the wake word. Capture writes only these bounded clips;
+it does not continuously write room audio to disk.
 
 Review clips in the device's Activity panel. Label each as **Wake word**,
 **Not wake word**, or **Unsure**. This makes a reviewable set of positive and
@@ -638,10 +651,6 @@ default. It never shows for volume zero (which is how Home Assistant mutes),
 for a repeat of the current level, or when the level is restored at start-up.
 Older firmware cannot do this, and shows the switch disabled.
 
-The arc and Home Assistant's slider do not agree about what "half" is: 50%
-from Home Assistant lights about a quarter of the ring. That is
-[#783](https://github.com/wilbowes/EchoMuse/issues/783).
-
 ### How a turn ends
 The ring tells you *why* a conversation stopped, using rhythm rather than
 colour (red, orange and cyan already mean mute, no-controller and volume):
@@ -649,6 +658,10 @@ colour (red, orange and cyan already mean mute, no-controller and volume):
 - **One slow throb** — the device was listening and heard nothing.
 - **A few quick blinks** — something went wrong (Home Assistant errored, or
   no speech came back).
+- **All lit for about a second, then dark**: your assistant finished and had
+  nothing to say.
+- **Two orange pulses**: the Echo heard you, but Home Assistant isn't connected
+  to it.
 - **Ring simply goes out** — normal end, or you cancelled it yourself.
 
 The ring also now clears when the audio *actually* finishes, rather than
@@ -926,8 +939,6 @@ These are set once, on the server, and need a controller restart to change:
 |---|---|
 | `SERVER_IP` | The controller computer's LAN IP — what devices are told to connect to. Leave it empty to detect it from this host; the controller refuses to start rather than advertise an address it had to guess at, and warns if the detected one looks like a container bridge. mDNS is advertised on this address's interface only, so Home Assistant has to be on the same network to discover the Echoes; if the address is not one of this host's, the controller says so in its log and advertises on every interface. |
 | `DB_PATH` | Where the database is kept. The device certificates and recordings are stored beside it. The published image defaults to `/app/data/echomuse.db`, the folder the compose files mount, so it survives an update with or without a `.env`. Bare-metal installs should set it. |
-| `OWW_MODEL` / `OWW_THRESHOLD` | Startup defaults for wake word/sensitivity — the dashboard values override these. |
-| `DEVICE_APPROVAL` | `strict` (you approve every new device — recommended) or `auto`. |
 | `SERVER_TLS_PORT` | Encrypted device link (wss) port — default 8770, `0` disables. Don't set `0` once Echoes are paired: an Echo holding credentials will not fall back to the plain link. Devices switch to it automatically once they hold credentials: from the wizard, from approving a new device, or from pairing (hold the Echo's action button 7 s, or 5 s on firmware before v2.19.0, then **Approve pairing**). |
 | `REQUIRE_DEVICE_TLS` | Set to `1` **only after every device shows "wss (TLS)"** on its Status tab — from then on the controller rejects unencrypted or tokenless device connections. |
 | `EM_EXTRA_CA_CERT` | Path to a PEM CA certificate to trust — needed if Home Assistant, or a media server you stream from, is served over HTTPS with your own internal certificate authority. See below. |
@@ -1106,6 +1117,10 @@ it still asks GitHub when you press it.
   above. Playing, downloading, labeling and deleting them is admin-only.
   Labeling a clip additionally copies it into a permanent archive on disk,
   organised by label — still never uploaded, still admin-only to reach.
+  An Echo that detects its own wake word has a separate switch on its own
+  page, **Save wake clips** (off by default): after each wake it also sends the
+  controller the 2 seconds before it, which on a false wake is whatever the
+  room was saying. Those clips are kept and reviewed the same way.
 - **Device serials, WiFi credentials, network names and your fleet's
   configuration.** These live only in the controller's database.
 - **Support bundles** are built only when you ask for one, and sharing the

@@ -37,20 +37,24 @@ OPTION_ENV_VARS = {
     "mdns_name": "MDNS_NAME",
     "esphome_project_version": "ESPHOME_PROJECT_VERSION",
     "esphome_port_base": "EM_ESPHOME_PORT_BASE",
-    "oww_model": "OWW_MODEL",
-    "oww_threshold": "OWW_THRESHOLD",
     "require_device_tls": "REQUIRE_DEVICE_TLS",
-    "device_approval": "DEVICE_APPROVAL",
     "debug": "DEBUG",
     "log_levels": "LOG_LEVELS",
     "extra_ca_cert": "EM_EXTRA_CA_CERT",
     "tts_wait_timeout": "EM_TTS_WAIT_TIMEOUT",
 }
 
+# Options removed on 2026-12-25 because they did nothing: the database always
+# holds these three, and the dashboard is where they are set. An install that
+# saved them may still pass them, and that is not drift.
+RETIRED_OPTIONS = {"oww_model", "oww_threshold", "device_approval"}
+
 if OPTIONS_PATH.is_file():
     options = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
 
     for key, value in options.items():
+        if key in RETIRED_OPTIONS:
+            continue
         env_key = OPTION_ENV_VARS.get(key)
         if env_key is None:
             # Warn rather than exit: the add-on failing to boot over one

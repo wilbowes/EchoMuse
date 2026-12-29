@@ -32,14 +32,19 @@ import numpy as np
 
 log = logging.getLogger("echomuse.announce")
 
-# Whole-announcement cap: fetch plus playback. Sized to sit well under HA's
-# _ANNOUNCEMENT_TIMEOUT_SEC (5 minutes) so WE are the side that gives up and
-# replies, rather than leaving HA holding _is_announcing.
+# How long we wait for anything other than playback, the fetch above all.
+ANNOUNCE_TIMEOUT_S = 120.0
+
+# The cap on the whole announcement, playback included: just under HA's
+# _ANNOUNCEMENT_TIMEOUT_SEC (5 minutes), so WE are the side that gives up and
+# replies, rather than leaving HA holding _is_announcing. Playback had the 120s
+# above until 2026-12-28, which was harmless while a clip was written to the
+# socket at once; paced (#1453), it cut a 150s clip at 124s.
 #
 # The layer below is already bounded (audio_duration * 2 + 10s in
 # em_playback.run_post_turn_playback), which is what the layer below always
 # looks like.
-ANNOUNCE_TIMEOUT_S = 120.0
+ANNOUNCE_LIMIT_S = 290.0
 
 
 # How much quiet a message ends on when the Echo listens straight after it.
@@ -123,6 +128,7 @@ async def run(
     on_finished: Callable[[bool], None],
     log_name: str = "",
     timeout: float = ANNOUNCE_TIMEOUT_S,
+    limit: float = ANNOUNCE_LIMIT_S,
     preannounce_media_id: str = "",
     tail: Optional[Callable[[bytes], bytes]] = None,
 ) -> bool:
@@ -145,24 +151,41 @@ async def run(
 
     **A preannounce failure is not an announcement failure.** The chime is a
     cue for the message; a missing cue is worth a log line, not a swallowed
-    announcement, and `ok` reports the MESSAGE. Both share one timeout budget
-    so a wedged chime cannot extend the whole thing past it.
+    announcement, and `ok` reports the MESSAGE. Both share one `limit`, so a
+    wedged chime cannot extend the whole thing past it.
+
+    `timeout` bounds each stretch without audio in hand; while something plays
+    only `limit` applies, because playback takes as long as the clip does.
 
     `tail` reshapes the end of the MESSAGE before it plays, and is passed when
     the Echo will listen straight after (`set_trailing_quiet`). The chime is
     left as it is: nothing waits on its last note.
     """
     ok = False
+    loop = asyncio.get_running_loop()
+    end = loop.time() + limit
     try:
         if not media_id:
             log.warning(f"[{log_name}] AnnounceRequest with no media_id")
         else:
-            ok = await asyncio.wait_for(
-                _preannounce_then_play(
-                    media_id, preannounce_media_id, fetch, play, log_name, tail),
-                timeout)
+            async with asyncio.timeout(min(timeout, limit)) as cap:
+                timed = None
+                if play is not None:
+                    speak = play
+
+                    async def timed(pcm: bytes):
+                        cap.reschedule(end)
+                        try:
+                            return await speak(pcm)
+                        finally:
+                            if not cap.expired():
+                                cap.reschedule(min(loop.time() + timeout, end))
+
+                ok = await _preannounce_then_play(
+                    media_id, preannounce_media_id, fetch, timed, log_name, tail)
     except (asyncio.TimeoutError, TimeoutError):
-        log.error(f"[{log_name}] Announce timed out after {timeout}s")
+        log.error(f"[{log_name}] Announce timed out after "
+                  f"{loop.time() - end + limit:.0f}s")
     except Exception as e:
         log.error(f"[{log_name}] Announce fetch/play error: {e}")
     finally:

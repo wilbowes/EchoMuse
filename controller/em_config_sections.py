@@ -33,7 +33,7 @@ SECTIONS: dict[str, dict] = {
         "keys": [
             "owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs",
             "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs",
-            "owwOnDevice", "wakeSound", "wakeSoundLevel",
+            "owwOnDevice", "wakeSound", "wakeSoundLevel", "followUpTimeoutS",
             "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep",
         ],
     },
@@ -105,8 +105,11 @@ FLEET_KEYS: frozenset[str] = frozenset({"controllerEndpoints"})
 # name and never inherited from the fleet, whatever the fleet holds. SSH is
 # remote root on one Echo, so a fleet value must never be able to turn it on
 # everywhere. Written only by POST /api/devices/{id}/ssh; a device without
-# its own value gets DEVICE_KEY_DEFAULTS, which is off.
-DEVICE_KEY_DEFAULTS: dict = {"sshEnabled": False, "sshAuthorizedKeys": ""}
+# its own value gets DEVICE_KEY_DEFAULTS, which is off. wakeClipUpload sends
+# audio from before each wake, so it too is one Echo's, by name
+# (POST /api/devices/{id}/wake_clip).
+DEVICE_KEY_DEFAULTS: dict = {"sshEnabled": False, "sshAuthorizedKeys": "",
+                             "wakeClipUpload": False}
 DEVICE_KEYS: frozenset[str] = frozenset(DEVICE_KEY_DEFAULTS)
 
 SECTION_IDS: tuple[str, ...] = tuple(SECTIONS)

@@ -90,7 +90,7 @@ Last full pass: 2026-11-22.
 | EQ that follows the volume | `stocksound.go` | loudness compensation (Fletcher & Munson 1933; hi-fi loudness controls) | old | — |
 | Ducking with a gain ramp | `bindings/speaker/mix.go` | broadcast voice-over ducking | old | — |
 | Wake and volume cues: tones with raised-cosine edges | `cue` | trivial | old | — |
-| Opus decode | `device/internal/opus` | RFC 6716 (2012), BSD | recent | — |
+| Opus, both ways | `device/internal/opus` | RFC 6716 (2012), BSD | recent | — |
 
 ## Turn stage (in flight: `feat/turn-segment`)
 

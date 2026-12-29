@@ -19,6 +19,9 @@ python3 rig.py detach <serial> && python3 rig.py down
   fleet. `up` applies it, `run_controls.py` refuses to start without it, and
   the report records its hash. `baseline.py --check|--apply` does the same for
   any controller.
+- **The baseline's wake word is a custom model**, so the rig needs the file:
+  put it in `~/.echomuse-uat/models` (or `UAT_WAKE_MODELS`) and `up` installs
+  it. Without it `up` stops and says so.
 - **Isolated.** The controller runs on a Docker bridge network, so its mDNS
   never reaches other Echoes; the attached Echo reaches it through an endpoint
   file with `mdns: false`. `detach` restores the Echo's own credentials and

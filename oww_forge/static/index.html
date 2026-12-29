@@ -851,7 +851,11 @@ function pageUse(w) {
         ${step('3', '', 'Click <b>+ Custom model</b> and choose the file you downloaded.')}
         ${step('4', '', `Select it, then say “${esc(w.phrases[w.phrases.length - 1])}” to an Echo.`,
           'If it misses you, go to Improve, add recordings, retrain, and upload the new file the same way.')}
-      </ol>`,
+      </ol>
+      ${w.tflite_built ? `<h3>Other assistants</h3>
+      <p class="hint">For an assistant that loads openWakeWord models as TFLite, such as Linux Voice Assistant: download both files and put them together in its custom openWakeWord folder.</p>
+      <div class="row"><a class="em-pill" href="/api/models/${enc(w.name)}.tflite" download>Download ${esc(w.name)}.tflite</a>
+        <a class="em-pill" href="/api/models/${enc(w.name)}.json" download>Download ${esc(w.name)}.json</a></div>` : ''}`,
     foot: `<a class="em-pill" href="${href('w', w.name, 'try')}">Back</a><span class="sp"></span>`});
 }
 

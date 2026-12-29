@@ -20,6 +20,7 @@ import importlib.util
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 MODELS_SUBDIR = "oww_models"
@@ -174,10 +175,20 @@ def resources_dir() -> Path | None:
     return d if d.is_dir() else None
 
 
+_import_lock = threading.Lock()
+
+
 def model_class():
     """openwakeword's Model, imported on first use. Call it only from the
     executor threads that build a model: the import costs ~120 MB and ~2 s,
     and a controller whose Echoes all detect their own wake word never
-    builds one."""
-    from openwakeword.model import Model
+    builds one.
+
+    One thread imports, the rest wait. The model submodule finishes loading
+    before the package around it, so a second thread could be handed Model and
+    build one while the package still lacked what Model calls. Two Echoes
+    building their first model together crashed one wake listener that way (UAT
+    2026-12-24)."""
+    with _import_lock:
+        from openwakeword.model import Model
     return Model

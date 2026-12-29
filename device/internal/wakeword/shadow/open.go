@@ -142,17 +142,48 @@ func Open(owwModel, owwModel2 string, threshold float32,
 // it.
 const EmbeddingStreamFile = "embedding_stream.onnx"
 
-// StreamFileSig identifies the streaming model file as it is now: empty when
-// absent, otherwise its size and modification time. The caller rebuilds the
-// scorer when this changes, which is how a model installed while the device
-// is running comes into use without a restart. A file that fails its
-// self-check keeps its signature, so it is tried once and not on every push.
-func StreamFileSig() string {
-	st, err := os.Stat(filepath.Join(Dir(), EmbeddingStreamFile))
-	if err != nil || st.IsDir() {
-		return ""
+// Built identifies what a scorer was built from: the wake words, and the
+// files they were read from as size and modification time ("" when absent).
+// Take it with CurrentFiles BEFORE Open, so a file replaced while Open runs
+// still reads as changed at the next config push.
+type Built struct {
+	Model, Model2           string
+	Classifier, Classifier2 string
+	// Stream is the streaming embedding (#893): the controller installs it
+	// after connect. One that fails its self-check keeps its signature, so it
+	// is tried once and not on every push.
+	Stream string
+}
+
+// CurrentFiles is Built for these wake words with the files as they are now.
+// The same word twice is one word, as in Open, so it has no second file.
+func CurrentFiles(model, model2 string) Built {
+	b := Built{Model: model, Model2: model2,
+		Stream: ort.FileSig(filepath.Join(Dir(), EmbeddingStreamFile))}
+	sig := func(stem string) string {
+		if stem == "" {
+			return ""
+		}
+		return ort.FileSig(filepath.Join(Dir(), stem+".onnx"))
 	}
-	return fmt.Sprintf("%d@%d", st.Size(), st.ModTime().UnixNano())
+	stem, stem2 := ModelStem(model), ModelStem(model2)
+	b.Classifier = sig(stem)
+	if stem2 != stem {
+		b.Classifier2 = sig(stem2)
+	}
+	return b
+}
+
+// Stale reports whether a running scorer built from b must be rebuilt to
+// score what now describes. A classifier replaced under its own name counts:
+// a re-trained model reuses its name, and so does one re-sent with wake-end
+// templates stamped in (#1444). A classifier that has gone missing does not:
+// the running scorer still works and a rebuild would only fail, and the file
+// that replaces it will differ from b.
+func (b Built) Stale(now Built) bool {
+	replaced := func(old, cur string) bool { return cur != "" && cur != old }
+	return b.Model != now.Model || b.Model2 != now.Model2 || b.Stream != now.Stream ||
+		replaced(b.Classifier, now.Classifier) || replaced(b.Classifier2, now.Classifier2)
 }
 
 func fileExists(p string) bool {

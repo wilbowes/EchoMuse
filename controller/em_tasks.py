@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 log = logging.getLogger("echomuse.tasks")
 
@@ -58,3 +59,40 @@ def log_exception(task: asyncio.Task) -> None:
     exc = task.exception()
     if exc is not None:
         log.error(f"Unhandled exception in background task {task.get_name()}: {exc}", exc_info=exc)
+
+
+async def wait_queue_or_event(
+    queue: asyncio.Queue[Any],
+    event: asyncio.Event,
+    timeout: float,
+) -> tuple[bool, Any]:
+    """Race `queue.get()` against `event.wait()`, up to `timeout` seconds.
+
+    Returns (True, item) when `queue` produced an item, or (False, None) when
+    `event` fired first or `timeout` elapsed. Cancels both helper tasks in a
+    `finally` so cancelling the caller (e.g. a stream timeout firing) never
+    leaks a Queue.get() or Event.wait() waiter.
+    """
+    get_task = asyncio.ensure_future(queue.get())
+    vad_task = asyncio.ensure_future(event.wait())
+    try:
+        done, _ = await asyncio.wait(
+            (get_task, vad_task),
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        # Belt-and-braces: if this coroutine itself gets cancelled
+        # while parked in the wait above (e.g. the 20s hard-cap
+        # asyncio.timeout_at in run_esphome_voice_turn firing), the
+        # CancelledError propagates straight through asyncio.wait()
+        # without touching get_task/vad_task — they're independent
+        # tasks, not sub-awaits, so nothing cancels them for us.
+        # Cancelling both unconditionally here (a no-op if already
+        # done) prevents that from leaking a Queue.get() waiter and
+        # an Event.wait() waiter on every turn that hits the cap.
+        get_task.cancel()
+        vad_task.cancel()
+    if get_task not in done:
+        return False, None
+    return True, get_task.result()

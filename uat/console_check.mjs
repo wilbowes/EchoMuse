@@ -310,6 +310,34 @@ await checkSave("one Echo's config", {
   },
 });
 
+// SSH is one Echo's own setting, so it must work while its section follows the
+// fleet, which is every Echo's default. The panel once sat inside the part of
+// the section that is locked then, and nothing could click it. Playwright
+// refuses a click that something else would receive, which is the check. The
+// Echo here is not connected, so the page is told it can run SSH.
+const SSH_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG6Uo7lhFNVb4c3wJ4yWJl3c3H4ox0QkYjpZrR4P9aN7 uat';
+await page.unroute('**/api/global/config');
+await page.route('**/api/devices', async route => {
+  const res = await route.fetch();
+  await route.fulfill({
+    response: res, json: (await res.json()).map(d => ({ ...d, sshCapable: true })),
+  });
+});
+try {
+  await openDashboard();
+  await openDevice();
+  await openTab('device', 'config');
+  const ssh = page.getByRole('switch', { name: 'SSH', exact: true });
+  await ssh.click({ timeout: 5_000 });
+  await page.getByPlaceholder(/^ssh-ed25519/).fill(SSH_KEY);
+  await clickSave('Save SSH', `/api/devices/${SERIAL}/ssh`);
+  await ssh.click({ timeout: 5_000 });
+  await clickSave('Save SSH', `/api/devices/${SERIAL}/ssh`);
+  saved.push('SSH on an Echo that follows the fleet');
+} catch (e) {
+  problems.push(`save SSH: ${e.message}`);
+}
+
 await browser.close();
 
 if (problems.length) {
