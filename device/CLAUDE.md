@@ -65,6 +65,9 @@ raw frame (the board's MicArray: biscuit 9ch S24_3LE, Dot 3 4ch S32_LE) → beam
   reopened (Wil, 2026-10-14), judged on wake word and commands at normal voice
   in household noise; only noisy-room captures can rank beams, and until they
   do the selector stays.
+  The ring's pointer is separate (`pointer.go`): arrival times over the 3.5s
+  before the lock, less the room before the wake. Boards with a measured
+  `RadiusMm` only (biscuit); no pointer over playback or on a button turn.
 - **AEC** (`internal/aec/`, vendored SpeexDSP-1.2.1), whole mic path incl. the
   wake stream; **on by default** (`aecEnabled`, since #144, 2026-08-13: barge-in needs it).
   - **Its FFT is pffft** (`src/pffft/`, byte-identical by `vendor.sh`,
@@ -209,7 +212,7 @@ beam, scoring and session. They bind new work in `internal/aec`, `echoref`,
 | `internal/bindings/als/` | Ambient light by name, TSL2540 (i2c `als_lux`) or TSL2584 (IIO `illuminance0_input`) per batch, tried in order (`board.LightSensors`), never a loose `tsl` match. **Never read `calibrated_lux`** (kernel corruption; test-guarded); `illuminance0_input` only with an idme `alscal` `ams_0_0` baseline, else `unsafe`. Never `unbind` it (hangs). **Poll 5s, not 1s** (dark reads flood ram_console, the only crash log). `Lux()` is nil, never 0. `Report()` → `ambient_light_status`, whole bus enumerated before matching |
 | `internal/bindings/jack/` | `/sys/class/switch/h2w`, polled; `Watch` dispatches its STARTING state too (a boot has no edge) |
 | `internal/outchain/` | EQ → bass guard → limiter on the mix at the ALSA write, bit-exact to `testdata/gen_vectors.py`. Inactive until the ack carries `output_chain` (never runs twice). No `%` per sample: 32-bit ARM Go has no divide |
-| `internal/opus/` | libopus 1.5.2 decoder, vendored byte-identical by `vendor.sh` (sha256-pinned); one wrapper `.c` per source, NEON files `_arm.c`. Fixed point |
+| `internal/opus/` | libopus 1.5.2, vendored byte-identical by `vendor.sh` (sha256-pinned); one wrapper `.c` per source, NEON files `_arm.c`. Fixed point. The encoder (`encoder.go`) is for turn audio, `internal/client/turnopus.go`; `turnscore.go` scores each frame before it, with `em_speechgate`'s two ways and constants |
 | `internal/sendspin/` | Sendspin player (#89): pull scheduler (`SetMusicSource`), consulted only while `0x04` is empty. **Sends only the spec's forms: MA 2.10.7+ (aiosendspin 10.x on); 9.1.1 unsupported since 2026-12-13** (§6.4 of `docs/audio-states.md`); `tools/sendspin_interop/run.sh` runs 14.0.0 and 10.2.1 by default as STRICT servers and fails on any "non-compliant client" — re-run it before trusting an MA upgrade. **The audio chunk header is always the spec's 13 bytes; never guess its length from the payload** (#1377: the old Opus guess read `send_ahead`'s top byte and broke every chunk sent ≥16.78s ahead; `scenario_opus_far_ahead` covers it). Asks for stereo Opus, then mono FLAC, and decodes to mono; the Opus decoder is reset on `stream/clear` and closed with its stream. `internal/firewall` opens 8928 before `Start` and closes it on every stop (emOS drops inbound). `OutputClock` gates readings over 3ms off prediction |
 | `internal/wifi/` | WiFi change with rollback; reload is `svc wifi disable/enable` ONLY. **SSIDs are 0–32 BYTES** (`ssid.go`): `ssid_hex`, byte compare, quoted or hex. Never in a shell command |
 | `internal/wifisetup/` | New WiFi from a phone for an Echo that lost its own (Improv over BLE; frames in `internal/improv/`, GATT server in `bluetooth/attserver.go`). Offered for 10 min when the action button is held 7 s and no controller answers (the pairing hold; on a network it asks to pair too). **The controller, not the network, is the test**: an Echo sent to the wrong network must be able to leave it, only on an Echo that once had one, **never unasked**; a second, short press then lets the phone in. `wifi.Join` keeps what it joined without a controller, unlike `wifi.Change`. Takes the Bluetooth chip from the proxy (`bleOwner`). Check with `tools/ble_probe/improv_bumble.py` |
@@ -249,7 +252,7 @@ in `pkg/board/hardware.go`, found once by `board.Resolve`, opened via
 - **Donut** (4ch S32_LE, no centre mic): **`Loopback` (`DL1_AWB_Record`) must be
   open AND delivering before the mics open**, or the TAS2770 loses its clock
   until reboot; the binding waits for audio, retries 4s, and a stated loopback
-  the kernel lacks means NO mics. `MicMutes` = ADC_A, ADC_B. `RingLED0` 240
+  the kernel lacks means NO mics. `MicMutes` = ADC_A, ADC_B. `RingLED0` 225
   biscuit / 195 donut (`ringLEDFor`). idme `miccal` not applied. The loopback
   is the AEC reference once `echoref` locks. Bluetooth is `btmtksdio.ko`,
   loaded by emOS init after the WiFi modules; its `read()` returns 0 when
@@ -278,7 +281,7 @@ before the crossing, without templates) until `listen_close` or a device limit. 
   Templates are an ONNX `metadata_props` entry (`echomuse.wakeend.v1`, base64
   `.wakeend`) in the classifier: the forge stamps its models, the controller
   stamps stock ones (`em_wakeend`). Reloaded when the classifier file changes
-  (`classifierSig`). Judge changes by Whisper's clean-start window, never by
+  (`shadow.Built`). Judge changes by Whisper's clean-start window, never by
   distance to a marked end; `testdata/wakeend_ref.py` is the reference.
 - A crossing inside an open session is words — `Gate.Open` refuses.
 - **`mic_stop` ends only a lock_mic turn**, never local listening or a session

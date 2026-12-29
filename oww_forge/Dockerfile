@@ -157,7 +157,7 @@ RUN python -m venv /opt/tflite \
     && /opt/tflite/bin/pip install --no-cache-dir "$tf==2.22.0" onnx==1.17.0 onnxruntime==1.23.2 \
     && /opt/tflite/bin/python -c "import tensorflow as tf, onnx, onnxruntime; print('tflite venv: tensorflow', tf.__version__)"
 
-COPY forge.py model_metadata.py wakeend_templates.py google_tts.py forge_web.py forge_progress.py piper_voices.py tflite_export.py config.template.yml /opt/forge/
+COPY forge.py model_metadata.py wakeend_templates.py google_tts.py forge_web.py forge_progress.py piper_voices.py tflite_export.py training.template.yml /opt/forge/
 COPY static/ /opt/forge/static/
 
 WORKDIR /data

@@ -100,6 +100,9 @@ class ListenView:
     state:   str
     streams: bool | None
     reason:  str = ""
+    # Each wake also sends the ~2 s before it (em_wake_clip), as the Echo
+    # reports it. Only ever true while listening privately.
+    clips:   bool = False
 
     @property
     def private(self) -> bool:
@@ -108,7 +111,7 @@ class ListenView:
 
 
 def resolve(configured: str, capabilities, reported: str | None,
-            reported_reason: str = "") -> ListenView:
+            reported_reason: str = "", reported_clips: bool = False) -> ListenView:
     """
     The state in force for one Echo.
 
@@ -136,7 +139,7 @@ def resolve(configured: str, capabilities, reported: str | None,
         return ListenView(STATE_LEGACY, True,
                           "update the firmware for private listening")
     if reported == "local":
-        return ListenView(STATE_LOCAL, False)
+        return ListenView(STATE_LOCAL, False, clips=reported_clips)
     if reported == "degraded":
         return ListenView(STATE_DEGRADED, False,
                           reported_reason or "cannot run its wake word — button only")
@@ -364,10 +367,28 @@ class Frame(bytes):
     queues is unchanged.
     """
 
-    def __new__(cls, data: bytes, arrived: float, captured: float | None = None):
+    arrived: float
+    captured: float
+    speech: float | None    # the Echo's own score, or None
+
+    def __new__(cls, data: bytes, arrived: float, captured: float | None = None,
+                speech: float | None = None):
         f = super().__new__(cls, data)
         f.arrived = arrived
         f.captured = arrived if captured is None else captured
+        f.speech = speech
+        return f
+
+
+class Scored(bytes):
+    """Session audio with the Echo's own speech score, for em_speechgate. Audio
+    that came as Opus is not scored here: quiet whispers do not survive it."""
+
+    speech: float | None
+
+    def __new__(cls, data: bytes, speech: float | None):
+        f = super().__new__(cls, data)
+        f.speech = speech
         return f
 
 

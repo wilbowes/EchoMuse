@@ -3315,3 +3315,25 @@ def test_every_emos_panel_button_runs_its_own_step_by_id():
             assert a.strip() == f"_E.{m.group(1)}", (
                 f"a button in the {m.group(1)} panel runs runStep({a}); it must "
                 f"run its own step, by id")
+
+
+def test_only_the_add_on_manifests_look_like_add_ons():
+    """
+    Home Assistant's Supervisor clones this repository and reads every
+    `**/config.*` ending .yaml, .yml or .json as an add-on manifest, at any
+    depth, skipping only paths with a dot-directory or `rootfs` in them
+    (supervisor/store/data.py, _find_app_configs). The forge's training
+    template was named config.template.yml, and each store refresh logged an
+    error about it (#1446).
+    """
+    import subprocess
+    root = CONTROLLER.parent
+    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True,
+                             capture_output=True, text=True).stdout.split("\0")
+    found = {p for p in map(Path, filter(None, tracked))
+             if fnmatch.fnmatchcase(p.name, "config.*")
+             and p.suffix in (".yaml", ".yml", ".json")
+             and not any(part.startswith(".") or part == "rootfs" for part in p.parts)}
+    assert found == {Path("controller/config.yaml"), Path("controller-ea/config.yaml")}, (
+        "Home Assistant would read these as add-on manifests: "
+        f"{sorted(map(str, found))}")

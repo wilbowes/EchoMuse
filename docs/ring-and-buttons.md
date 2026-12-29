@@ -45,7 +45,8 @@ ones change.
 Green covers a whole request, from the wake word to the end of the reply:
 
 - **Solid green**: the Echo is listening, so speak now. One part of the ring may
-  be brighter, to show the direction it's hearing you from.
+  be brighter, to show the direction it's hearing you from. If no part is, the
+  Echo couldn't tell, but it still heard you.
 - **A green light running round**: it's working on your request.
 - **Green that moves with the voice**: it's replying, or speaking an
   announcement.
