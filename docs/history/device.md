@@ -816,6 +816,16 @@ jack tables and the Android `stop <service>` names.
 - **The Dot 3's eMMC cannot report wear.** H4G2a is eMMC 4.5 (EXT_CSD_REV 6);
   the life-time bytes 267-269 arrived in 5.0 and read 00 00 00, the spec's
   "not defined". "Not reported by this part" is the right answer.
+- **2026-12-29: the stats tick wrote to the eMMC through wpa_cli.** Android
+  5.1's wpa_cli (`/system/bin`, so FireOS 5 and the 64-bit emOS image) binds
+  its client socket to a file in `/data/misc/wifi/sockets`, made and deleted
+  on every call. C95: 60,000 write requests, 640 MB, in 5.3 days; 035T on the
+  32-bit image, whose own `/sbin/wpa_cli` uses `/tmp`: 223. On the same C95,
+  96 requests in 11 min 48 s before `wifi.Status` asked the supplicant itself,
+  0 in 11 min 42 s after. Life time estimate 01/01 before and since 2026-09-06.
+  Found from the folder's modification time: the file is always gone again.
+  `/sys/block/mmcblk0/stat` field 5 is the count, and reading it writes
+  nothing.
 - The Dot 3's boot reason after a plain `adb reboot` is `wdt_by_pass_pwk`,
   which the dashboard shows as a warning: its normal reboot misread as a
   fault (not fixed).
