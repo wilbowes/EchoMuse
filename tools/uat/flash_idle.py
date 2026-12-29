@@ -33,8 +33,9 @@ import time
 LIMIT_PER_HOUR = {"emos": 20}
 MIN_MINUTES = 20   # shorter, and one renewal is over the limit
 
-READ = ('echo "FLASH $(cat /proc/sys/kernel/random/boot_id)'
-        ' $(cut -d. -f1 /proc/uptime) $(cat /sys/block/mmcblk0/stat)"')
+# Nothing but the shell and cat: FireOS 5's toolbox has no cut or head.
+READ = ('read u rest < /proc/uptime; echo "FLASH $(cat /proc/sys/kernel/random/boot_id)'
+        ' ${u%%.*} $(cat /sys/block/mmcblk0/stat)"')
 
 
 def parse(out: str) -> dict:
@@ -68,8 +69,8 @@ def verdict(before: dict, after: dict, base: str) -> dict:
 def changed(echo, minutes: float) -> list[str]:
     """Files and folders under /data that changed during the run. After the
     last reading: listing a folder can itself write its access time."""
-    out = echo.run(f"find /data -xdev -mmin -{int(minutes) + 1} 2>/dev/null | head -n 40", timeout=60)
-    return sorted({l.strip() for l in out.splitlines() if l.startswith("/data")})
+    out = echo.run(f"find /data -xdev -mmin -{int(minutes) + 1} 2>/dev/null", timeout=60)
+    return sorted({l.strip() for l in out.splitlines() if l.startswith("/data")})[:40]
 
 
 def check(echoes: dict, minutes: float, sleep=time.sleep, say=print) -> dict:
