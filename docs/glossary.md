@@ -158,6 +158,14 @@ The part of Home Assistant that turns the reply into a voice.
 To let an Echo run something other than Amazon's software. You do this before
 installing EchoMuse, with a separate tool called firebreak.
 
+#### Version number
+
+The year, the month and a count: 2027.1.0 is the January 2027 release, and
+2027.1.1 is the first fix to it. A version ending in `-ea` and a number is Early
+Access. The EchoMuse app, the firmware and emOS each keep their number until
+they change, so the three can differ. Versions before 2027 look like 2.29.0. The
+numbers look like Home Assistant's, but the two aren't linked.
+
 #### Wake word
 
 The phrase that makes an Echo start listening, such as "Hey Jarvis".
