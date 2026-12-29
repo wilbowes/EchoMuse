@@ -186,7 +186,7 @@ def test_rename_refuses_a_traversing_old_name_before_moving_anything(models, tmp
     assert (ww / "w" / "config.yml").exists()
 
 
-def test_web_refuses_an_encoded_slash_in_a_model_name(models, monkeypatch):
+def test_web_refuses_an_encoded_slash_in_a_name_on_every_route(models, monkeypatch):
     aiohttp_test = pytest.importorskip("aiohttp.test_utils")
     import asyncio
     import forge_web
@@ -197,11 +197,14 @@ def test_web_refuses_an_encoded_slash_in_a_model_name(models, monkeypatch):
         client = aiohttp_test.TestClient(aiohttp_test.TestServer(forge_web.make_app()))
         await client.start_server()
         try:
-            got = (await client.get("/api/models/..%2Fsecret.json")).status
-            deleted = (await client.delete("/api/wakewords/..%2Fx")).status
+            return {f"{m} {p}": (await client.request(m, p)).status
+                    for m, p in ROUTES}
         finally:
             await client.close()
-        return got, deleted
 
-    got, deleted = asyncio.run(run())
-    assert got == 404 and deleted == 400 and outside.exists()
+    ROUTES = [("GET", f"/api/models/..%2Fsecret{e}") for e in (".onnx", ".tflite", ".json")] + [
+        ("DELETE", "/api/wakewords/..%2Fx"), ("PATCH", "/api/wakewords/..%2Fx")] + [
+        ("POST", f"/api/wakewords/..%2Fx/{a}")
+        for a in ("build", "google-tts", "piper-voices", "test", "samples", "rename")]
+    got = asyncio.run(run())
+    assert {r: s for r, s in got.items() if s != 400} == {} and outside.exists()
