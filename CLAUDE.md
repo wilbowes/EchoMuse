@@ -187,7 +187,9 @@ tested on a new database and on ones the released code built
 `controller/tools/make_db_fixture.py`): replaying old migrations seeds today's
 defaults, so it is neither. **Before any EA or GA tag, run
 `tools/uat/rig.py up` on the image being tagged**: it applies the baseline,
-which is a fleet save on a new database (`run_controls.py` needs an Echo).
+which is a fleet save on a new database (`run_controls.py` needs an Echo),
+**and `tools/uat/flash_idle.py` on an idle Echo of each base**: a fault that
+only writes flash shows in no other check.
 
 **UAT gates GA, not EA**: full run (`tools/uat`, `docs/uat-results/<GA>.md`)
 on FireOS 5, emOS 32-bit and emOS 64-bit; a point release gets targeted
