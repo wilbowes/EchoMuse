@@ -207,8 +207,7 @@ jobs:
       # too, by digest. #496.
       - name: CPU baseline (kvm64)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
+          tools/ci/apt_install.sh qemu-user-static
           controller/tools/cpu_baseline_check.sh \
             ghcr.io/${{ github.repository_owner }}/echomuse-controller@${{ steps.merge.outputs.digest }}
 
