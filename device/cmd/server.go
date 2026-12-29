@@ -1058,24 +1058,20 @@ func netDeltas() (tx, rx, txErr, txDrop, rxCrc uint64) {
 	return
 }
 
-// linkInfoCache holds the last wpa_cli result and when it was taken.
+// linkInfoCache holds the supplicant's last answer and when it was taken.
 var linkInfoCache struct {
 	speed, freq int
 	bssid       string
 	at          time.Time
 }
 
-// linkInfoInterval — how often the wpa_cli subprocess is actually run.
-// Unlike everything else in collectStats this costs a process spawn, and
-// PHY rate / band / AP change on the scale of minutes, not seconds. Cached
-// values are reused between refreshes so every stats message still carries
-// the fields.
+// linkInfoInterval — how often wpa_supplicant is asked. PHY rate, band and AP
+// change on the scale of minutes, not seconds. Cached values are reused between
+// refreshes so every stats message still carries the fields.
 const linkInfoInterval = 2 * time.Minute
 
 // linkInfo returns negotiated PHY rate (Mbps), frequency (MHz) and BSSID.
 //
-// Requires the -p control-socket path: plain `wpa_cli -i wlan0` answers
-// UNKNOWN COMMAND on FireOS because the default socket dir doesn't exist.
 // Returns zero values if wpa_supplicant isn't reachable — the fields are
 // omitempty, so the controller sees them absent rather than wrong.
 func linkInfo() (speed, freq int, bssid string) {
@@ -1084,33 +1080,26 @@ func linkInfo() (speed, freq int, bssid string) {
 	}
 	linkInfoCache.at = time.Now()
 
-	out, err := exec.Command("wpa_cli", "-p", "/data/misc/wifi/sockets",
-		"-i", "wlan0", "signal_poll").Output()
-	if err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-			if !ok {
-				continue
-			}
-			n, convErr := strconv.Atoi(v)
-			if convErr != nil {
-				continue
-			}
-			switch k {
-			case "LINKSPEED":
-				linkInfoCache.speed = n
-			case "FREQUENCY":
-				linkInfoCache.freq = n
-			}
+	for _, line := range strings.Split(wifi.SignalPoll(), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "LINKSPEED":
+			linkInfoCache.speed = n
+		case "FREQUENCY":
+			linkInfoCache.freq = n
 		}
 	}
-	if out, err := exec.Command("wpa_cli", "-p", "/data/misc/wifi/sockets",
-		"-i", "wlan0", "status").Output(); err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "bssid="); ok {
-				linkInfoCache.bssid = v
-				break
-			}
+	for _, line := range strings.Split(wifi.Status(), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "bssid="); ok {
+			linkInfoCache.bssid = v
+			break
 		}
 	}
 	return linkInfoCache.speed, linkInfoCache.freq, linkInfoCache.bssid
