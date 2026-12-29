@@ -2,9 +2,9 @@
 Every frame code an Echo sends on /data means one thing.
 
 Two branches written apart both took 0x09, for wake clips and for Opus turn
-audio, and merged without a conflict in the table that documents them: with
-both on, the controller would have read a person's command as a wake clip
-(2026-12-29). The firmware, the controller and the interface document are
+audio, and merged without a conflict in the table that documents them: the
+controller unpacks Opus first, so it would have taken every wake clip for
+speech (2026-12-29). The firmware, the controller and the interface document are
 compared here, so a code is claimed in all three or not at all.
 """
 import re

@@ -50,7 +50,7 @@ def test_a_whole_clip_becomes_one_sample_with_its_wake():
     (clip(start=1), {}),                         # its start is missing
     (clip()[:10] + clip()[11:], {}),             # a frame lost in the middle
     (clip()[:-1], {}),                           # never finished
-    ([b"\x09\x00"], {}),                         # shorter than its header
+    ([b"\x0b\x00"], {}),                         # shorter than its header
 ])
 def test_nothing_else_is_stored(frames, kw):
     assert run(frames, **kw)[1] == []
