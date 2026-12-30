@@ -18,7 +18,7 @@ const minCode = 24
 // deploy. The controller carries the one it expects (em_relay.RELAY_VERSION;
 // controller/tests/test_relay_routes.py holds them equal) and says when an
 // owner's relay is behind. Nothing asks us or anyone else.
-const version = "1.0.0"
+const version = "1.1.0"
 
 type config struct {
 	listen, host, code, addrHeader string
@@ -64,14 +64,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := newServer(cfg)
-	srv := &http.Server{
-		Handler:           s.handler(),
-		ReadHeaderTimeout: authTimeout,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    8192,
-		// net/http logs client addresses in its errors (rule 11).
-		ErrorLog: log.New(discard{}, "", 0),
-	}
+	srv := httpServer(s.handler())
 	ln, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		log.Fatal(err)
@@ -87,6 +80,19 @@ func main() {
 		log.Fatal(srv.ServeTLS(ln, cfg.cert, cfg.key))
 	}
 	log.Fatal(srv.Serve(ln))
+}
+
+func httpServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler: h,
+		// Bodies too: one announced and never sent held its socket for good,
+		// outside every limit. An upgraded connection sets its own deadlines.
+		ReadTimeout:    authTimeout,
+		IdleTimeout:    30 * time.Second,
+		MaxHeaderBytes: 8192,
+		// net/http logs client addresses in its errors (rule 11).
+		ErrorLog: log.New(discard{}, "", 0),
+	}
 }
 
 type discard struct{}

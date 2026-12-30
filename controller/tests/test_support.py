@@ -1087,3 +1087,13 @@ def test_ble_stats_keep_the_counters_and_lose_the_address():
         "music": {"bursts": 3, "starvedMs": 0, "peer": SECRETS["bssid"]}}})
     assert out["ble"] == {"scanning": True, "advertsSeen": 40,
                           "music": {"bursts": 3, "starvedMs": 0}}
+
+
+def test_the_owners_relay_is_not_named():
+    """An Echo logs the relay's host in a failed dial, and it names the owner's
+    own server."""
+    out = S.sanitise_log(["[control] dial tcp: lookup my-relay.example.app: no such host"],
+                         hosts=["my-relay.example.app"])
+    assert "my-relay" not in out[0]
+    import _sources
+    assert "relay_host=" in _sources.code_only(_sources.def_source("_get_support_bundle"))

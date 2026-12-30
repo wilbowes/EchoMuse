@@ -57,7 +57,12 @@ async def start(route, tls_ctx, tls_dir: str) -> None:
         try:
             await route(ws, secure=True)
         finally:
-            watch.cancel()
+            # Watched until it is closed: a polite close goes on answering
+            # pings, and refusing one bad message was enough to start it.
+            try:
+                await ws.close()
+            finally:
+                watch.cancel()
 
     _listener = await websockets.unix_serve(
         arrived, os.path.join(_dir, "link"), ssl=tls_ctx,

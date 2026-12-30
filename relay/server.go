@@ -15,6 +15,7 @@ import (
 const (
 	maxUnauthenticated = 1024
 	maxUnauthPerAddr   = 32
+	maxUnauthPerSite   = 128 // an IPv6 /48, which one customer can hold
 	addrPerSecond      = 2
 	addrBurst          = 60 // a home with ten Echoes reconnecting opens thirty
 	maxAddrs           = 20000
@@ -56,10 +57,19 @@ func (s *server) handler() http.Handler {
 	return mux
 }
 
+// streamHeader names the stream a home is dialling in for.
+const streamHeader = "X-Relay-Stream"
+
 // plane does everything before authentication, inside fixed bounds (rule 10).
 func (s *server) plane(role string, next func(*wsConn, []byte, hello, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		addr := s.clientAddr(r)
+		// A home answering a request we just made is not held to its address,
+		// which it may share with strangers. Bounded by the streams it has.
+		if role == roleAccept && s.hub.expected(r.Header.Get(streamHeader)) {
+			s.greet(w, r, role, addr, next, func() {})
+			return
+		}
 		if !s.addrs.allow(addr, time.Now()) {
 			http.Error(w, "", http.StatusTooManyRequests)
 			return
@@ -78,20 +88,25 @@ func (s *server) plane(role string, next func(*wsConn, []byte, hello, string)) h
 		var once sync.Once
 		release := func() { once.Do(func() { s.addrs.exit(addr); <-s.unauth }) }
 		defer release()
-
-		ws, err := s.up.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		c := newConn(ws)
-		key, h, err := handshake(c, role, s.host, s.code)
-		if err != nil {
-			c.close()
-			return
-		}
-		release()
-		next(c, key, h, addr)
+		s.greet(w, r, role, addr, next, release)
 	}
+}
+
+// greet upgrades and authenticates, then calls release and hands over.
+func (s *server) greet(w http.ResponseWriter, r *http.Request, role, addr string,
+	next func(*wsConn, []byte, hello, string), release func()) {
+	ws, err := s.up.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	c := newConn(ws)
+	key, h, err := handshake(c, role, s.host, s.code)
+	if err != nil {
+		c.close()
+		return
+	}
+	release()
+	next(c, key, h, addr)
 }
 
 func (s *server) serveHome(c *wsConn, key []byte, _ hello, addr string) {
@@ -181,18 +196,34 @@ func newAddrLimiter() *addrLimiter {
 func (l *addrLimiter) enter(addr string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.open[addr] >= maxUnauthPerAddr {
+	site := siteOf(addr)
+	if l.open[addr] >= maxUnauthPerAddr || site != "" && l.open[site] >= maxUnauthPerSite {
 		return false
 	}
 	l.open[addr]++
+	if site != "" {
+		l.open[site]++
+	}
 	return true
+}
+
+// siteOf is the /48 around an IPv6 /64 from clientAddr, "" for anything else.
+func siteOf(addr string) string {
+	p, err := netip.ParsePrefix(addr)
+	if err != nil {
+		return ""
+	}
+	site, _ := p.Addr().Prefix(48)
+	return site.String()
 }
 
 func (l *addrLimiter) exit(addr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.open[addr]--; l.open[addr] <= 0 {
-		delete(l.open, addr)
+	for _, k := range []string{addr, siteOf(addr)} {
+		if l.open[k]--; l.open[k] <= 0 {
+			delete(l.open, k)
+		}
 	}
 }
 

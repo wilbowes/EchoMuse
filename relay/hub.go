@@ -42,12 +42,13 @@ type home struct {
 
 // stream is one Echo connection: waiting for its home until far is set.
 type stream struct {
-	home *home
-	echo string
-	near *wsConn      // the Echo's
-	far  chan *wsConn // the home's, buffered; sent once, by claim
-	stop context.CancelFunc
-	ctx  context.Context
+	home    *home
+	echo    string
+	near    *wsConn      // the Echo's
+	far     chan *wsConn // the home's, buffered; sent once, by claim
+	stop    context.CancelFunc
+	ctx     context.Context
+	dialled bool // its one free dial is spent (hub.expected)
 }
 
 func (s *stream) close() {
@@ -168,6 +169,19 @@ func (h *hub) claim(id string, key ed25519.PublicKey, c *wsConn) bool {
 	}
 	delete(h.pending, id)
 	s.far <- c
+	return true
+}
+
+// expected spends the free dial of a stream still waiting for its home. Only
+// that home was told the id, so this gives a stranger nothing.
+func (h *hub) expected(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.pending[id]
+	if s == nil || s.dialled {
+		return false
+	}
+	s.dialled = true
 	return true
 }
 

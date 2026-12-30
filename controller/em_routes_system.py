@@ -19,6 +19,7 @@ import em_http
 import em_ingressauth
 import em_player
 import em_process_stats
+import em_relay_service
 import em_releases
 import em_routes_static
 import em_state
@@ -241,6 +242,7 @@ async def _get_support_bundle(request: web.Request) -> web.Response:
         device_configs=device_configs,
         live_state=live_state,
         controller_log=em_process_stats.log_ring.tail(),
+        relay_host=await loop.run_in_executor(None, db.get_config, em_relay_service.HOST_KEY) or "",
         device_log=[ln for _, ln in sorted(logs)],
         # From the user table, not guessed at: an account name in log prose
         # has nothing to pattern-match on. Mapped to the ROLE it is replaced

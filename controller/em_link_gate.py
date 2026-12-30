@@ -151,8 +151,15 @@ async def register(device: "em_device.Device", ws) -> bool:
     """
     device_id = device.device_id
     before = em_state.devices.get(device_id)
+    # Two relayed at once: the second must not remember the first, which is
+    # about to be refused too, but the connection at home both of them displaced.
+    if before is not None and is_relayed(before.control_ws):
+        before = getattr(before, "displaced", None)
+    if is_relayed(ws):
+        device.displaced = before
     em_state.devices[device_id] = device
     if not is_relayed(ws) or await link_auth_ok(ws, device_id, True, "control"):
+        device.displaced = None
         return True
     # A replaced connection that has since closed is left out: this one's own
     # disconnect then releases the services, as it would for any Echo.
