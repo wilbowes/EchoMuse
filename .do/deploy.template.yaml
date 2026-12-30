@@ -3,11 +3,12 @@
 # what makes the form ask for it.
 spec:
   name: echomuse-relay
+  region: syd
   services:
     - name: relay
       git:
         repo_clone_url: https://github.com/wilbowes/EchoMuse.git
-        branch: main
+        branch: bench/relay-do
       source_dir: relay
       dockerfile_path: relay/Dockerfile
       http_port: 8080
