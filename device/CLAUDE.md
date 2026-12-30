@@ -82,11 +82,18 @@ raw frame (the board's MicArray: biscuit 9ch S24_3LE, Dot 3 4ch S32_LE) → beam
     property).
   - **One filter per microphone (#814)**: `aec.ProcessMicsWithRef` runs all
     seven every period, idle ones resting after 320ms of silent reference
-    (`quietHold`); one saved file, `aec_echo_path.v3.bin`, all or nothing.
+    (`quietHoldMs`); one saved file, `aec_echo_path.v3.bin` (v4 with the square
+    reference), all or nothing.
     **Frame 1280 (80ms) / tail 80ms**: one block per filter, speex's cheapest
     shape. v2 stays on /data for the other A/B slot; never delete it.
     Hardware reference only. `ProcessWithRef` is for `tools/aec_replay` and
     tests only.
+  - **A board can add a second far-end channel, `squareRef(x)`**
+    (`AECSquareRef`, speex's multi-loudspeaker path): biscuit only, measured.
+    The Dot 2's speaker distorts at even order and a linear filter on x cannot
+    model it; odd terms predict nothing. Frame 1280 only. The software tap
+    keeps one. x² is interleaved per sample (`expandFarLocked`); `squareRef`
+    is x²/32768 rounded half to even.
   - **De-aliased (#975) — never "simplify" back to raw ch8**, which aliases
     content above 8kHz and passes every test that plays nothing up there.
     `dealias.go` matches ch8 into our 48kHz output and low-passes that; no match

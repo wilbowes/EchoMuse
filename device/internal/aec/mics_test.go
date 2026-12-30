@@ -341,7 +341,7 @@ func TestEveryAllowedFrameConverges(t *testing.T) {
 		frames := ms * sampleRate / 1000 / frame
 		signal := synth(frames * frame)
 		echoes := sevenEchoes(signal)
-		c := NewFrame(NumMics, frame)
+		c := NewFrame(NumMics, frame, false)
 		c.SetParams(true, 0, 64)
 		c.SetHardwareRef(true)
 		runMics(c, signal, echoes, 6, 0, frames-frames/8)
@@ -355,7 +355,7 @@ func TestEveryAllowedFrameConverges(t *testing.T) {
 // chunks are built in multiples of FrameSize.
 func TestOnlyAllowedFramesAreTaken(t *testing.T) {
 	for frame, want := range map[int]int{0: FrameSize, 160: 160, 320: 320, 640: 640, 1280: 1280, 256: FrameSize, 2560: FrameSize, -160: FrameSize} {
-		if got := NewFrame(NumMics, frame).frame; got != want {
+		if got := NewFrame(NumMics, frame, false).frame; got != want {
 			t.Errorf("frame %d gave %d, want %d", frame, got, want)
 		}
 	}
@@ -373,7 +373,7 @@ func TestASavedPathFromAnotherFrameIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewFrame(NumMics, 160)
+	b := NewFrame(NumMics, 160, false)
 	b.SetParams(true, 0, 64)
 	b.SetHardwareRef(true)
 	if err := b.ImportState(saved); err == nil {

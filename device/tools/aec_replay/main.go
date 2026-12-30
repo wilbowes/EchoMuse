@@ -60,6 +60,7 @@ func main() {
 	mics := flag.String("mics", "", "microphone in use over time, as seconds:channel pairs, e.g. 0:6,12.6:2,30:6,32:3 (default: ch6 throughout)")
 	perMic := flag.Bool("per-mic", false, "with -mics: cancel every microphone, as the firmware does, instead of one filter following the microphone in use")
 	prime := flag.Bool("prime", false, "converge on one full pass first and write the second as speex_primed.wav: the ceiling, not a real run")
+	square := flag.Bool("square", board.BiscuitMics().AECSquareRef, "give the canceller the reference squared as well, as the board does; -square=false replays the plain one")
 	flag.Parse()
 	if *in == "" || *out == "" {
 		flag.Usage()
@@ -75,7 +76,7 @@ func main() {
 
 	arr := board.BiscuitMics()
 	bf := beamformer.New(arr)
-	c := aec.NewFrame(arr.NumMics(), arr.AECFrame)
+	c := aec.NewFrame(arr.NumMics(), arr.AECFrame, *square)
 	c.SetParams(true, 0, *tail)
 	c.SetHardwareRef(true)
 	gain := math.Pow(10, *gainDb/20)
@@ -92,7 +93,7 @@ func main() {
 	var mic, ref, speex []byte
 	step := batch * frameBytes
 	if *prime {
-		pb, pc := beamformer.New(arr), aec.NewFrame(arr.NumMics(), arr.AECFrame)
+		pb, pc := beamformer.New(arr), aec.NewFrame(arr.NumMics(), arr.AECFrame, *square)
 		pc.SetParams(true, 0, *tail)
 		pc.SetHardwareRef(true)
 		var primed []byte

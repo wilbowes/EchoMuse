@@ -566,3 +566,20 @@ func TestEveryBoardStatesAnAllowedAECFrame(t *testing.T) {
 		t.Errorf("donut's canceller frame is %d, measured best at 160", f)
 	}
 }
+
+// The square reference costs CPU and is measured per board: only biscuit's
+// speaker has been shown to need it.
+func TestOnlyBiscuitHasTheSquareReference(t *testing.T) {
+	for _, b := range Known {
+		if b.Hardware == nil {
+			continue
+		}
+		m := b.Hardware.Mics
+		if want := b.Hardware == biscuitHardware; m.AECSquareRef != want {
+			t.Errorf("%s: square reference %v, want %v", b.ID, m.AECSquareRef, want)
+		}
+		if m.AECSquareRef && m.AECFrame != 0 && m.AECFrame != 1280 {
+			t.Errorf("%s: the square reference needs the 1280 frame, has %d", b.ID, m.AECFrame)
+		}
+	}
+}

@@ -530,13 +530,16 @@ EXPORT void speex_echo_state_reset(SpeexEchoState *st)
    M = st->M;
    C=st->C;
    K=st->K;
-   for (i=0;i<N*M;i++)
+   /* EchoMuse: every loop here covers all K far ends and C mics. Upstream
+      clears the first only, so a reset left the square reference's weights
+      (aec.go, squareChannels) in place: the half that can blow up. */
+   for (i=0;i<N*M*K*C;i++)
       st->W[i] = 0;
 #ifdef TWO_PATH
-   for (i=0;i<N*M;i++)
+   for (i=0;i<N*M*K*C;i++)
       st->foreground[i] = 0;
 #endif
-   for (i=0;i<N*(M+1);i++)
+   for (i=0;i<N*(M+1)*K;i++)
       st->X[i] = 0;
    for (i=0;i<=st->frame_size;i++)
    {
