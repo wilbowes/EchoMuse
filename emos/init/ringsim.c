@@ -42,7 +42,7 @@ static void sim_usleep(unsigned us) { capture(); sim_now_us += us; }
 /* ── Capture ────────────────────────────────────────────────────────────────*/
 
 #define MAXFR 20000
-static struct { unsigned char rgb[LED_N][3]; long t; int head_q; } frames[MAXFR];
+static struct { unsigned char rgb[LED_N][3]; long t; int head_q, drain; } frames[MAXFR];
 static int nframes;
 static int boot_frames;       /* frames before the finale begins */
 static int handover_frames;   /* frames before the progress display starts */
@@ -50,7 +50,7 @@ static int handover_frames;   /* frames before the progress display starts */
  * Inferring it from brightness works until the head wraps past the top and
  * the trail covers most of the ring, at which point the brightest segment is
  * the head sitting at the BOTTOM and every inference from it is inverted. */
-static int cur_head_q;
+static int cur_head_q, cur_drain;
 
 /* led_write goes to a file; read it back so the check sees exactly the bytes
  * the driver would. */
@@ -73,6 +73,7 @@ static void capture(void)
     }
     frames[nframes].t = sim_now_us;
     frames[nframes].head_q = cur_head_q;
+    frames[nframes].drain = cur_drain;
     nframes++;
 }
 
@@ -109,7 +110,8 @@ static void run_boot(int fail_at, int start_pos)
     ledst->mode = ANIM_RUN;
     bootstep = 0;
 
-    int head_q = 0, still = 0;
+    int head_q = 0, still = 0, drain = 0;
+    struct netwait nw = {0};
 
     /* No wind-in to model: anim_claim waits for the orbit to reach the bottom
      * before taking the ring, so our head always starts there. The handover
@@ -124,14 +126,21 @@ static void run_boot(int fail_at, int start_pos)
             int was = head_q;
             head_q = head_advance(head_q, ledst->stage);
             still = (head_q - was >= SUB / 32) ? 0 : still + 1;
+            /* Stage 12 is net_main's loop: one net_wait every 5 s. */
+            if (s == LED_N - 1 && k % (5000 / TICK_MS) == 0) {
+                net_wait(&nw, 0, 0);
+                ledst->drain = wait_drain(nw.turns);
+            }
+            drain = drain_advance(drain, ledst->drain);
             cur_head_q = head_q;
-            anim_render(head_q, still, 0, 1);
+            cur_drain = drain;
+            anim_render(head_q, still, 0, 1, drain);
             sim_usleep(TICK_MS * 1000);
         }
         if (fail_at == s + 1) {
             for (int k = 0; k < 30; k++) {
                 cur_head_q = head_q;
-                anim_render(head_q, still, 1, 1);
+                anim_render(head_q, still, 1, 1, drain);
                 sim_usleep(TICK_MS * 1000);
             }
             return;
@@ -143,7 +152,7 @@ static void run_boot(int fail_at, int start_pos)
      * colour and then takes it to white — so it is measured separately rather
      * than folded in, which is what made these read as failures at first. */
     boot_frames = nframes;
-    anim_finale(still);
+    anim_finale(still, drain);
     capture();   /* the finale's last frame is black and has no sleep after it */
 }
 
@@ -264,6 +273,8 @@ static void check_run(void)
         for (int p = 0; p < LED_N && p <= h; p++) {
             if (p == h && fr < SUB / 2)
                 continue;                 /* still the head itself */
+            if (drained(p, frames[i].drain))
+                continue;                 /* the wait taking it, check_wait */
             const unsigned char *c = frames[i].rgb[p];
             if (c[0] * 30 + c[1] * 59 + c[2] * 11 < tl) {
                 if (dip < 4)
@@ -283,6 +294,77 @@ static void check_run(void)
         lit |= frames[nframes - 1].rgb[p][0] | frames[nframes - 1].rgb[p][1]
              | frames[nframes - 1].rgb[p][2];
     ck(!lit, "the ring is handed back dark");
+}
+
+/* A boot whose network never comes, driven by the real net_wait: the ring runs
+ * out from the top as the wait does, and never leaves the throbbing pair. Then
+ * the same with the network arriving at every turn in between, where the ring
+ * has to fill again without a jump. */
+static int lum(const unsigned char *c) { return c[0] * 30 + c[1] * 59 + c[2] * 11; }
+
+static void check_wait(void)
+{
+    const int parked = (LED_N - 1) * SUB, per = 5000 / TICK_MS;
+    struct netwait nw = {0};
+    int drain = 0, still = 0, back = 0, order = 0, bottom = 0, uneven = 0, early = -1;
+
+    nframes = 0;
+    for (;;) {
+        if (net_wait(&nw, 0, 0) & NET_DO_RELEASE)
+            break;
+        for (int k = 0; k < per; k++) {
+            drain = drain_advance(drain, wait_drain(nw.turns));
+            anim_render(parked, still++, 0, 1, drain);
+            sim_usleep(TICK_MS * 1000);
+        }
+    }
+    for (int i = 0; i < nframes; i++) {
+        unsigned char (*f)[3] = frames[i].rgb;
+        int dark = 1;
+        for (int p = 1; p < LED_N / 2; p++) {
+            if (i && lum(f[p]) > lum(frames[i - 1].rgb[p])) back++;
+            if (p > 1 && lum(f[p]) > lum(f[p - 1])) order++;
+            if (memcmp(f[p], f[LED_N - 1 - p], 3)) uneven++;
+            dark &= !lum(f[p]);
+        }
+        if (dark && early < 0) early = i;
+        if (lum(f[0]) <= lum(C_ORBIT) || lum(f[LED_N - 1]) <= lum(C_ORBIT)) bottom++;
+    }
+    long left = early < 0 ? -1 : (long)(nframes - early) * TICK_MS;
+    printf("the ring empties %ldms before a %ldms wait ends\n", left, (long)nframes * TICK_MS);
+    ck(nframes > 1000 && nframes < MAXFR, "the whole wait was drawn");
+    ck(back == 0, "a waiting ring only empties");
+    ck(order == 0, "it empties from the top down");
+    ck(uneven == 0, "both sides alike");
+    ck(bottom == 0, "the pair at the bottom never goes");
+    ck(left >= 0 && left < 5000, "it is empty as the wait ends, not before");
+
+    int jump = 0, whole = 0;
+    long slow = 0;
+    for (int turn = 1; turn < NET_WAIT_TURNS; turn++) {
+        drain = wait_drain(turn);
+        nframes = 0;
+        anim_render(parked, 40, 0, 1, drain);
+        sim_usleep(TICK_MS * 1000);
+        long t0 = sim_now_us;
+        anim_finale(40, drain);
+        if (sim_now_us - t0 > slow) slow = sim_now_us - t0;
+        int full = 0;
+        for (int i = 1; i < nframes; i++) {
+            int all = 1;
+            for (int p = 0; p < LED_N; p++) {
+                all &= lum(frames[i].rgb[p]) >= lum(C_ORBIT);
+                /* Until it is whole again: the sweep steps on purpose. */
+                if (!full && frames[i].rgb[p][2] > frames[i - 1].rgb[p][2] + 0x50) jump++;
+            }
+            full |= all;
+        }
+        whole += full;
+    }
+    printf("the slowest finale takes %ldms\n", slow / 1000);
+    ck(jump == 0, "a drained ring fills again without a jump");
+    ck(whole == NET_WAIT_TURNS - 1, "and is whole before it goes");
+    ck(slow < 2900000, "within the 3 s led_end allows it");
 }
 
 /* orbit_odd_one and orbit_learn against frames read off real kernels: the
@@ -347,6 +429,7 @@ int main(int argc, char **argv)
            nframes, sim_now_us / 1000, handover_frames, boot_frames);
     ck(nframes > 100, "the animation actually produced frames");
     check_run();
+    check_wait();
     check_orbit_join();
     printf("\n%s\n", fails ? "FAILED" : "all ok");
     return fails ? 1 : 0;

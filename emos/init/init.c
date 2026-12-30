@@ -423,6 +423,8 @@ enum { ANIM_RUN = 0, ANIM_FAIL, ANIM_FINISH, ANIM_OFF, ANIM_DONE };
 struct ledshm {
     volatile int stage;                /* stages completed, 0..LED_N */
     volatile int mode;
+    volatile int drain;                /* how much of the ring the wait for a
+                                        * network has used up, see DRAIN_FULL */
 };
 static struct ledshm *ledst;
 static pid_t led_pid = -1;
@@ -505,6 +507,40 @@ static int breath(int still, int period_ms)
     return tri * tri / SUB;
 }
 
+/* The wait for a network, drawn as what is left of it. The ring empties from
+ * the top gap down both sides, a pair of segments at a time, to the pair that
+ * throbs at the bottom; when only that pair is left the wait is over and the
+ * firmware takes the ring. Without it two minutes of one unchanging throb
+ * looked like a boot that had hung (Wil, 2026-12-30). */
+#define DRAIN_FULL  ((LED_N / 2 - 1) * SUB)
+#define DRAIN_STEP  2                  /* a turn's worth, eased over its 5 s */
+#define REFILL_STEP 64                 /* the network arrived: 0.7 s at most */
+
+/* How far gone logical segment p is, 0..SUB. */
+static int drained(int p, int drain)
+{
+    int k = p < LED_N / 2 ? p : LED_N - 1 - p;   /* pair, 0 at the bottom */
+    int d = drain - (LED_N / 2 - 1 - k) * SUB;
+    return k == 0 || d < 0 ? 0 : d > SUB ? SUB : d;
+}
+
+static int drain_advance(int drain, int target)
+{
+    if (drain >= target)
+        return drain;
+    return drain + DRAIN_STEP > target ? target : drain + DRAIN_STEP;
+}
+
+/* The parked ring: the build colour, less what has drained, and the pair
+ * either side of the bottom gap at `mix` of the head colour. */
+static void parked_frame(unsigned char f[LED_N][3], int mix, int drain)
+{
+    for (int p = 0; p < LED_N; p++)
+        scale(f[p], C_ORBIT, SUB - drained(p, drain));
+    blend(f[0], C_ORBIT, C_HEAD, mix);
+    memcpy(f[LED_N - 1], f[0], 3);
+}
+
 /* Where the head goes next, given the stage the boot has reached.
  *
  * Split out because ringsim USED to carry its own copy of this loop, so a cap
@@ -548,7 +584,7 @@ static int head_advance(int head_q, int stage)
  * would go dimmer than the ring it sits on. Mixing holds blue at full and
  * moves only the green.
  */
-static void anim_render(int head_q, int still, int failed, int trail)
+static void anim_render(int head_q, int still, int failed, int trail, int drain)
 {
     unsigned char f[LED_N][3], head[3];
 
@@ -570,8 +606,7 @@ static void anim_render(int head_q, int still, int failed, int trail)
      * comet glow on a neighbour — the head is not travelling any more, and a
      * smear beside it reads as a tail that has not finished arriving. */
     if (parked) {
-        for (int p = 0; p < LED_N; p++)
-            memcpy(f[p], C_ORBIT, 3);
+        parked_frame(f, mix, drain);
         memcpy(f[0], head, 3);
         memcpy(f[LED_N - 1], head, 3);
         led_write(f);
@@ -693,9 +728,21 @@ static int orbit_head_pos(void)
 /* Boot complete: close the ring, fill both sides from the bottom to the top,
  * take it to full and then take it away. The fade hands the LEDs back, so
  * anything shown afterwards is the firmware's to explain. */
-static void anim_finale(int still)
+static void anim_finale(int still, int drain)
 {
     unsigned char f[LED_N][3], head[3];
+
+    /* Whatever the wait had drained comes back first, the throb carrying on
+     * under it, so the sweep starts from a whole ring. */
+    while (drain > 0) {
+        drain = drain > REFILL_STEP ? drain - REFILL_STEP : 0;
+        still++;
+        parked_frame(f, BREATH_PARKED
+                        + breath(still, BREATH_PARKED_MS) * (SUB - BREATH_PARKED) / SUB,
+                     drain);
+        led_write(f);
+        usleep(TICK_MS * 1000);
+    }
 
     /* Settle the throb to full before the sweep begins.
      *
@@ -828,7 +875,7 @@ static void anim_handover(void)
 
 static void anim_main(void)
 {
-    int head_q = 0, still = 0;
+    int head_q = 0, still = 0, drain = 0;
 
     anim_claim();
     anim_handover();
@@ -842,7 +889,7 @@ static void anim_main(void)
             _exit(0);
         }
         if (mode == ANIM_FINISH) {
-            anim_finale(still);
+            anim_finale(still, drain);
             ledst->mode = ANIM_DONE;
             _exit(0);
         }
@@ -854,8 +901,9 @@ static void anim_main(void)
              * changes no pixel. Treating that as movement would suppress the
              * throb for seconds while nothing appeared to happen. */
             still = (head_q - was >= SUB / 32) ? 0 : still + 1;
+            drain = drain_advance(drain, ledst->drain);
         }
-        anim_render(head_q, still, mode == ANIM_FAIL, 1);
+        anim_render(head_q, still, mode == ANIM_FAIL, 1, drain);
         usleep(TICK_MS * 1000);
     }
 }
@@ -2552,6 +2600,14 @@ static int conf_has_network(const char *conf)
 
 struct netwait { int turns, released, undone, stale; };
 
+/* The ring's share of the wait. Full one turn early: the last turn is the one
+ * that hands the ring over, and nothing drawn for it would be seen. */
+static int wait_drain(int turns)
+{
+    int d = turns * DRAIN_FULL / (NET_WAIT_TURNS - 1);
+    return d > DRAIN_FULL ? DRAIN_FULL : d;
+}
+
 static int net_wait(struct netwait *w, int netup, int pending)
 {
     int todo = 0;
@@ -3023,6 +3079,8 @@ static void net_main(void)
 
         int todo = conf_has_network(conf)
                  ? net_wait(&nw, netup, access(WIFI_PENDING, F_OK) == 0) : 0;
+        if (ledst && !netup)
+            ledst->drain = wait_drain(nw.turns);
         if (todo & NET_DO_RELEASE) {
             netlog("no network after %ds: starting the firmware without it\n",
                    NET_WAIT_TURNS * 5);
