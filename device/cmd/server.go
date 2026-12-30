@@ -39,6 +39,7 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/wakeword"
 	"github.com/wilbowes/EchoMuse/internal/wakeword/shadow"
 	"github.com/wilbowes/EchoMuse/internal/wifi"
+	"github.com/wilbowes/EchoMuse/internal/wifisetup"
 	"github.com/wilbowes/EchoMuse/pkg/board"
 	pkgbuttons "github.com/wilbowes/EchoMuse/pkg/buttons"
 	"github.com/wilbowes/EchoMuse/pkg/led"
@@ -372,6 +373,21 @@ func main() {
 	})
 	applyBleConfig(bleScanner, bleBridge)
 
+	// An Echo that has lost its network takes a new one from a phone, over
+	// Bluetooth (internal/wifisetup).
+	hardware := "unknown board"
+	if layout.Board != nil {
+		hardware = layout.Board.ID
+	}
+	// A controller that answers without letting this Echo in (pending, or
+	// credentials refused) shows the network is right: it needs pairing.
+	var answered atomic.Bool
+	reached := func() bool {
+		return wifi.Online() && (controlClient.IsConnected() || answered.Load())
+	}
+	wifiSetup := newWifiSetup(deviceID, client.Version, hardware, reached, s, bleScanner, bleBridge)
+	go wifiSetup.Run(ctx)
+
 	// The BLE scan costs this device's WiFi dearly (see Scanner.Yield), so it
 	// stops whenever the link carries something that cannot wait: the user's
 	// words going up (a button turn, or a private-listening session), a reply
@@ -399,12 +415,19 @@ func main() {
 		}
 	}()
 
-	// A 7 s hold of the action button asks to pair, unless the Echo is on
-	// the encrypted link (client/pairing.go, #841). The white flash says the
-	// hold registered: on a connected device nothing else changes on the
+	// A 7 s hold of the action button asks for whatever stands between this
+	// Echo and a controller. With none answering, that may be the network
+	// (internal/wifisetup); on a network it may as well be pairing, unless it
+	// is on the encrypted link (client/pairing.go, #841). The white flash says
+	// the hold registered: on a connected device nothing else changes on the
 	// ring until an admin approves.
-	pairHold := client.NewPairHold(controlClient.PairingNeeded, func() {
+	pairHold := client.NewPairHold(func() bool {
+		return controlClient.PairingNeeded() || !wifi.Online()
+	}, func() {
 		s.Flash(150, 150, 150, 400*time.Millisecond)
+		if wifiSetup.Ask() && !wifi.Online() {
+			return // nobody to pair with
+		}
 		controlClient.StartPairing()
 	})
 
@@ -416,6 +439,11 @@ func main() {
 		// forwarded, so it does not also reach HA as a long press.
 		if event.ClickType == pkgbuttons.DotClick && pairHold.Event(event.Down) {
 			log.Println("[cmd] action button release ended a pairing hold — not forwarded")
+			return
+		}
+		// The press that lets a phone in, on an Echo with no network. On the
+		// release, so a pairing hold is not also taken for one.
+		if event.ClickType == pkgbuttons.DotClick && !event.Down && wifiSetup.Press() {
 			return
 		}
 		// Inert without a controller session: the dot cannot start a turn
@@ -496,6 +524,7 @@ func main() {
 	go pcmSpeaker.WatchJackRouting(ctx)
 
 	controlClient.OnDisconnected(func() {
+		answered.Store(false)
 		// A turn stream belongs to the controller that started it; the next
 		// data connection restores the wake stream, never the turn.
 		dataClient.DropTurnIntent()
@@ -525,11 +554,12 @@ func main() {
 		// are swallowed by the mute suppression on a muted device.
 		s.SetLinkDown(true)
 		sendspinLinkDown(pcmSpeaker)
-		go pulseOrange(pulseCtx, s)
+		go pulseOrange(pulseCtx, s, wifiSetup.Ring, layout.RingLED0)
 	})
 
 	// Pending approval — slow white pulse
 	controlClient.OnPending(func() {
+		answered.Store(true)
 		if pulseKind == "white" {
 			return
 		}
@@ -552,6 +582,7 @@ func main() {
 	// alternating odd and even LEDs, so it reads differently: this one the
 	// owner can fix, by holding the action button 7 s to pair.
 	controlClient.OnRefused(func() {
+		answered.Store(true)
 		s.StopAnim()
 		if pulseKind == "refused" {
 			return
@@ -732,7 +763,8 @@ func main() {
 	pcmSpeaker.OnPlaybackStart(controlClient.SendPlaybackStarted)
 
 	// WiFi change — the executor owns the whole switch/rollback sequence
-	// (internal/wifi); the reconnect gate polls IsConnected. The outcome
+	// (internal/wifi); the reconnect gate wants a link made on the new
+	// network (NewLink). The outcome
 	// is sent as wifi_result with at-least-once delivery: retried on a
 	// ticker (and by the OnConnected drain above) until the controller's
 	// wifi_commit ack clears it. IsConnected can report true against a
@@ -741,8 +773,8 @@ func main() {
 	// way while the WS looked connected the whole time.
 	controlClient.OnWifiChange(func(ssid []byte, psk string) {
 		go func() {
-			wifi.Change(ssid, psk, controlClient.IsConnected)
-			for i := 0; i < 30; i++ { // ~5 min, then give up (dashboard TTL is 4)
+			wifi.Change(ssid, psk, controlClient.NewLink())
+			for i := 0; i < 30; i++ { // ~5 min, then give up (as the dashboard does)
 				r := wifi.PendingResult()
 				if r == nil {
 					return
@@ -1686,7 +1718,9 @@ func syncListenState(dc *client.DataClient, cc *client.ControlClient, force bool
 
 func applyBleConfig(scanner *bluetooth.Scanner, bridge *bluetooth.Bridge) {
 	snap := config.Get().Snapshot()
-	proxy := snap.BleProxyEnabled != nil && *snap.BleProxyEnabled
+	bleOwner.mu.Lock()
+	defer bleOwner.mu.Unlock()
+	proxy := snap.BleProxyEnabled != nil && *snap.BleProxyEnabled && !bleOwner.setup
 	scanner.SetEnabled(proxy)
 	sendspinProxy(scanner.Enabled())
 	// Connections live inside the scan session, so they need the proxy on.
@@ -1719,7 +1753,10 @@ func pulsePhase(start time.Time, period time.Duration) float64 {
 // Started ONCE per disconnection, not once per reconnect attempt — see
 // pulseKind at the OnDisconnected call site. Cancelling and relaunching this
 // resets the phase to mid-brightness, which is visible as a stutter.
-func pulseOrange(ctx context.Context, s *server.Server) {
+//
+// While the Echo offers WiFi setup, that is what the ring shows instead: it is
+// a step on from "no controller", and the one its owner can act on.
+func pulseOrange(ctx context.Context, s *server.Server, setup func() wifisetup.Ring, led0 float64) {
 	const (
 		minBr  = 0.05
 		maxBr  = 0.6
@@ -1734,6 +1771,10 @@ func pulseOrange(ctx context.Context, s *server.Server) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if leds := setupRing(setup(), start, led0); leds != nil {
+				s.SetLEDs(leds, nil)
+				continue
+			}
 			t := pulsePhase(start, period)
 			br := minBr + (maxBr-minBr)*(0.5+0.5*math.Sin(2*math.Pi*t))
 			s.SetLEDs(allLEDs(uint8(255*br), uint8(40*br), 0), nil)

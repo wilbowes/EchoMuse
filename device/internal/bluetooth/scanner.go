@@ -112,8 +112,6 @@ type Scanner struct {
 	connHold   atomic.Bool
 	holdGen    atomic.Uint64
 	connPaused chan uint64
-
-	bluedroidDisabled bool
 }
 
 func NewScanner(onBatch BatchCallback) *Scanner {
@@ -307,7 +305,7 @@ func (s *Scanner) run(stopCh, doneCh chan struct{}) {
 // session runs one full scan lifecycle; returns when stopCh closes (nil)
 // or on transport/watchdog error.
 func (s *Scanner) session(stopCh chan struct{}) error {
-	s.ensureBluedroidDisabled()
+	ensureBluedroidDisabled()
 
 	// Opening triggers WMT BT function-on + firmware patch download.
 	f, err := openHCI()
@@ -545,10 +543,11 @@ func (s *Scanner) flush() {
 // `pm disable` persists across reboots and is idempotent; run once per
 // process. Android's pm/settings are shebang-less wrappers, so exec via sh
 // (same ENOEXEC constraint as svc in internal/wifi).
-func (s *Scanner) ensureBluedroidDisabled() {
-	if s.bluedroidDisabled {
-		return
-	}
+func ensureBluedroidDisabled() { bluedroidOnce.Do(disableBluedroid) }
+
+var bluedroidOnce sync.Once
+
+func disableBluedroid() {
 	// pm and settings are the Android framework, and so is the stack they
 	// disable. Without it — emOS, whose init starts no zygote, or a FireOS
 	// whose /system was patched so that it never starts (a Dot 3, #527) —
@@ -556,7 +555,6 @@ func (s *Scanner) ensureBluedroidDisabled() {
 	// running pm anyway logged four "not found" lines and then claimed
 	// success.
 	if !androidFramework(platform.Base(), "") {
-		s.bluedroidDisabled = true
 		log.Println("[ble] no Android framework here: its Bluetooth stack cannot run, nothing to disable")
 		return
 	}
@@ -576,7 +574,6 @@ func (s *Scanner) ensureBluedroidDisabled() {
 		"settings put global bluetooth_on 0").CombinedOutput(); err != nil {
 		log.Printf("[ble] settings bluetooth_on=0: %v — %s", err, strings.TrimSpace(string(out)))
 	}
-	s.bluedroidDisabled = true
 	log.Println("[ble] Android Bluetooth stack disabled (persistent)")
 }
 

@@ -423,6 +423,8 @@ enum { ANIM_RUN = 0, ANIM_FAIL, ANIM_FINISH, ANIM_OFF, ANIM_DONE };
 struct ledshm {
     volatile int stage;                /* stages completed, 0..LED_N */
     volatile int mode;
+    volatile int drain;                /* how much of the ring the wait for a
+                                        * network has used up, see DRAIN_FULL */
 };
 static struct ledshm *ledst;
 static pid_t led_pid = -1;
@@ -505,6 +507,40 @@ static int breath(int still, int period_ms)
     return tri * tri / SUB;
 }
 
+/* The wait for a network, drawn as what is left of it. The ring empties from
+ * the top gap down both sides, a pair of segments at a time, to the pair that
+ * throbs at the bottom; when only that pair is left the wait is over and the
+ * firmware takes the ring. Without it two minutes of one unchanging throb
+ * looked like a boot that had hung (Wil, 2026-12-30). */
+#define DRAIN_FULL  ((LED_N / 2 - 1) * SUB)
+#define DRAIN_STEP  2                  /* a turn's worth, eased over its 5 s */
+#define REFILL_STEP 64                 /* the network arrived: 0.7 s at most */
+
+/* How far gone logical segment p is, 0..SUB. */
+static int drained(int p, int drain)
+{
+    int k = p < LED_N / 2 ? p : LED_N - 1 - p;   /* pair, 0 at the bottom */
+    int d = drain - (LED_N / 2 - 1 - k) * SUB;
+    return k == 0 || d < 0 ? 0 : d > SUB ? SUB : d;
+}
+
+static int drain_advance(int drain, int target)
+{
+    if (drain >= target)
+        return drain;
+    return drain + DRAIN_STEP > target ? target : drain + DRAIN_STEP;
+}
+
+/* The parked ring: the build colour, less what has drained, and the pair
+ * either side of the bottom gap at `mix` of the head colour. */
+static void parked_frame(unsigned char f[LED_N][3], int mix, int drain)
+{
+    for (int p = 0; p < LED_N; p++)
+        scale(f[p], C_ORBIT, SUB - drained(p, drain));
+    blend(f[0], C_ORBIT, C_HEAD, mix);
+    memcpy(f[LED_N - 1], f[0], 3);
+}
+
 /* Where the head goes next, given the stage the boot has reached.
  *
  * Split out because ringsim USED to carry its own copy of this loop, so a cap
@@ -548,7 +584,7 @@ static int head_advance(int head_q, int stage)
  * would go dimmer than the ring it sits on. Mixing holds blue at full and
  * moves only the green.
  */
-static void anim_render(int head_q, int still, int failed, int trail)
+static void anim_render(int head_q, int still, int failed, int trail, int drain)
 {
     unsigned char f[LED_N][3], head[3];
 
@@ -570,8 +606,7 @@ static void anim_render(int head_q, int still, int failed, int trail)
      * comet glow on a neighbour — the head is not travelling any more, and a
      * smear beside it reads as a tail that has not finished arriving. */
     if (parked) {
-        for (int p = 0; p < LED_N; p++)
-            memcpy(f[p], C_ORBIT, 3);
+        parked_frame(f, mix, drain);
         memcpy(f[0], head, 3);
         memcpy(f[LED_N - 1], head, 3);
         led_write(f);
@@ -693,9 +728,21 @@ static int orbit_head_pos(void)
 /* Boot complete: close the ring, fill both sides from the bottom to the top,
  * take it to full and then take it away. The fade hands the LEDs back, so
  * anything shown afterwards is the firmware's to explain. */
-static void anim_finale(int still)
+static void anim_finale(int still, int drain)
 {
     unsigned char f[LED_N][3], head[3];
+
+    /* Whatever the wait had drained comes back first, the throb carrying on
+     * under it, so the sweep starts from a whole ring. */
+    while (drain > 0) {
+        drain = drain > REFILL_STEP ? drain - REFILL_STEP : 0;
+        still++;
+        parked_frame(f, BREATH_PARKED
+                        + breath(still, BREATH_PARKED_MS) * (SUB - BREATH_PARKED) / SUB,
+                     drain);
+        led_write(f);
+        usleep(TICK_MS * 1000);
+    }
 
     /* Settle the throb to full before the sweep begins.
      *
@@ -828,7 +875,7 @@ static void anim_handover(void)
 
 static void anim_main(void)
 {
-    int head_q = 0, still = 0;
+    int head_q = 0, still = 0, drain = 0;
 
     anim_claim();
     anim_handover();
@@ -842,7 +889,7 @@ static void anim_main(void)
             _exit(0);
         }
         if (mode == ANIM_FINISH) {
-            anim_finale(still);
+            anim_finale(still, drain);
             ledst->mode = ANIM_DONE;
             _exit(0);
         }
@@ -854,8 +901,9 @@ static void anim_main(void)
              * changes no pixel. Treating that as movement would suppress the
              * throb for seconds while nothing appeared to happen. */
             still = (head_q - was >= SUB / 32) ? 0 : still + 1;
+            drain = drain_advance(drain, ledst->drain);
         }
-        anim_render(head_q, still, mode == ANIM_FAIL, 1);
+        anim_render(head_q, still, mode == ANIM_FAIL, 1, drain);
         usleep(TICK_MS * 1000);
     }
 }
@@ -1120,6 +1168,20 @@ static int image_id_hex(const char *path, char hex[41])
     for (int i = 0; i < 20; i++)
         snprintf(hex + 2 * i, 3, "%02x", id[i]);
     return 0;
+}
+
+/* Whether the known-good image is the one already running.
+ *
+ * A boot counts as failed until it has had a network, so an Echo plugged in
+ * where its network is not used to rewrite its boot partition with the image
+ * it was running, on every fourth start: no gain, and a chance to lose power
+ * half way through, offered to somebody busy unplugging it. Whatever is wrong
+ * there, this image is not it. Unreadable ids are not equal: roll back. */
+static int good_is_running(void)
+{
+    char run[41], good[41];
+    return image_id_hex(BOOTDEV, run) == 0 && image_id_hex(GOODIMG, good) == 0
+        && strcmp(run, good) == 0;
 }
 
 /* Say that a rollback happened, for whoever asks later.
@@ -2491,16 +2553,89 @@ static const char *wpa_conf(void)
  * second path is where firmware before 2026-11 put it).
  *
  * The firmware undoes an unconfirmed change itself, in RecoverIfPending at
- * start, but it starts only after /run/net-up. A new network that gives no
+ * start, but it used to start only once there was a network. One that gives no
  * address therefore stranded the Echo for good: no address, so no firmware,
  * so no undo (#1163, 2026-11-19). So init puts the old conf back when a boot
  * has had no network for WIFI_UNDO_TURNS with a change still pending, and
  * leaves the marker and backup: the firmware, once up, restores the same
  * bytes again, clears both and reports the failed change to the controller. */
+/* The boot is over, with a network or without: the ring is free. */
+#ifndef BOOT_DONE
+#define BOOT_DONE        "/run/boot-done"
+#endif
 #define WIFI_PENDING     "/data/local/etc/echomuse/wifi_pending"
 #define WIFI_BAK         EMOS_WPA_CONF ".echomuse-bak"
 #define WIFI_BAK_OLD     ANDROID_WPA_CONF ".echomuse-bak"
 #define WIFI_UNDO_TURNS  36             /* 5s turns: three minutes */
+
+/* What a boot with no network does about it, one 5s turn at a time.
+ *
+ * The firmware used to wait for the network however long that took, so an
+ * Echo plugged in where its network is not never started it, and the button
+ * that gives it a new one (device/internal/wifisetup) did nothing: moving
+ * house is exactly that. So after NET_WAIT_TURNS the ring is handed over and
+ * the firmware starts regardless.
+ *
+ * From then on a WiFi change can be the firmware's, made this boot, and
+ * undoing it here would pull the conf out from under a join in progress. Only
+ * a mark that was already there when the boot began is init's to act on, and
+ * once it has gone it does not count again. */
+#define NET_WAIT_TURNS   24             /* 5s turns: two minutes */
+
+/* Whether the conf names any network. The setup wizard boots emOS with one
+ * that does not, scans over the console and waits for somebody to choose, for
+ * as long as that takes: no wait is running out there, and the firmware
+ * starting under it would turn the ring orange in the middle of a setup that
+ * is going well. The firmware asks the same (wifi.Configured) before it
+ * offers a new network. */
+static int conf_has_network(const char *conf)
+{
+    FILE *f = fopen(conf, "r");
+    if (!f)
+        return 0;
+    char line[512];
+    int found = 0, start = 1;
+    while (!found && fgets(line, sizeof line, f)) {
+        const char *p = line + strspn(line, " \t");
+        found = start && strncmp(p, "network={", 9) == 0;
+        start = strchr(line, '\n') != NULL;     /* or the line goes on */
+    }
+    fclose(f);
+    return found;
+}
+#define NET_DO_RELEASE   1
+#define NET_DO_UNDO      2
+
+struct netwait { int turns, released, undone, stale; };
+
+/* The ring's share of the wait. Full one turn early: the last turn is the one
+ * that hands the ring over, and nothing drawn for it would be seen. */
+static int wait_drain(int turns)
+{
+    int d = turns * DRAIN_FULL / (NET_WAIT_TURNS - 1);
+    return d > DRAIN_FULL ? DRAIN_FULL : d;
+}
+
+static int net_wait(struct netwait *w, int netup, int pending)
+{
+    int todo = 0;
+    if (w->turns == 0)
+        w->stale = pending;
+    if (!pending)
+        w->stale = 0;
+    if (netup)
+        return 0;
+    w->turns++;
+    if (!w->released && w->turns >= NET_WAIT_TURNS) {
+        w->released = 1;
+        todo |= NET_DO_RELEASE;
+    }
+    if (!w->undone && w->stale && w->turns >= WIFI_UNDO_TURNS) {
+        w->undone = 1;
+        todo |= NET_DO_UNDO;
+    }
+    return todo;
+}
 
 /* Copy the backup over `conf`, owner and mode taken from `cur` (the conf the
  * supplicant reads now, so it can still read this one), through a temp file
@@ -2892,7 +3027,7 @@ static void net_main(void)
      * exist and are not working, which is a fault worth showing. Waiting with
      * NO conf is not a fault and never turns it red -- see below. */
     int nocarrier = 0, said_fail = 0, said_noconf = 0;
-    int offline = 0, undone = 0;                /* see wifi_undo */
+    struct netwait nw = {0};
 
     for (;;) {
         pid_t d;
@@ -2950,10 +3085,19 @@ static void net_main(void)
             nocarrier = 0;
         }
 
+        int todo = conf_has_network(conf)
+                 ? net_wait(&nw, netup, access(WIFI_PENDING, F_OK) == 0) : 0;
+        if (ledst && !netup)
+            ledst->drain = wait_drain(nw.turns);
+        if (todo & NET_DO_RELEASE) {
+            netlog("no network after %ds: starting the firmware without it\n",
+                   NET_WAIT_TURNS * 5);
+            led_stop();
+            close(open(BOOT_DONE, O_WRONLY | O_CREAT, 0644));
+        }
         /* No network this boot for three minutes, with a WiFi change still
          * unconfirmed: back to the network it replaced (wifi_undo). Once. */
-        if (!netup && !undone && ++offline >= WIFI_UNDO_TURNS) {
-            undone = 1;
+        if (todo & NET_DO_UNDO) {
             int u = wifi_undo(WIFI_PENDING, WIFI_BAK, WIFI_BAK_OLD,
                               EMOS_WPA_CONF, conf);
             if (u != 0)
@@ -2985,14 +3129,14 @@ static void net_main(void)
                                                   * supervision loop and may
                                                   * run many times. */
             dry = 0;
-            /* Credentials present and still no carrier: say so. A red head is
-             * the only channel left when the network is the broken thing.
-             * Once, and the loop keeps trying -- it is a clue, not a halt. */
-            if (++nocarrier >= WIFI_FAIL_TURNS && !said_fail) {
+            /* Credentials present and still no carrier: say so in the log.
+             * Once, and the loop keeps trying. The ring is the firmware's by
+             * now (net_wait), and it says "no controller". */
+            if (++nocarrier >= WIFI_FAIL_TURNS && !said_fail
+                && conf_has_network(conf)) {
                 said_fail = 1;
                 netlog("no carrier after %ds with %s - giving up quietly\n",
                        WIFI_FAIL_TURNS * 5, conf);
-                led_fail();
             }
         } else {
             nudges = 0;
@@ -3032,11 +3176,13 @@ static void net_main(void)
                 if (!netup) {
                     netup = 1;
                     /* Fully up: the head comes home to the bottom, the ring
-                     * fills from there to the top, brightens and fades. */
-                    led_finish();
-                    /* Ring handed back and the network is up: services that
-                     * wait on the boot completing may now start. */
-                    close(open("/run/net-up", O_WRONLY | O_CREAT, 0644));
+                     * fills from there to the top, brightens and fades. Not
+                     * when the firmware already has it. */
+                    if (!nw.released)
+                        led_finish();
+                    /* Ring handed back: services that wait on the boot
+                     * completing may now start. */
+                    close(open(BOOT_DONE, O_WRONLY | O_CREAT, 0644));
                     /* The boot is confirmed: the device is reachable, which
                      * is the property that makes it fixable without hands.
                      * An image on trial waits for the controller instead —
@@ -3372,7 +3518,8 @@ int main(int argc, char **argv)
     if (tries < 0)
         tries = 0;
     note("stage=boot try=%d\n", tries + 1);
-    if (tries >= MAX_TRIES && access(GOODIMG, R_OK) == 0) {
+    if (tries >= MAX_TRIES && access(GOODIMG, R_OK) == 0
+        && !good_is_running()) {
         note("rollback: %d unconfirmed boots, restoring known-good\n", tries);
         restore_good(tries);            /* reboots; returns only on failure */
     }
@@ -3541,16 +3688,15 @@ int main(int argc, char **argv)
     svc_add("net", NULL, NULL, NULL);       /* forked in-process, see below */
     svc_add("syslogd", syslogd, NULL, NULL);
     svc_add("klogd", klogd, NULL, NULL);
-    /* EchoMuse waits for the network stage to finish, and the wait is about
-     * the LED RING as much as connectivity. The firmware claims the ring the
+    /* EchoMuse waits for the network stage to finish or give up (net_wait),
+     * and the wait is about the LED RING. The firmware claims the ring the
      * moment it starts, so a server starting mid-boot drives the same twelve
      * LEDs as the boot progress bar and the two fight — the identical
      * two-writer conflict, over the same i2C device, that the kernel's
-     * boot_animation caused. Waiting for /run/net-up means the ring has
-     * finished and faded before the firmware touches it, and EchoMuse has a
-     * controller to reach when it does start. */
+     * boot_animation caused. Waiting for BOOT_DONE means the ring has
+     * finished before the firmware touches it. */
     svc_add("echomuse", echomuse, "/data/local/bin/start_server.sh",
-            "/run/net-up");
+            BOOT_DONE);
     /* `req` is given even though start_console() supplies its own argv: the
      * supervisor's absent-check reads req, falling back to argv[0], and this
      * service has neither. Without it an unexecutable shell is respawned every

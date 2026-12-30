@@ -1934,6 +1934,83 @@ The plane is chosen **per batch** in `cmd/server.go`, not once at
 registration: the control connection can drop and re-register against a
 different controller without the scanner callback being rebuilt.
 
+### New WiFi over Bluetooth, for an Echo that lost its own (2026-12-25)
+
+- **The Echo as a peripheral works on the MT6625/27** (15LE, emOS 32-bit, HA's
+  iOS app, `ble_probe -improv`): found, a network received, "unable to
+  connect" and success both shown by the app. Improv needs a plain ATT server
+  and 31 bytes of advertisement; nothing of BlueZ.
+- **Across the house it did not work**: 52 links in under two minutes, none
+  carrying a packet (37 ended 0x3E, 15 0x08). Close to, it did. Not pursued:
+  whoever sets an Echo up stands next to it (Wil). Unexplained: on one link
+  the Echo read the phone at -59 dBm for a second and at about -97 from then
+  on, how far away is not recorded.
+- **An iPhone picks a 720 ms supervision timeout** and lost the link in the
+  second its network arrived, coming back two minutes later to read the
+  outcome. So the outcome outlives the link, and the Echo asks for 6 s once a
+  link works, which iOS granted; that link held 2.5 minutes at -90 to -107.
+- **The error goes out before the state** on a failed join: the iOS app sends
+  its network again the moment it reads Authorized.
+- **iOS keeps the first name it saw for an address**, so an Echo's name must
+  not change with its state. HA lists one Echo twice: its server's scan by
+  address, the phone's own by name.
+- **The firmware's own setup on 15LE** (2026-12-25/26, build 20261225-1104,
+  taken off WiFi by pointing its conf at a network that does not exist): hold,
+  phone, press, and it was on the network 11 s after the press, registered
+  with the controller in the same second, token intact, the phone's link
+  still up. A wrong passphrase was reported after 45 s and the previous conf
+  put back, marker and backup gone.
+- **HA's iOS app then sits on "Connected" for ever**, and that is the app: its
+  Improv SDK calls `didConnect` from `didDisconnectPeripheral`
+  (improv-wifi/sdk-iOS `BluetoothManager.swift`, read 2026-12-25), so tapping
+  through the error disconnects the phone and shows it as connected. The Echo
+  logged the phone leaving 6 s after the error. The way out is to close the
+  sheet and tap Add again, which needs another press on the Echo.
+- **Encryption works with the app as it is** (15LE, 2026-12-26). Improv is
+  cleartext, and no client has pairing code of its own, but refusing the write
+  with Insufficient Authentication makes iOS pair and repeat it: a pairing
+  prompt, then the network, over LE Secure Connections. The Bluetooth 4.0 chip
+  takes a key worked out in Go. All seven links that day; nothing is left in the
+  phone's Bluetooth list, and it asks again next time. Android, a browser and
+  HA's own server (BlueZ, or an ESPHome proxy) are untested, and the firmware
+  requires encryption.
+- **A wrong passphrase ends the join at the second WRONG_KEY**, 27 s after the
+  network was sent against 45 s before.
+- **The right passphrase can fail once just after a wrong one**. Of six joins made straight after a wrong passphrase, two needed a
+  second try and took 20 and 27 s, the rest 6-12 s; none needed a third. So
+  one refusal must never be believed. Believing two costs nothing the 45 s
+  wait would have saved: hostap holds off 20 s after the second. Seen from
+  supplicant output buffered across restarts, so which try got which reason is
+  not certain. A join Wil believed correct was refused twice on the
+  first retry; a typo was not excluded.
+- **Rescued from a cold start with no network** (15LE, 2026-12-26, emOS
+  emos-v0.13-dev.1 installed as a trial over the network, build
+  20261226-0152-dev): power pulled with the conf naming a network that does
+  not exist. The firmware started 131 s into the boot, the button and the
+  phone did the rest, on the network 14 s after the press and registered
+  within 45 s of that. Before this, emOS never started the firmware without a
+  network, and every earlier test had cut the WiFi of a running Echo, which
+  hid it.
+- **To a network with no controller and home again** (15LE and the radar 035T,
+  2026-12-30): each joined a phone's hotspot, kept it, took a second hold and
+  went home with its token intact, every link encrypted. The radar's first conf
+  was Android's own file, 15LE's emOS's.
+- **A browser works, encrypted** (15LE, 2026-12-30, Chrome on macOS, the
+  improv-wifi.com BLE button): link encrypted, on the network 7 s after it was
+  sent, registered 2 s later. Identify works from there too. Windows, Linux and
+  Android are untested.
+- **The old network's address outlives it on emOS** (same day): both reported
+  home joined while still holding the hotspot's 172.20.10.x, so a network with
+  no DHCP would have been called a success. Dropped on every switch now
+  (`wifi/addr.go`).
+- **So does the controller link** (same day): 035T, moved to the hotspot from
+  the dashboard, passed the reconnect gate after 2 s on a connection that took
+  45 s to die, and stayed. The rollback came only at the next start, 20 s after
+  it. The released firmware's gate is the same `IsConnected`; now `NewLink`.
+- **SSIDs are case-sensitive and people type them by hand**: two of six tries
+  were a real network's name without its capitals, 45 s each and the same
+  "unable to connect".
+
 ### Each Echo's own Bluetooth address (#1136, 2026-11-07)
 
 Amazon writes each Echo's address into idme and its own stack loads it after
