@@ -39,7 +39,7 @@ _wifi_states: dict[str, dict] = {}
 
 # A change whose result never arrived (device bricked its network AND
 # rollback failed, or controller restarted) must not block retries forever.
-_WIFI_PENDING_TTL = 240  # device gates total ≤ ~135s + margin
+_WIFI_PENDING_TTL = 300  # device gates total ≤ 180s, then up to 45s going back + margin
 
 
 def wifi_state(device_id: str) -> dict:
