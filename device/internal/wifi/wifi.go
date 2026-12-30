@@ -109,7 +109,6 @@ const (
 	// cycle alone can eat most of it. Reverts re-associate to a known
 	// network well inside 20s, so only first-join pays the longer wait.
 	associateTimeout = 45 * time.Second
-	ipTimeout        = 20 * time.Second
 	// The reconnect gate covers mDNS rediscovery plus the control client's
 	// 5s retry cadence; generous because a false negative reverts a
 	// perfectly good network change.
@@ -161,6 +160,10 @@ var (
 	// is not root and cannot hand a file to AID_WIFI, and the uid it asks for
 	// is the whole assertion.
 	chownFile = os.Chown
+	// ipTimeout covers init noticing that its old DHCP client has no address
+	// any more (four 5 s turns, dropAddr) and a new one getting a lease.
+	ipTimeout = 45 * time.Second
+
 	// The steps of a change that need the hardware, so its decisions can be
 	// tested without it.
 	applyConf   = reloadConf
@@ -814,6 +817,7 @@ func change(ssidBytes []byte, psk string, connected func() bool) error {
 		} else {
 			clearMarker()
 			_ = os.Remove(backupPath())
+			dropAddr()
 		}
 		// Not for Join: the old network was already gone, and somebody is
 		// waiting at the Echo for the answer.
@@ -826,6 +830,7 @@ func change(ssidBytes []byte, psk string, connected func() bool) error {
 	if err := applyConf(composeConf(ssidBytes, psk)); err != nil {
 		return revert(err)
 	}
+	dropAddr()
 
 	if err := waitAssoc(ssidBytes, associateTimeout); err != nil {
 		return revert(err)
