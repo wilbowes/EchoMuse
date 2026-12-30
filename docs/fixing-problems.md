@@ -419,6 +419,25 @@ dashboard](#move-an-echo-to-a-new-wifi-network) instead.
    dark once the Echo has found the controller, usually within half a
    minute.
 
+### Use a computer instead of a phone
+
+You can do the same from a browser, with no Home Assistant app. We've tested
+Chrome on a Mac. Firefox and Safari can't do it.
+
+1. Close the Home Assistant app on your phone. The Echo talks to one phone or
+   computer at a time.
+2. Hold the action button for seven seconds, until the ring pulses slow blue.
+3. In Chrome, open [improv-wifi.com](https://www.improv-wifi.com/) and select
+   the button under **Improv via BLE**. The page belongs to the setup standard
+   the Echo uses, and your browser talks to the Echo directly.
+4. Pick **EchoMuse** and the four characters from the list.
+5. Press the action button once when the page asks you to authorise it.
+6. Enter the new network's name and password. If your computer asks to pair,
+   accept.
+
+**Identify** on that page makes the Echo's ring pulse violet for 30 seconds, so
+you can tell which one you've picked.
+
 ### If it doesn't work
 
 #### The app says it was unable to connect

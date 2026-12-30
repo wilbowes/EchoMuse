@@ -1994,6 +1994,10 @@ different controller without the scanner callback being rebuilt.
   2026-12-30): each joined a phone's hotspot, kept it, took a second hold and
   went home with its token intact, every link encrypted. The radar's first conf
   was Android's own file, 15LE's emOS's.
+- **A browser works, encrypted** (15LE, 2026-12-30, Chrome on macOS, the
+  improv-wifi.com BLE button): link encrypted, on the network 7 s after it was
+  sent, registered 2 s later. Identify works from there too. Windows, Linux and
+  Android are untested.
 - **The old network's address outlives it on emOS** (same day): both reported
   home joined while still holding the hotspot's 172.20.10.x, so a network with
   no DHCP would have been called a success. Dropped on every switch now
