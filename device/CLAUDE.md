@@ -221,7 +221,10 @@ beam, scoring and session. They bind new work in `internal/aec`, `echoref`,
 
 ## Boards: hardware is found by name (#541, 2026-10-04)
 
-`docs/boards.md` is the porter's guide; these must stay true. Parts are named
+**`docs/boards.md` → "Board facts" is the canonical spec** (LED and microphone
+angles, spacing, streams). Read it before asking Wil or calling a hardware fact
+unchecked; a new fact goes there and in `hardware.go` in the same change. The
+rest of it is the porter's guide; these must stay true. Parts are named
 in `pkg/board/hardware.go`, found once by `board.Resolve`, opened via
 `board.CurrentLayout()`. Registered: biscuit, radar (Echo gen 2 — never "Dot
 3"), donut (Echo Dot 3rd gen).

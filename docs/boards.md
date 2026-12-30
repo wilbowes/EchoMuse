@@ -13,6 +13,35 @@ that profile an unsupported Echo, and
 [device-controller-interface.md](device-controller-interface.md) for the wire
 protocol a board has to speak.
 
+## Board facts
+
+What each supported Echo is made of. **Look here first**: a fact in this table
+is settled. Angles are clockwise from 12 o'clock, seen from above, with the
+volume up button at 12.
+
+| | Dot 2 (`biscuit`) | Echo 2 (`radar`) | Dot 3 (`donut`) |
+|---|---|---|---|
+| In short | the reference board | **a Dot 2 on a bigger speaker**: same ring, microphones and buttons | its own layout |
+| Chip | MT8163 | MT8163 | MT8167B |
+| Volume up, action, volume down, mute | 0°, 90°, 180°, 270° | 0°, 90°, 180°, 270° | 0°, 90°, 180°, 270° |
+| Ring LEDs | 12, clockwise | 12, clockwise | 12, clockwise |
+| LED 0 | 225° | 225° | 195° |
+| LEDs beside the action button | 7 and 8 | 7 and 8 | 8 and 9 |
+| Edge microphones | ch0 330°, ch1 30°, ch2 90°, ch3 150°, ch4 210°, ch5 270° | ch0 330°, ch1 30°, ch2 90°, ch3 150°, ch4 210°, ch5 270° | ch0 0°, ch1 90°, ch2 180°, ch3 270° |
+| Centre microphone | ch6 | ch6 | none |
+| Centre to edge microphones | 36 mm | 36 mm | 32.5 mm |
+| Microphone stream | `TLV320AIC3101 Capture` | `TLV320AIC3101 Capture` | `TDM_Capture` |
+| Playback stream | `TLV320AIC3204 Playback` | `TLV320AIC3204 Playback` | `DL1_Playback` |
+| Playback loopback | ch7 left, ch8 right | ch7 left, ch8 right | its own stream, `DL1_AWB_Record` |
+| Bass guard | 115 Hz | 70 Hz | 70 Hz |
+
+No LED sits on an hour on any of them: 12, 3, 6 and 9 o'clock each fall between
+two.
+
+The firmware's copy is `device/pkg/board/hardware.go`, with how each value was
+found. `TestTheBoardFactsMatchTheCode` compares the two, so change them
+together.
+
 ## The aim
 
 - **One binary for every board**, on FireOS and on emOS. emOS is where every
@@ -270,9 +299,9 @@ An MT8167 board with its own layout; no input device or PCM shares the Dot
   from the unit's own `/system/vendor/etc/mixer_paths.xml`. The firmware runs
   the Dot 2's 2048-frame period on it.
 - **Microphones.** `TDM_Capture`, 4 channels of S32_LE at 16kHz (24 bits
-  used), one microphone per corner and none in the centre, on two
+  used), one microphone beside each button and none in the centre, on two
   tlv320aic3101 (ADC_A and ADC_B, which are also the only mutes). The wake
-  word listens on the first corner clockwise from the action button, ch1.
+  word listens on the one beside the action button, ch1.
   The playback loopback is its own PCM, `DL1_AWB_Record`, 2 channels of S16
   at 48kHz, and it **must be open before the microphones**: the other way
   round the amplifier loses its clock until reboot. The board states it as

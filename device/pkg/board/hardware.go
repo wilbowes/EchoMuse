@@ -288,14 +288,6 @@ var biscuitMics = MicArray{
 	EchoRefSide: 1,
 }
 
-// radarMics is biscuit's array with no pointer: its microphones' distances
-// have not been checked in radar's case.
-var radarMics = func() MicArray {
-	m := biscuitMics
-	m.RadiusMm = 0
-	return m
-}()
-
 // BiscuitMics is biscuit's array, for tools that read biscuit's captures.
 func BiscuitMics() MicArray { return biscuitMics }
 
@@ -386,10 +378,10 @@ var biscuitHardware = &Hardware{
 var radarHardware = &Hardware{
 	Keys:       []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
 	LEDRing:    I2C{Driver: "is31fl3236"},
-	RingLED0:   240, // biscuit's old number, not checked on a radar
+	RingLED0:   225, // as biscuit: the action button sits between LEDs 7 and 8 (035T, Wil, 2026-12-30)
 	Capture:    PCM{Name: "TLV320AIC3101 Capture"},
 	Playback:   PCM{Name: "TLV320AIC3204 Playback"},
-	Mics:       radarMics,
+	Mics:       biscuitMics, // the same array: order by tap test, the rest from Wil (2026-12-30)
 	MicMutes:   tlvMicMutes,
 	Routes:     tlvRoutes,
 	InputGains: tlvInputGains,
