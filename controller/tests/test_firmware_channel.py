@@ -15,6 +15,18 @@ def test_ordering():
     assert keys == sorted(keys) and len(set(keys)) == len(keys)
 
 
+def test_the_2027_numbers_follow_the_old_ones():
+    order = ["v2.21.0", "v2.21.0-43-geebbbc88", "v2027.1.0-ea.1",
+             "v2027.1.0-ea.2", "v2027.1.0", "v2027.1.1", "v2027.2.0-ea.1",
+             "v2027.9.0", "v2027.10.0", "v2028.1.0"]
+    keys = [firmware_key(v) for v in order]
+    assert keys == sorted(keys) and len(set(keys)) == len(keys)
+    assert firmware_update("v2.21.0", "v2027.1.0")
+    assert not firmware_update("v2027.1.0", "v2.21.1")
+    assert not offers_ea_firmware("v2027.1.0")
+    assert offers_ea_firmware("v2027.1.0-ea.1")
+
+
 def test_what_is_not_a_version():
     for v in ("20260926-1044-dev", "dev", "", None, "v2.17", "v2.17.0-ea.x"):
         assert firmware_key(v) is None, v

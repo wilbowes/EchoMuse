@@ -70,6 +70,8 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
         live.ns_asr = bool(effective["nsAsr"])
     if "saveUtterances" in effective:
         live.save_utterances = bool(effective["saveUtterances"])
+    if "wakeClipUpload" in effective:
+        live.wake_clip_upload = bool(effective["wakeClipUpload"])
     if "wakeClipCapture" in effective:
         live.wake_clip_capture = bool(effective["wakeClipCapture"])
         if not live.wake_clip_capture:

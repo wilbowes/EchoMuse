@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +75,9 @@ type Aligner struct {
 
 	dec decimator
 
+	// played is when the loopback last carried anything, UnixNano, 0 never.
+	played atomic.Int64
+
 	// smu guards the search state below: Observe runs on the capture
 	// loop, Take on the cancelling one.
 	smu         sync.Mutex
@@ -98,6 +102,13 @@ func New() *Aligner {
 // PushLoopback takes raw 48 kHz interleaved stereo S16LE and adds its left
 // channel, decimated to 16 kHz, to the reference.
 func (a *Aligner) PushLoopback(raw []byte) {
+	// Bit-exact zero while nothing plays (41C8, 3 x 120s, 2026-11-28).
+	for _, v := range raw {
+		if v != 0 {
+			a.played.Store(time.Now().UnixNano())
+			break
+		}
+	}
 	out := a.dec.run(raw)
 	a.mu.Lock()
 	for _, s := range out {
@@ -105,6 +116,13 @@ func (a *Aligner) PushLoopback(raw []byte) {
 		a.head++
 	}
 	a.mu.Unlock()
+}
+
+// PlayedWithin reports whether the loopback carried playback in the last d.
+// Unlike Take it needs no lock on the delay.
+func (a *Aligner) PlayedWithin(d time.Duration) bool {
+	at := a.played.Load()
+	return at != 0 && time.Since(time.Unix(0, at)) < d
 }
 
 // Locked reports whether a search has found the delay.

@@ -136,7 +136,17 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
     eye, not measured against marked positions.
   - The microphone `Lock` picks is unchanged. Picking it by arrival time
     instead gave no clear gain in transcripts (60 commands, offline).
-  - Owed: radar and donut (`RadiusMm` 0 keeps the old behaviour).
+  - Owed: radar (`RadiusMm` 0 keeps the old behaviour).
+  - **2026-12-29, the Dot 3 too.** 41C8, talker at 6 o'clock in a quiet lounge:
+    `Lock` picked the 9 o'clock microphone on 7 wakes of 8, then the 3 o'clock
+    one on the next two. Its array is 65mm between opposite microphones (Wil,
+    2026-11-04). The Go code on 16 minutes of film sound from one speaker close
+    to the volume-up side (2026-11-28 captures): 93 of 93 bursts within 30
+    degrees of it. Its loopback is its own PCM, bit-exact zero when idle (3 x
+    120s), so playback comes from there (`PlayedWithin`, held 500ms).
+    The LEDs of both Dots straddle the hours, so one bright LED was 15 degrees
+    off at every button: a direction between two LEDs now lights both alike, on every board
+    (`directionLift`, Wil's idea).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
 
@@ -782,8 +792,10 @@ above the rest). Its TDM is 4ch S32_LE at 16kHz on two tlv320aic3101, and:
   fitted.
 
 - **`RingLED0`** is the angle of the ring's LED 0 in the microphones' frame:
-  240 on biscuit, 195 on the donut, whose LEDs straddle the hours, LED 0 the
-  first clockwise past 6 o'clock (`ringLEDFor`).
+  225 on biscuit, 195 on the donut (`ringLEDFor`). Both rings straddle the
+  hours. Biscuit had 240 until 2026-12-29, 15 degrees off: LEDs 7, 10 and 2
+  lit on C95 read as 75, 165 and 285 degrees (Wil, 2026-12-24). Radar still
+  has 240, unchecked.
 
 - The idme `miccal.0-3` values are not applied: read as Q30 they are within
   0.3dB of each other, and stock's config names a Q14 default, so the format
@@ -804,6 +816,20 @@ jack tables and the Android `stop <service>` names.
 - **The Dot 3's eMMC cannot report wear.** H4G2a is eMMC 4.5 (EXT_CSD_REV 6);
   the life-time bytes 267-269 arrived in 5.0 and read 00 00 00, the spec's
   "not defined". "Not reported by this part" is the right answer.
+- **2026-12-29: the stats tick wrote to the eMMC through wpa_cli.** Android
+  5.1's wpa_cli (`/system/bin`, so FireOS 5 and the 64-bit emOS image) binds
+  its client socket to a file in `/data/misc/wifi/sockets`, made and deleted
+  on every call. C95: 60,000 write requests, 640 MB, in 5.3 days; 035T on the
+  32-bit image, whose own `/sbin/wpa_cli` uses `/tmp`: 223. On the same C95,
+  96 requests in 11 min 48 s before `wifi.Status` asked the supplicant itself,
+  0 in 11 min 42 s after. Life time estimate 01/01 before and since 2026-09-06.
+  Found from the folder's modification time: the file is always gone again.
+  `/sys/block/mmcblk0/stat` field 5 is the count, and reading it writes
+  nothing. On VVV (FireOS 5) 989 requests in 41 min before, about
+  1,450 an hour, and 190 in 21 min after, 543 an hour, with the sockets folder
+  untouched since the install. The rest is Android's own: `batterystats.bin`,
+  `procstats`, `property`, `timeservice_db`. (VVV also moved from a 12-24 build
+  to this one, so the fall is not all this change's.)
 - The Dot 3's boot reason after a plain `adb reboot` is `wdt_by_pass_pwk`,
   which the dashboard shows as a warning: its normal reboot misread as a
   fault (not fixed).

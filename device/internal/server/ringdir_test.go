@@ -3,21 +3,29 @@ package server
 import (
 	"math"
 	"testing"
+
+	"github.com/wilbowes/EchoMuse/pkg/board"
 )
 
-// The old mapping, kept here to hold biscuit to it: round to the nearest 30
-// degrees, then count from LED 0 at 240.
-func oldBiscuitLED(angleDeg float64) int {
-	norm := int(math.Round(angleDeg/30)) * 30
-	return ((norm - 240 + 360) % 360) / 30 % 12
-}
-
-func TestRingLEDForKeepsBiscuitsMapping(t *testing.T) {
-	for a := 0.0; a < 360; a += 1 {
-		if got, want := ringLEDFor(a, 240), oldBiscuitLED(a); got != want {
-			t.Errorf("%v degrees: LED %d, was %d", a, got, want)
+// The three LEDs read off the clock face on C95 (2026-12-24).
+func TestTheDot2RingIsWhereItWasRead(t *testing.T) {
+	led0 := ringOf(t, "biscuit")
+	for angle, want := range map[float64]int{75: 7, 165: 10, 285: 2} {
+		if got := ringLEDFor(angle, led0); got != want {
+			t.Errorf("%v degrees: LED %d, read as %d", angle, got, want)
 		}
 	}
+}
+
+func ringOf(t *testing.T, id string) float64 {
+	t.Helper()
+	for _, b := range board.Known {
+		if b.ID == id {
+			return b.Hardware.RingLED0
+		}
+	}
+	t.Fatalf("no board %q", id)
+	return 0
 }
 
 // The Dot 3's microphones are on the hours and its LEDs straddle them, LED 0
@@ -29,6 +37,46 @@ func TestRingLEDForTheDot3(t *testing.T) {
 	}{{180, 0}, {270, 3}, {0, 6}, {90, 9}, {195, 0}, {165, 11}, {359, 5}} {
 		if got := ringLEDFor(c.angle, 195); got != c.want {
 			t.Errorf("%v degrees: LED %d, want %d", c.angle, got, c.want)
+		}
+	}
+}
+
+// Where the light's middle is, whatever shape it takes, is within a quarter
+// of a gap of the voice.
+func TestTheLightIsCentredOnTheVoice(t *testing.T) {
+	for _, led0 := range []float64{225, 195} {
+		for a := 0.0; a < 360; a += 5 {
+			var x, y float64
+			for i, l := range directionLift(a, led0) {
+				s, c := math.Sincos((led0 + 30*float64(i)) * math.Pi / 180)
+				x, y = x+float64(l)*s, y+float64(l)*c
+			}
+			mid := math.Atan2(x, y) * 180 / math.Pi
+			if off := math.Abs(math.Remainder(mid-a, 360)); off > 7.51 {
+				t.Errorf("LED 0 at %v, voice at %v: light centred on %.0f", led0, a, mid)
+			}
+		}
+	}
+}
+
+// On both Dots an LED sits either side of every hour, so of every button and
+// every edge microphone: a voice there lights those two alike.
+func TestAVoiceOnTheHourLightsBothSides(t *testing.T) {
+	for _, id := range []string{"biscuit", "donut"} {
+		led0 := ringOf(t, id)
+		for hour := 0.0; hour < 360; hour += 30 {
+			var at []float64
+			for i, l := range directionLift(hour, led0) {
+				if l > 0 {
+					at = append(at, math.Remainder(led0+30*float64(i)-hour, 360))
+					if l != 150 {
+						t.Errorf("%s, %v degrees: LED %d lifted %d", id, hour, i, l)
+					}
+				}
+			}
+			if len(at) != 2 || at[0] != -at[1] || math.Abs(at[0]) != 15 {
+				t.Errorf("%s, %v degrees: lit %v degrees either side", id, hour, at)
+			}
 		}
 	}
 }

@@ -11,7 +11,9 @@ changing that area or reopening a decision.
 
 `cd controller && cp .env.example .env` (set `SERVER_IP`), `pip install -r
 requirements.txt`, `python em_controller.py` (Python 3.12); or
-`docker-compose up --build`. Dashboard `:8768`, devices `:8767`. Env:
+`docker-compose up --build`. Dependencies are edited in `requirements.in`;
+`requirements.txt` is generated from it with hashes by the `pip-compile`
+command in its header, never by hand (#1410). Dashboard `:8768`, devices `:8767`. Env:
 `SERVER_IP` (advertised via mDNS), `OWW_MODEL`/`OWW_THRESHOLD`,
 `DEVICE_APPROVAL` (`strict`/`auto`), `DEBUG` — read once at import, parsed as
 `== "1"` (em_start writes `"0"` for false), also add-on option `debug`.

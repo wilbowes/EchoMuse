@@ -372,6 +372,11 @@ DEFAULT_DEVICE_CONFIG = {
     # (em_config_sections.DEVICE_KEYS), written by POST /api/devices/{id}/ssh.
     "sshEnabled": False,
     "sshAuthorizedKeys": "",
+    # wakeClipUpload: a privately listening Echo also sends the ~2 s before each
+    # of its own wakes (em_wake_clip). Per Echo and never fleet, like SSH. Not
+    # wakeClipCapture: someone who turned that on while streaming must not start
+    # sending pre-wake audio by updating.
+    "wakeClipUpload": False,
     # controllerEndpoints: addresses an Echo dials before mDNS, in order —
     # [{host, port, tlsPort}]. Fleet-only (em_config_sections.FLEET_KEYS);
     # delivered as a file, not by the config push (em_endpoints). Empty =

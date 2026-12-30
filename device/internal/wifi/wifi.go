@@ -252,7 +252,7 @@ func CurrentSSID() string {
 // line is printf_encode'd like scan_results, and only the trailing CR a line
 // can carry is stripped: spaces at either end are part of an SSID.
 func currentSSIDBytes() []byte {
-	out, _ := wpaCli("status")
+	out := Status()
 	if !strings.Contains(out, "wpa_state=COMPLETED") {
 		return nil
 	}
@@ -624,8 +624,7 @@ func waitFor(what string, timeout time.Duration, cond func() bool) bool {
 }
 
 func associated() bool {
-	out, _ := wpaCli("status")
-	return strings.Contains(out, "wpa_state=COMPLETED")
+	return strings.Contains(Status(), "wpa_state=COMPLETED")
 }
 
 // associatedTo reports association specifically to the named network —
@@ -647,9 +646,8 @@ func waitForAssociation(ssid []byte, timeout time.Duration) bool {
 			return true
 		}
 		if time.Since(lastDiag) >= 5*time.Second {
-			out, _ := wpaCli("status")
 			state := "?"
-			for _, line := range strings.Split(out, "\n") {
+			for _, line := range strings.Split(Status(), "\n") {
 				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "wpa_state="); ok {
 					state = v
 					break

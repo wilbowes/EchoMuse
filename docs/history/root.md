@@ -132,6 +132,19 @@ The two halves version independently, so any pairing can occur in the field. Two
 
 ## Versioning / releases
 
+- **2026-12-29, releases become `YYYY.M.P` from 2027.1.0** (Wil). Controller
+  2.29, firmware 2.21 and emOS 0.12 were three unrelated numbers that told
+  nobody which went together or how old they were. Checked before deciding:
+  the released controllers from 2.15 to 2.29 and Home Assistant's
+  awesomeversion all order `2.x < 2027.1.0-ea.1 < 2027.1.0` with no code
+  change, so nothing in the field needs an update first. `-ea.N` stays because
+  those controllers cannot parse `b1`. Two faults found on the way
+  (2026-12-30): the tag checks accepted `v2027.13.0`, and accepted
+  `controller-v2027.1.0-ea.1`, one word short of the EA tag, so only
+  the add-on pin check stood between that slip and `:latest`; and a local firmware build made past an EA
+  tag (`-ea.1-5-gSHA`) was labelled `local-<timestamp>` on upload, since
+  `em_ota.extract_binary_version` knew only the form without `-ea.N`.
+
 Device firmware, controller and emOS are versioned independently from the same repo:
 
 - **Device**: plain `v*` tags (e.g. `v2.7.6`) → `release.yml` → GitHub Release with the `server` binary asset. The tag is embedded in the binary and compared against `firmware_ver` by OTA — don't change this scheme. **Early Access firmware is `vX.Y.Z-ea.N`, published as a GitHub prerelease** (2026-09-26). Every GA controller since 2.22.0 skips prereleases, so EA firmware cannot reach the GA fleet; a GA controller build (plain `X.Y.Z`) also skips anything named `-ea.N` in case the flag is ever missing, and EA and dev controllers offer both (`version.offers_ea_firmware`, `choose_firmware_release`). "Update available" is `version.firmware_update`, by version rather than string: `2.17.0-ea.1 < 2.17.0-ea.2 < 2.17.0 < 2.17.0-3-g…`, so a device ahead of the offered release is never offered it (the string rule offered EA firmware a GA "downgrade"). A device version that is not a version at all (a timestamped dev build) keeps the old any-difference rule.

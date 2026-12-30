@@ -52,6 +52,7 @@ KINDS: dict[str, str] = {
     "owwOnDevice": STR,
     "owwMinFrames": INT,
     "sshEnabled": BOOL,
+    "wakeClipUpload": BOOL,
     "sshAuthorizedKeys": STR,
     "bargeInEnabled": BOOL,
     "bargeInThreshold": FLOAT,

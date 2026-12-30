@@ -22,6 +22,7 @@ import em_shellplane
 import em_state
 import em_tasks
 import em_turn
+import em_wake_clip
 import em_wake_samples
 import em_wire
 import em_wsclose
@@ -67,6 +68,13 @@ async def _retire(ws) -> None:
         log.debug(f"[data] replaced connection did not close cleanly: {e!r}")
     finally:
         ws.transport.abort()
+
+
+def _on_wake_clip(device, raw: bytes) -> None:
+    sample = device.wake_clips.frame(raw, device.wake_clip_upload)
+    if sample is not None:
+        em_tasks.spawn(_persist_wake_candidate(device, sample))\
+            .add_done_callback(em_tasks.log_exception)
 
 
 async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
@@ -159,6 +167,9 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     continue
                 if raw and raw[0] == em_wire.BLE_GATT_TYPE:
                     em_ble_proxy.gatt_from_device(device.device_id, raw[1:])
+                    continue
+                if raw and raw[0] == em_wake_clip.FRAME_TYPE:
+                    _on_wake_clip(device, raw)
                     continue
                 if raw and raw[0] == em_listen.FRAME_TYPE:
                     # Private-listening session audio. The router holds it
