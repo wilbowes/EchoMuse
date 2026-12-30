@@ -1,9 +1,9 @@
 name: Controller Release (Docker image)
 
-# Controller releases are tagged controller-vX.Y.Z (device firmware keeps
-# plain vX.Y.Z — see release.yml). This builds the controller image and
+# Controller releases are tagged controller-vYYYY.M.P (device firmware is
+# plain vYYYY.M.P — see release.yml). This builds the controller image and
 # pushes it to GHCR as:
-#   ghcr.io/<owner>/echomuse-controller:X.Y.Z
+#   ghcr.io/<owner>/echomuse-controller:YYYY.M.P
 #   ghcr.io/<owner>/echomuse-controller:latest
 #
 # Deliberately no GitHub Release is created here: the controller's OTA
@@ -24,8 +24,8 @@ name: Controller Release (Docker image)
 
 # Two channels, one publish path — the image is identical, only the tag and
 # the add-on directory whose pin is checked differ:
-#   controller-v2.20.0        -> :2.20.0 + :latest   (GA,  controller/)
-#   controller-ea-v2.20.0-ea.1 -> :2.20.0-ea.1        (EA, controller-ea/)
+#   controller-v2027.1.0         -> :2027.1.0 + :latest (GA,  controller/)
+#   controller-ea-v2027.1.0-ea.1 -> :2027.1.0-ea.1      (EA, controller-ea/)
 #
 # EA never moves :latest. That tag is what docker-compose.deploy.yml pulls,
 # so an EA build touching it would push a prerelease to every standalone
@@ -68,7 +68,10 @@ jobs:
           # The outputs below are derived from the tag and interpolated into
           # later shell steps, and git allows $ ( ) ; in a tag name. Every
           # controller tag ever cut matches this; anything else stops here.
-          echo "$GITHUB_REF_NAME" | grep -Eq '^controller-(ea-)?v[0-9]+\.[0-9]+\.[0-9]+(-ea\.[0-9]+)?$' || {
+          # Month 1-12 as in release.yml. The two prefixes are matched apart
+          # so that controller-v...-ea.N, one word short of the EA tag, stops
+          # here and not only at the add-on pin check below.
+          echo "$GITHUB_REF_NAME" | grep -Eq '^controller-(v(2\.[0-9]+|20[2-9][0-9]\.([1-9]|1[0-2]))\.(0|[1-9][0-9]*)|ea-v(2\.[0-9]+|20[2-9][0-9]\.([1-9]|1[0-2]))\.(0|[1-9][0-9]*)-ea\.[1-9][0-9]*)$' || {
             echo "::error::$GITHUB_REF_NAME is not a controller version tag"; exit 1; }
           case "$GITHUB_REF_NAME" in
             controller-ea-v*)

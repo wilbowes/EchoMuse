@@ -1055,6 +1055,16 @@ hardware.
 
 ## Ducking: music and voice are separate planes on the device
 
+- **2026-12-30, D142: a stop said or sent during a voice turn waited for the
+  whole conversation.** 15LE: stop at 17:04:04 took effect at 17:04:58, because
+  the assistant kept asking which player was meant and each follow-up held the
+  speaker. The deferral dates from Echoes with one plane, where the music was
+  already paused on the wire. On one that ducks, `music_flush` cannot touch the
+  reply, so stop and pause now act at once; play and resume still wait. Home
+  Assistant had shown `playing` throughout: `push_media_state` sends
+  `reported_state` whatever it is handed, and that ignored `pending`.
+  `reported_state` now answers with what the deferred command will leave.
+
 **A voice turn DUCKS music; it does not pause it** — on firmware announcing
 the `audio_mix` capability. Music rides its own frame types (`0x04`/`0x05`)
 into a second buffer on the device, and the two are mixed at the ALSA write.
@@ -2452,6 +2462,26 @@ The escrow reads the DONOR slot (`plan.donorDev`), not the slot LK reports
 booting, since the suffix says nothing about which image is running. The
 restore writes the escrow to A, which is what makes it boot.
 
+- **A slot is `stock` only when its contents match the SHA-1 in its own header**
+  (2026-12-25, `bootImageIntact`). `ANDROID!` and the cmdline are the first
+  bytes a write puts down, so a copy to B that lost power, or failed its
+  read-back twice, classified as a kept stock image and the next run overwrote
+  A, the only complete one. Reproduced on the fake Echo with B cut at half:
+  before, A became emOS and B was never written; after, B is copied again and
+  matches. Such a slot is `partial`: copied over in B, never built from in A,
+  and a refusal when no other slot holds stock. The hash is mkbootimg's `id`,
+  SHA-1 over kernel, ramdisk and second, each with its length. All 30 dumps we
+  hold with an `id` match (FireOS 5 and 6 biscuit, radar, donut, crumpet, rook,
+  lidar), including 0EFF's slot A after our FireOS flow (permissive cmdline,
+  Magisk 17.3). Not covered: Amazon's signature after the second, and an image
+  repacked by f1r30s' magiskboot with Magisk never installed, untested because
+  that binary does not run under qemu 6.2. The proven bytes are the escrow, so
+  the cost is one extra 16 MB read when both slots hold stock. Not yet run on a
+  real Echo.
+- **No Cancel step while the boot partition is written** (2026-12-25,
+  `bootWrite`). `abandonStep` only stops the page waiting; the `dd` carries on,
+  and "Step cancelled" invites an unplug. Hidden for the flash, the FireOS
+  patch and Magisk steps, and a restore. Pulling the cable still ends the step.
 - **Ours-vs-stock is decided in SHELL, not in the parser**, so no test of
   `classifyBootSlots` can reach it. It matches TWO markers: `emos.system=`,
   which the packer stamps, and `ramoops.mem_address=0x44400000`, which it has
