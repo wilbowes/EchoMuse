@@ -2,7 +2,7 @@
 Release UAT report: docs/uat-results/<version>.md, from the run's JSON.
 
     python report.py VERSION --controls controls.json --a11y a11y.json
-                     [--human human.json]
+                     [--flash flash.json] [--human human.json]
 
 The report is the record that ships with a release (Wil, 2026-09-26): what
 every dashboard control was seen to do, the accessibility scan, which actions
@@ -16,6 +16,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+import flash_idle
 import inventory
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,7 +69,15 @@ ABOUT = [
 ]
 
 
-def build(version: str, controls: dict, a11y: dict, human: dict | None) -> str:
+def flash_section(flash: dict) -> list[str]:
+    return ["## Flash writes while idle", "",
+            "Each Echo was left alone and its own count of writes to flash read before "
+            "and after. Flash wears with writes and can't be replaced.", "",
+            *(f"- {flash_idle.line(sn, r)}" for sn, r in flash.items()), ""]
+
+
+def build(version: str, controls: dict, a11y: dict, human: dict | None,
+          flash: dict | None = None) -> str:
     rows = controls["controls"]
     echoes = controls.get("echoes") or {controls.get("serial"): "emos"}
     for r in rows:
@@ -81,7 +90,8 @@ def build(version: str, controls: dict, a11y: dict, human: dict | None) -> str:
     out = [f"# UAT — {version}", ""]
     out += ABOUT
 
-    verdict = "PASS" if not fails and not dirty else "ISSUES"
+    flash_bad = [sn for sn, r in (flash or {}).items() if r["result"] in ("FAIL", "inconclusive")]
+    verdict = "PASS" if not fails and not dirty and not flash_bad else "ISSUES"
     where = (f"{len(echoes)} real Echoes" if len(echoes) > 1 else "a real Echo")
     out += [f"**{verdict}.** {len(rows)} dashboard controls checked on {where}: "
             + ", ".join(f"{n[k]} {k}" for k in ORDER if n[k]) + ". "
@@ -122,6 +132,9 @@ def build(version: str, controls: dict, a11y: dict, human: dict | None) -> str:
                    + f" | {r['detail'].replace('|', '/')} |")
     out += ["", "Results: " + "; ".join(f"**{k}** {v}" for k, v in MEANING.items()), ""]
 
+    if flash:
+        out += flash_section(flash)
+
     out += ["## Accessibility", ""]
     for v, issues in views.items():
         out.append(f"- `{v}`: " + (", ".join(f"{i['id']} ({i.get('nodes', '?')})" for i in issues)
@@ -147,10 +160,12 @@ if __name__ == "__main__":
     ap.add_argument("version")
     ap.add_argument("--controls", required=True)
     ap.add_argument("--a11y", required=True)
+    ap.add_argument("--flash")
     ap.add_argument("--human")
     a = ap.parse_args()
     md = build(a.version, json.load(open(a.controls)), json.load(open(a.a11y)),
-               json.load(open(a.human)) if a.human else None)
+               json.load(open(a.human)) if a.human else None,
+               json.load(open(a.flash)) if a.flash else None)
     dest = ROOT / "docs" / "uat-results" / f"{a.version}.md"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(md)

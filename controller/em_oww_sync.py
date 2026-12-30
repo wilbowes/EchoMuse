@@ -259,7 +259,8 @@ async def reconcile(device_id: str, live) -> bool:
         return True
     mode_off = em_shadow.normalise_mode(effective.get("owwOnDevice")) == em_shadow.MODE_OFF
 
-    desired, _ = em_oww_assets.desired_assets(wanted_models(device_id))
+    words = wanted_models(device_id)
+    desired, _ = em_oww_assets.desired_assets(words)
     try:
         state = await device_state(live)
     except Exception as e:
@@ -325,7 +326,12 @@ async def reconcile(device_id: str, live) -> bool:
     # selected classifier being present ("repair", not "deaf") says nothing
     # about whether the runtime it loads was (#1355).
     scorer_arrived = bool(pushed & em_oww_assets.SCORER_NAMES)
-    if action == "deaf" or stream_arrived or scorer_arrived:
+    # Either chosen word, not just the first: "deaf" is about the first alone,
+    # so a second word installed here stayed unloaded until the next save.
+    # desired lists the chosen words' classifiers ahead of the stock ones.
+    chosen = [a.name for a in desired if a.kind == "classifier"][:len(words)]
+    word_arrived = bool(pushed & set(chosen))
+    if action == "deaf" or stream_arrived or scorer_arrived or word_arrived:
         await live.send_control({"type": "config", **em_wake_bar.apply(em_config_types.well_typed(device_id, effective))})
     if action == "deaf":
         await em_events.push_log(

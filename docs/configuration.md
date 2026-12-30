@@ -340,6 +340,16 @@ silent. That means the Echo waits to hear back from the controller first,
 one network round trip. Needs firmware that announces `wake_cue`; on older
 firmware the toggle is disabled and says so.
 
+### Follow-up listening time
+How long you have to start answering when Home Assistant asks you a question,
+from 1 to 15 seconds (default 5). It only covers the wait: once you start
+talking, you have up to 20 seconds. A longer time keeps the microphone open
+longer when nobody answers. The wake word and the action button always wait
+5 seconds.
+
+On older firmware the Echo always waits 5 seconds while it listens for the
+wake word itself, so the setting is disabled and says so.
+
 ### Sensitivity (Precise ↔ Eager)
 The confidence bar the recogniser must clear.
 
@@ -433,8 +443,11 @@ detection** set to **On the controller**. The controller keeps a short
 in-memory audio buffer and saves a clip when its score reaches **Minimum
 sample score**, plus every actual wake trigger. In the developer diagnostic
 mode (shown as **Diagnostic (streams)**) it also saves crossings reported by
-the Echo. A clip includes audio before and
-after the score peak; it does not continuously write room audio to disk.
+the Echo. A clip starts about 3 seconds before the score that opened it. A
+trigger clip then keeps about 0.5 seconds after the crossing, so it can be
+replayed through the model. That half second can include the start of the
+command spoken after the wake word. Capture writes only these bounded clips;
+it does not continuously write room audio to disk.
 
 Review clips in the device's Activity panel. Label each as **Wake word**,
 **Not wake word**, or **Unsure**. This makes a reviewable set of positive and
@@ -1104,6 +1117,10 @@ it still asks GitHub when you press it.
   above. Playing, downloading, labeling and deleting them is admin-only.
   Labeling a clip additionally copies it into a permanent archive on disk,
   organised by label — still never uploaded, still admin-only to reach.
+  An Echo that detects its own wake word has a separate switch on its own
+  page, **Save wake clips** (off by default): after each wake it also sends the
+  controller the 2 seconds before it, which on a false wake is whatever the
+  room was saying. Those clips are kept and reviewed the same way.
 - **Device serials, WiFi credentials, network names and your fleet's
   configuration.** These live only in the controller's database.
 - **Support bundles** are built only when you ask for one, and sharing the

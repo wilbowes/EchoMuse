@@ -214,6 +214,13 @@ type MicArray struct {
 	// Centre is the centre microphone's channel, the one the wake word
 	// listens on by default; -1 when the board has none.
 	Centre int
+	// RadiusMm is the edge microphones' distance from the centre, which the
+	// ring's pointer turns into arrival times (beamformer/pointer.go). It
+	// needs a loopback too, in the frame or as its own PCM, to know when the
+	// Echo is playing.
+	// 0: not measured on this board, and the ring shows the microphone in
+	// use instead.
+	RadiusMm float64
 	// EchoRef is a channel carrying the device's own playback in the same
 	// frame as the microphones, -1 when there is none.
 	EchoRef int
@@ -268,8 +275,9 @@ var biscuitMics = MicArray{
 	Perimeter: []Mic{
 		{0, 330}, {1, 30}, {2, 90}, {3, 150}, {4, 210}, {5, 270},
 	},
-	Centre:  6,
-	EchoRef: 8,
+	Centre:   6,
+	RadiusMm: 36,
+	EchoRef:  8,
 	// Three evenly spaced edge mics beside the centre's wake stream: at 3 m
 	// over full-volume replies ch6 caught 4.25 of 11 barge-ins and ch0/2/4
 	// 8.25 (15LE, 2026-11-20). Radar shares the array.
@@ -279,6 +287,14 @@ var biscuitMics = MicArray{
 	// arrived on ch7 and R=1200Hz on ch8 (SETUP.md, 2026-08-29).
 	EchoRefSide: 1,
 }
+
+// radarMics is biscuit's array with no pointer: its microphones' distances
+// have not been checked in radar's case.
+var radarMics = func() MicArray {
+	m := biscuitMics
+	m.RadiusMm = 0
+	return m
+}()
 
 // BiscuitMics is biscuit's array, for tools that read biscuit's captures.
 func BiscuitMics() MicArray { return biscuitMics }
@@ -303,8 +319,12 @@ var donutMics = MicArray{
 	Perimeter: []Mic{
 		{Ch: 1, Angle: 90}, {Ch: 2, Angle: 180}, {Ch: 3, Angle: 270}, {Ch: 0, Angle: 0},
 	},
-	Centre:  -1,
-	EchoRef: -1,
+	Centre: -1,
+	// 65mm between opposite microphones (Wil, 2026-11-04). Until this was
+	// stated the ring showed the microphone Lock picked: 41C8, 2026-12-29,
+	// talker at 6 o'clock, it chose 9 on 7 wakes of 8, then 3 on the next two.
+	RadiusMm: 32.5,
+	EchoRef:  -1,
 	// The speaker sits under these mics: during a reply 41C8's raw capture
 	// peaked at -10dBFS, so at the default 6dB of headroom 1-2.5% of samples
 	// clipped and the canceller left the echo only 7.5dB down; at 12dB none
@@ -329,8 +349,11 @@ var biscuitHardware = &Hardware{
 		{Name: "mtk-kpd", Fallback: "/dev/input/event1"}, // action, mute
 		{Name: "keys", Fallback: "/dev/input/event2"},    // volume
 	},
-	LEDRing:     I2C{Driver: "is31fl3236", Fallback: "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"},
-	RingLED0:    240,
+	LEDRing: I2C{Driver: "is31fl3236", Fallback: "/sys/devices/soc/11007000.i2c/i2c-0/0-003f"},
+	// The LEDs straddle the hours, three to a quarter. Three lit one at a time
+	// on C95 and read off the clock face all give 225 (Wil, 2026-12-24); it
+	// was 240, which put the light 15 degrees off.
+	RingLED0:    225,
 	MuteLEDGPIO: "444",
 	Capture:     PCM{Name: "TLV320AIC3101 Capture", Fallback: &PCMAddr{0, 24}},
 	Playback:    PCM{Name: "TLV320AIC3204 Playback", Fallback: &PCMAddr{0, 23}},
@@ -363,10 +386,10 @@ var biscuitHardware = &Hardware{
 var radarHardware = &Hardware{
 	Keys:       []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
 	LEDRing:    I2C{Driver: "is31fl3236"},
-	RingLED0:   240,
+	RingLED0:   240, // biscuit's old number, not checked on a radar
 	Capture:    PCM{Name: "TLV320AIC3101 Capture"},
 	Playback:   PCM{Name: "TLV320AIC3204 Playback"},
-	Mics:       biscuitMics,
+	Mics:       radarMics,
 	MicMutes:   tlvMicMutes,
 	Routes:     tlvRoutes,
 	InputGains: tlvInputGains,

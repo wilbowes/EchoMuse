@@ -126,8 +126,14 @@ BLE_ADVERTS_TYPE   = 0x06
 # device that announced the same capability (#656), as BLE_GATT_TYPE frames in
 # both directions. A message on a new frame code is negotiated both ways for
 # the usual reason: sent to a side that does not read it, it vanishes.
+#
+# "opus_turns": this controller can decode turn audio sent as Opus, 0x09
+# (em_opus). Announced only where libopus loads (em_opus.announce).
+#
+# "wake_clip": this controller stores wake clips (em_wake_clip). An Echo set
+# to send them does so only when it sees this.
 CONTROLLER_FEATURES = ["ble_adverts_data", "listen_session", "output_chain",
-                       "ble_connect"]
+                       "ble_connect", "opus_turns", "wake_clip"]
 BLE_GATT_TYPE      = em_ble_gatt.FRAME_BLE_GATT
 SPEAKER_FRAME_TYPE = 0x02
 SPEAKER_EOS_TYPE   = 0x03

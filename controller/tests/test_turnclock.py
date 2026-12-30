@@ -6,7 +6,30 @@ first audio frame silently shortened the listening window and answered
 window` fails against the old turn-start-only logic, which is how it was
 verified.
 """
+import asyncio
+
+import pytest
+
 import em_turnclock as tc
+
+
+def test_follow_up_seconds():
+    for value in (None, "", "10", 7.5, True):
+        assert tc.follow_up_seconds(value) == 5
+    for seconds in (1, 5, 10, 15):
+        assert tc.follow_up_seconds(seconds) == seconds
+    # The firmware takes 1-15 and reads anything else as 5.
+    assert tc.follow_up_seconds(0) == 1
+    assert tc.follow_up_seconds(60) == 15
+
+
+def test_follow_up_silence_and_speech():
+    def closes(now, speech=False):
+        return tc.no_speech_verdict(now, 0, 0, speech, no_speech_timeout=10)[0]
+
+    assert not closes(6)
+    assert closes(10.1)
+    assert not closes(12, speech=True)
 
 
 def test_speech_seen_never_closes_the_turn():
@@ -234,3 +257,43 @@ def test_a_non_positive_wait_falls_back_rather_than_expiring_at_once():
     # "0" would abandon every turn the instant it started.
     assert tc.tts_wait_seconds("0") == tc.TTS_WAIT_DEFAULT
     assert tc.tts_wait_seconds("-30") == tc.TTS_WAIT_DEFAULT
+
+
+# ── Stream hard cap: restarted once on first speech ──────────────────────────
+
+def test_no_speech_windows_respects_follow_up_and_mic_gate():
+    assert tc.no_speech_windows(None, False) == {}
+    assert tc.no_speech_windows(None, True) == {}
+    assert tc.no_speech_windows(15, False) == {"no_speech_timeout": 15}
+    assert tc.no_speech_windows(15, True) == {
+        "no_speech_timeout": 15,
+        "first_audio_grace": 15,
+    }
+
+
+@pytest.mark.parametrize("speech_times, end", [
+    ([], 20),              # A silent stream still ends.
+    ([14], 34),            # A late answer gets the full 20 seconds.
+    ([14, 19, 30], 34),    # Further speech cannot extend the cap.
+    ([0], 20),             # Immediate speech keeps the original limit.
+])
+def test_stream_timeout(monkeypatch, speech_times, end):
+    async def run():
+        loop = asyncio.get_running_loop()
+        now = 0
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "time", lambda: now)
+            with pytest.raises(asyncio.TimeoutError):
+                async with tc.stream_timeout() as on_speech:
+                    for now in speech_times:
+                        on_speech()
+                    now = end - 0.1
+                    # Give due timers and then cancellation a chance to run.
+                    await asyncio.sleep(0)
+                    await asyncio.sleep(0)
+                    now = end
+                    await asyncio.sleep(0)
+                    await asyncio.sleep(0)
+            assert now == end
+
+    asyncio.run(run())

@@ -1,8 +1,10 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 
+import em_config_types
 import em_oww_models as owm
 import _sources
 
@@ -112,6 +114,23 @@ def test_in_use_by_matches_path_refs_only(tmp_path):
         "device-d": None,
     }
     assert owm.in_use_by(str(model), configs) == ["device-a"]
+
+
+def test_in_use_by_counts_the_second_wake_word(tmp_path):
+    model = tmp_path / "hey_clara.onnx"
+    model.write_bytes(b"m")
+    configs = {
+        "global":   {"owwModel": "hey_jarvis_v0.1", "owwModel2": ""},
+        "device-a": {"owwModel": "hey_jarvis_v0.1", "owwModel2": str(model)},
+        "device-b": {"owwModel": str(model), "owwModel2": str(model)},
+    }
+    assert owm.in_use_by(str(model), configs) == ["device-a", "device-b"]
+
+
+def test_every_model_setting_protects_its_file():
+    """A third word added to the config without the delete guard fails here."""
+    keys = {k for k in em_config_types.KINDS if re.fullmatch(r"owwModel\d*", k)}
+    assert keys == set(owm.MODEL_KEYS)
 
 
 # ── display_name ──────────────────────────────────────────────────────────

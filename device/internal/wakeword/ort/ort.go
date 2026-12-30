@@ -10,7 +10,7 @@
 // Feeding it: the parent package owns all buffering and calls the three
 // methods here in a fixed order per 80ms chunk. One Inferer belongs to one
 // goroutine, matching wakeword.Detector's own contract. Inferers opened on the
-// same Runtime with the same files share the ORT sessions, which hold no
+// same Runtime with the same, unchanged files share the ORT sessions, which hold no
 // per-stream state (the streaming embedding's state is the Inferer's), so a
 // scorer per microphone does not load the models again; each shared session
 // runs one call at a time under its own mutex.
@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"sync"
 	"unsafe"
 
@@ -156,8 +157,25 @@ type sharedStream struct {
 	refs int
 }
 
+// shareKey names a session by the file's contents as well as its path (size
+// and modification time stand in for them). A re-trained model reuses its
+// name, and the rebuild opens the new scorer before it closes the old one, so
+// a key of the path alone found the old session still open and handed it back:
+// the new file was on disk and the old weights went on scoring (#1444). With
+// both in the key the two sessions live side by side until the last scorer on
+// the old one closes.
 func shareKey(path string, o Options) string {
-	return fmt.Sprintf("%s|%d|%v|%v", path, o.Threads, o.XNNPACK, o.AllowSpinning)
+	return fmt.Sprintf("%s|%s|%d|%v|%v", path, FileSig(path), o.Threads, o.XNNPACK, o.AllowSpinning)
+}
+
+// FileSig is a file's size and modification time as it is now, "" when it is
+// absent or a directory.
+func FileSig(path string) string {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return ""
+	}
+	return fmt.Sprintf("%d@%d", st.Size(), st.ModTime().UnixNano())
 }
 
 // acquire returns the session for path, loading it on first use.

@@ -45,6 +45,11 @@ function isIngress() {
   return document.baseURI.includes('/hassio_ingress/');
 }
 
+// The commands for the setup our docs publish, which names its compose file:
+// without -f, compose looks for docker-compose.yml and finds nothing.
+const CTRL_UPDATE_COMMAND = 'docker compose -f docker-compose.deploy.yml pull\n'
+  + 'docker compose -f docker-compose.deploy.yml up -d';
+
 // Why WebUSB is unavailable, or null when it is fine.
 //
 // The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
@@ -2327,7 +2332,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   button used to be a default-weight pill reading "Approve
                   Device", which read as an acknowledgement rather than a
                   decision — say what it does, then size it like it matters. */}
-              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--text),var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
+              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
                 <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--text2)', lineHeight: 1.5, marginBottom: 'var(--space-7)' }}>
                   Approving adds this device to your fleet: it receives the fleet
                   configuration, gets a voice satellite Home Assistant can drive,
@@ -2648,6 +2653,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 localCapable={!device.connected || !!device.owwLocalCapable}
                 listen={device.connected ? device.listen : null}
                 wakeCueCapable={!device.connected || !!device.wakeCueCapable}
+                followUpTimeoutCapable={!device.connected || !!device.followUpTimeoutCapable}
                 wakeWord2Capable={!device.connected || !!device.wakeWord2Capable}
                 volumeCueCapable={!device.connected || !!device.volumeCueCapable}
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
@@ -2655,6 +2661,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 stockSoundCapable={device.connected && !!device.stockSoundCapable}
                 wakeMicCapable={!device.connected || !!device.wakeMicCapable}
                 board={device.board || ''}
+                androidBluetooth={device.baseOs !== 'emos'}
                 sendspinCapable={!device.connected || !!device.sendspinCapable}
                 sendspinPanel={device.connected && device.sendspinCapable
                   ? <SendspinPairing deviceId={device.device_id} status={device.sendspin} isAdmin={isAdmin}/>
@@ -2663,6 +2670,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 blePanel={device.connected && device.bleConnectCapable
                   ? <BleProxyKey deviceId={device.device_id} status={device.bleProxy} isAdmin={isAdmin}/>
                   : null}
+                wakeClipPanel={<WakeClipSwitch deviceId={device.device_id}
+                  capable={!device.connected || !!device.wakeClipCapable}
+                  on={!!(device.config || {}).wakeClipUpload} isAdmin={isAdmin}/>}
                 sshPanel={device.sshCapable
                   ? <SshAccess deviceId={device.device_id} status={device.ssh}
                       own={device.config || {}} isAdmin={isAdmin}/>
@@ -4705,6 +4715,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const [emosTarget, setEmosTarget] = useState(null);
   // Which slot keeps stock and which one emOS goes in — see chooseBootSlots.
   const [emosPlan, setEmosPlan]     = useState(null);
+  // A restore is running. Its write must not be offered a cancel: see bootWrite.
+  const [restoring, setRestoring]   = useState(false);
   const [emosImage, setEmosImage]   = useState(null);
   // Holds the operator's own copy of the escrowed image when this session no
   // longer has one — a page reload loses emosRef, which is exactly when the
@@ -4795,6 +4807,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   function abandonStep(reason, idx = step) {
     stepEpoch.current++;
     setRunning(false);
+    setRestoring(false);
     setWaiting(false);
     markStep(idx, 'error');
     addLog(reason, 'error');
@@ -5501,11 +5514,13 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // Amazon's userspace on every device, untouched, which is why a device with
   // emOS in both boot slots still runs.
   //
-  // Three states per slot, off one 512-byte header read:
+  // Four states per slot, off one 512-byte header read:
   //   absent  no such partition
   //   empty   no ANDROID! magic — nothing bootable there
   //   ours    magic, and our own emos.system= on the cmdline
   //   stock   magic, no stamp — somebody else's, i.e. Amazon's
+  // and a fifth, `partial`, given to a `stock` slot whose contents do not match
+  // the SHA-1 in its own header — see bootImageIntact.
   // Whether a boot image is OURS, judged from its cmdline.
   //
   // The same two markers the emOS flow's slot probe uses, and they must stay
@@ -5563,6 +5578,39 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     return out;
   }
 
+  // Is a boot image all there? `ANDROID!` is the first thing a write puts down,
+  // so a copy cut short by a power loss, or one that failed its read-back,
+  // still has a perfect header. Slot B in that state read as a kept stock
+  // image, and the next run overwrote slot A, the only good one.
+  //
+  // mkbootimg's `id` (offset 576) settles it: SHA-1 over kernel, ramdisk and
+  // second, each followed by its u32 length. Checked 2026-12-25 on stock images
+  // from biscuit (FireOS 5 and 6), radar, donut, crumpet, rook and lidar, and on
+  // slots carrying our permissive cmdline (not hashed) or repacked by Magisk
+  // (rehashed): all match. What follows the second (Amazon's signature) is not
+  // covered. Anything that cannot be proved, an empty id included, is false.
+  async function bootImageIntact(bytes) {
+    if (!bytes || bytes.length < 608
+        || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'ANDROID!') return false;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const page = dv.getUint32(36, true);
+    if (page < 2048 || page > 16384 || (page & (page - 1))) return false;
+    const parts = [];
+    let at = page, total = 0;
+    for (const field of [8, 16, 24]) {
+      const size = dv.getUint32(field, true);
+      if (at + size > bytes.length) return false;
+      parts.push(bytes.subarray(at, at + size), bytes.subarray(field, field + 4));
+      total += size + 4;
+      at += Math.ceil(size / page) * page;
+    }
+    const all = new Uint8Array(total);
+    let o = 0;
+    for (const p of parts) { all.set(p, o); o += p.length; }
+    const sha = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+    return sha.every((b, i) => b === bytes[576 + i]);
+  }
+
   // The decision, pure so it can be tested without a device.
   //
   // **amonet v2's bootloader on biscuit starts boot_a whatever the BCB says**
@@ -5579,6 +5627,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     const st = (s) => slots[s].state;
     if (st('a') !== 'stock' && st('b') !== 'stock') {
       const both = st('a') === 'ours' && st('b') === 'ours';
+      const cut = ['a', 'b'].filter(x => st(x) === 'partial').map(x => x.toUpperCase());
+      if (cut.length) {
+        return { ok: false, reason:
+          `The stock FireOS boot image in slot ${cut.join(' and slot ')} is incomplete or `
+          + 'altered: its contents do not match its own checksum, which is what an '
+          + 'interrupted write leaves behind. There is no complete one on this Echo to '
+          + 'build from. Nothing has been written. Restore your escrowed boot image '
+          + '(the echomuse-stock-boot file from an earlier run) into that slot first, '
+          + 'then run this again.' };
+      }
       return { ok: false, reason: both
         ? 'Both boot slots already hold emOS, so there is no stock FireOS boot '
           + 'image on this device to build from or fall back to. Restore your '
@@ -5594,6 +5652,9 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
         + 'device. Nothing has been read or written.' };
     }
 
+    // A `partial` slot counts as holding no stock image: in B it is copied over,
+    // in A it is never built from.
+    //
     // Stock in A: build from it, and make sure B keeps a copy before A is
     // overwritten. Stock only in B: build from B, which stays as it is.
     const donor = st('a') === 'stock' ? 'a' : 'b';
@@ -5619,7 +5680,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
 
     const kept = preserve
-      ? `stock FireOS is copied to slot B and kept there (slot B holds ${st('b')} today)`
+      ? `stock FireOS is copied to slot B and kept there (slot B holds ${st('b') === 'partial' ? 'an incomplete copy' : st('b')} today)`
       : donor === 'a'
         ? 'slot B already holds a stock FireOS image and keeps it'
         : 'stock FireOS stays in slot B';
@@ -7728,6 +7789,15 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     addLog('  WiFi NVRAM record written from this device\'s own /system (stock default).', 'ok');
   }
 
+  // The whole of a boot partition, through a file in /tmp.
+  async function _readBootPartition(c, dev) {
+    const ddOut = await c.shell(`dd if=${dev} of=/tmp/emos_ref.img bs=1048576 2>&1`);
+    addLog(ddOut.trim() || '(done)');
+    const bytes = await c.pull('/tmp/emos_ref.img');
+    await c.shell('rm -f /tmp/emos_ref.img');
+    return bytes;
+  }
+
   // Step 2 — escrow. THE MOST IMPORTANT STEP IN THE FLOW, because it is the
   // only one that makes every step after it reversible.
   async function runEscrowBoot(c) {
@@ -7802,8 +7872,18 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // not running, which is the same answer this arrives at, and it has no BCB
     // to point afterwards.
     let plan = null, slots = null;
+    const held = {};     // a proven slot's whole contents, by slot
     if (boot.layout === 'v2') {
       slots = classifyBootSlots(probe);
+      for (const x of ['a', 'b']) {
+        if (slots[x].state !== 'stock') continue;
+        addLog(`Reading slot ${x.toUpperCase()} to check its boot image is complete (10–20s)…`);
+        const bytes = await _readBootPartition(c, slots[x].dev);
+        if (await bootImageIntact(bytes)) { held[x] = bytes; continue; }
+        slots[x].state = 'partial';
+        addLog(`  slot ${x.toUpperCase()}: the image does not match its own checksum, so it `
+             + 'is not used as a stock image.', 'warn');
+      }
       addLog(`  slot A: ${slots.a.state}, slot B: ${slots.b.state}`);
       plan = chooseBootSlots(slots, (probe.match(/SUFFIX=(\S*)/) || [])[1] || '');
       if (!plan.ok) throw new Error(plan.reason);
@@ -7828,14 +7908,16 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     }
     addLog(`  lk_a (${donorProbe.lkDev || 'not found'}): ${donorProbe.lk || 'unreadable'}`);
     const toCheck = plan
-      ? ['a', 'b'].filter(x => slots[x].state === 'stock')
-                  .map(x => ({ name: `boot_${x}`, dev: slots[x].dev }))
+      ? Object.keys(held).map(x => ({ name: `boot_${x}`, bytes: held[x] }))
       : [{ name: 'the boot image', dev: boot.target }];
     const heads = [];
     for (const t of toCheck) {
-      await c.shell(`dd if=${t.dev} of=/tmp/em_head.img bs=65536 count=1 2>/dev/null`);
-      const head = await c.pull('/tmp/em_head.img');
-      await c.shell('rm -f /tmp/em_head.img');
+      let head = t.bytes && t.bytes.subarray(0, 65536);
+      if (!head) {
+        await c.shell(`dd if=${t.dev} of=/tmp/em_head.img bs=65536 count=1 2>/dev/null`);
+        head = await c.pull('/tmp/em_head.img');
+        await c.shell('rm -f /tmp/em_head.img');
+      }
       heads.push({ name: t.name, arch: await _kernelArchOf(head) });
     }
     const gate = donorVerdict({ probe: donorProbe, layout: boot.layout, heads, files,
@@ -7879,11 +7961,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     // The escrow is the STOCK image — the build input and the undo. On v2 that
     // is the donor slot, which is not necessarily the one LK reports booting.
     const refDev = plan ? plan.donorDev : boot.target;
-    addLog(`Reading ${refDev} off the device (10–20s)…`);
-    const ddOut = await c.shell(`dd if=${refDev} of=/tmp/emos_ref.img bs=1048576 2>&1`);
-    addLog(ddOut.trim() || '(done)');
-    const ref = await c.pull('/tmp/emos_ref.img');
-    await c.shell('rm -f /tmp/emos_ref.img');
+    // On v2 it has been read already: the bytes escrowed are the bytes proven.
+    let ref = plan ? held[plan.donor] : null;
+    if (!ref) {
+      addLog(`Reading ${refDev} off the device (10–20s)…`);
+      ref = await _readBootPartition(c, refDev);
+    }
 
     const magic = new TextDecoder().decode(ref.slice(0, 8));
     if (magic !== 'ANDROID!') {
@@ -8434,7 +8517,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       }
       if (perr) {
         throw new Error(`${perr}\n\nSlot A has NOT been touched and still boots stock FireOS. `
-          + 'Slot B held no stock image before this, so nothing was lost.');
+          + 'Slot B held no complete stock image before this, so nothing was lost.');
       }
       addLog('Stock FireOS is now kept in slot B.', 'ok');
     }
@@ -8523,6 +8606,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   // the same bytes.
   async function restoreEscrowedBoot(file) {
     setRunning(true);
+    setRestoring(true);
     try {
       const c = adb;
       if (!c) throw new Error('There is no ADB connection. Click Reconnect and try again.');
@@ -8606,6 +8690,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
       addLog(`Restore failed: ${e.message}`, 'error');
     } finally {
       setRunning(false);
+      setRestoring(false);
     }
   }
 
@@ -9029,7 +9114,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     try { await c.shell('su -c reboot'); } catch {}
     await c.close();
     setAdb(null);
-    addLog('Device rebooting. It will appear in the controller dashboard within ~30s via mDNS.', 'ok');
+    addLog('Device rebooting. It will appear in the controller dashboard within ~30s.', 'ok');
   }
 
   async function runStep(stepIdx, useLatest) {
@@ -9229,6 +9314,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
   const progressPct = Math.min(100, ((doneCount + (running ? 0.35 : 0)) / STEPS.length) * 100);
   const upcoming = STEPS.slice(step + 1, step + 3);
   const stepFailed = !running && stepState[step] === 'error';
+  // Steps that write the boot partition. Cancelling only stops the wizard
+  // WAITING: the writes carry on underneath, and the page then says the step is
+  // over, which invites an unplug mid-write. A pulled cable still ends the
+  // step, through the disconnect listener.
+  const bootWrite = restoring
+    || ['flash_emos', 'patch_boot', 'install_magisk'].includes(cur.id);
   // Evaluated per render rather than held in state: a browser relaunched with
   // the flag set is a new page load, so there is nothing to invalidate.
   const usbBlocked = webUsbBlocked();
@@ -9660,7 +9751,12 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 without this the only way out is reloading the page, which
                 loses the transcript the operator would otherwise paste into
                 an issue. */}
-            {running && (
+            {running && bootWrite && (
+              <p className="em-wizard-recovery__hint" style={{ color: 'var(--warn)' }}>
+                Writing the boot partition. Keep the cable in: this step can't be cancelled.
+              </p>
+            )}
+            {running && !bootWrite && (
               <div style={{ marginBottom: 10, display: 'flex', gap: 8 }}>
                 <Pill danger onClick={() => abandonStep('Step cancelled.')}>Cancel step</Pill>
               </div>
@@ -9769,8 +9865,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {isDone && (
               <div style={{ margin: '6px 0 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--ok)', lineHeight: 1.7 }}>
-                  Provisioning complete. The device has rebooted and will discover the controller via mDNS,
-                  appearing in the dashboard as a pending device within ~30s.
+                  Provisioning complete. The device has rebooted and will appear in the dashboard
+                  as a pending device within ~30s.
                 </div>
                 <div><Pill accent onClick={onClose}>Done</Pill></div>
               </div>
@@ -10074,7 +10170,7 @@ const STAGE_MONO = "var(--font-mono)";
 // be silently wrong.
 const CONFIG_SECTIONS = {
   "playback": ["eqBands", "eqLoudness", "duckDb", "responseLevel", "limiterEnabled", "limiterThreshold", "limiterRelease", "bassGuardEnabled", "bassGuardDb", "streamReply", "volumeButtonSound"],
-  "wakeword": ["owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
+  "wakeword": ["owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "followUpTimeoutS", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
   "microphones": ["adcMicpga", "adcDigitalGain", "micGainDb", "beamformingEnabled", "beamAngle", "wakeMic", "aecEnabled", "aecDelayMs", "aecTailMs", "aecRefSource", "nsAsr", "saveUtterances"],
   "ring": ["ledScene", "ledListenColor", "ledThinkColor", "ledFestive", "remoteVolumeArc", "meterAttack", "meterDecay", "meterFloor", "meterGamma", "meterRef", "meterCurve"],
   "advanced": ["agcEnabled", "vadThreshold", "vadSpeechMs", "vadSilenceMs", "buttonSingleTapEvent", "buttonMultiTapMs", "consolePassword", "consoleTimeoutMin", "controllerEndpoints"],
@@ -10097,7 +10193,7 @@ Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => {
 const STATE_KEYS = ['startupVolume'];
 // Mirror of em_config_sections.DEVICE_KEY_DEFAULTS — one Echo's own, never
 // the fleet's: off unless set on that Echo.
-const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '' };
+const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '', wakeClipUpload: false };
 
 // Effective config = fleet, with the device's own values layered over it for
 // the sections it overrides. This must FILTER rather than blind-merge
@@ -10257,7 +10353,8 @@ function onDeviceMode(config) {
 // private unless the Echo said so: `streams === null` is "not known yet".
 function listenStatusText(listen) {
   switch (listen.state) {
-    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word';
+    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word'
+      + (listen.clips ? '. Each wake then also sends the 2 seconds before it (wake clips are on)' : '');
     case 'degraded':   return `Now: button only — ${listen.reason}`;
     case 'controller': return 'Now: streaming continuously to the controller';
     case 'diagnostic': return 'Now: streaming continuously (diagnostic)';
@@ -10301,16 +10398,19 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             holdCapable = true, triggerCapable = true,
                             localCapable = true, listen = null,
                             hwEchoRef = false, hwRefCapable = true,
-                            emosFleet = true, wakeCueCapable = true,
+                            emosFleet = true, wakeCueCapable = true, followUpTimeoutCapable = true,
                             wakeWord2Capable = true,
                             volumeCueCapable = true,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
                             stockSoundCapable = false,
-                            wakeMicCapable = true, board = '',
+                            wakeMicCapable = true, board = '', wakeClipPanel = null,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null, overrides = null }) {
+                            sshPanel = null, overrides = null,
+                            androidBluetooth = true }) {
+  // androidBluetooth defaults TRUE: the warning it shows is about something
+  // that cannot be undone, so only an Echo known to run emOS goes without it.
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -10670,9 +10770,13 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
-        chips={<ScopeChip tone="controller">Controller</ScopeChip>}
+        chips={<>
+          {onDeviceMode(config) !== 'off' && <ScopeChip tone="device">Device</ScopeChip>}
+          {onDeviceMode(config) !== 'on' && <ScopeChip tone="controller">Controller</ScopeChip>}
+        </>}
         desc="The words this Echo wakes to. It listens for them itself unless Wake word detection below says the controller does. Sensitivity sets how sure it must be; when the controller listens, near-misses are counted on the Activity tab."
-        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
+        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}
+        after={onDeviceMode(config) === 'on' ? wakeClipPanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {WW_MODELS.map(m => wakeTile({ value: m.value, label: m.label, sub: m.value }))}
@@ -10752,7 +10856,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>
               <Toggle label="Barge-in" sub={(config.aecEnabled ?? true)
                   ? 'wake word interrupts playback'
-                  : 'wake word interrupts playback — turn on Echo cancel (AEC) under 03 Microphones first'} value={config.bargeInEnabled ?? false} onChange={v => set('bargeInEnabled', v)}/>
+                  : 'wake word interrupts playback — turn on Echo cancel (AEC) under 03 Microphones first'} value={config.bargeInEnabled ?? true} onChange={v => set('bargeInEnabled', v)}/>
               <Slider label="Barge threshold" sub="wake confidence needed during playback — raise it if a response cuts itself short"
                 value={bargeTrack} min={BARGE_T_MIN} max={BARGE_T_MAX} step={BARGE_T_STEP}
                 formatValue={() => bargeT.toFixed(2)}
@@ -10762,17 +10866,17 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
               <Slider label="Arbitration window" sub="ms within which Echoes that hear you count as one request, and one answers; 0 disables" value={config.wakeArbitrationMs ?? 700} min={0} max={2000} step={50} unit="ms" onChange={v => set('wakeArbitrationMs', v)}/>
-              <Toggle label="Save wake-word samples"
+              {!(onDeviceMode(config) === 'on' && wakeClipPanel) && <Toggle label="Save wake-word samples"
                 sub={onDeviceMode(config) === 'off'
                   ? 'saves clips for review in Activity'
-                  : "only works with wake word detection On the controller"}
+                  : "only works with wake word detection On the controller; for an Echo that listens itself, turn on wake clips on that Echo's page"}
                 disabled={onDeviceMode(config) !== 'off'}
-                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>
+                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>}
               <Slider label="Minimum sample score" sub="lower catches more near-misses, but more ordinary speech too"
                 disabled={onDeviceMode(config) !== 'off'}
                 value={config.wakeClipMinScore ?? 0.20} min={0.05} max={0.95} step={0.01} formatValue={v => v.toFixed(2)} onChange={v => set('wakeClipMinScore', v)}/>
               <Slider label="Clips kept per device" sub="how many captured clips are kept for review — oldest are pruned as new ones arrive"
-                disabled={onDeviceMode(config) !== 'off'}
+                disabled={onDeviceMode(config) !== 'off' && !(onDeviceMode(config) === 'on' && wakeClipPanel)}
                 value={config.wakeClipKeep ?? 50} min={10} max={500} step={10} unit="clips"
                 formatValue={v => Math.round(v)} onChange={v => set('wakeClipKeep', Math.round(v))}/>
               {/* Accessibility first: the ring is the only other sign the Echo
@@ -10793,6 +10897,15 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                   ]}
                   onChange={v => set('wakeSoundLevel', v)}/>
               )}
+              {/* An Echo streaming to the controller needs nothing from its
+                  firmware here; one listening for itself ends the wait itself. */}
+              <Slider label="Follow-up listening time"
+                sub={followUpTimeoutCapable || onDeviceMode(config) === 'off'
+                  ? 'how long you have to start answering when Home Assistant asks a question; longer keeps the microphone open longer'
+                  : 'needs newer firmware on this Echo, which always waits 5 seconds'}
+                disabled={!followUpTimeoutCapable && onDeviceMode(config) !== 'off'}
+                value={config.followUpTimeoutS ?? 5} min={1} max={15} step={1} unit="s"
+                formatValue={v => Math.round(v)} onChange={v => set('followUpTimeoutS', Math.round(v))}/>
               {/* Where the wake word is detected (docs/listening.md). Two
                   choices; "shadow" is a developer diagnostic, set through the
                   API and shown here only on an Echo already in it, labelled as
@@ -10876,14 +10989,14 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             <Slider label="Mic gain" sub="fixed gain on the 24-bit capture, pre-16-bit stream" value={config.micGainDb ?? 24} min={0} max={42} unit="dB" onChange={v => set('micGainDb', v)}/>
             <Slider label="Beam angle" sub="-1 = auto (onset-ratio selection)" value={config.beamAngle ?? -1} min={-1} max={359} step={1} onChange={v => set('beamAngle', v)}/>
             <Toggle label="Beamforming" sub="perimeter mic lock during turns" value={config.beamformingEnabled ?? true} onChange={v => set('beamformingEnabled', v)}/>
-            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? false} onChange={v => set('aecEnabled', v)}/>
+            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? true} onChange={v => set('aecEnabled', v)}/>
             <Toggle label="Noise suppression" sub="DTLN denoise on speech-to-text audio only — helps fans/hum, not TV speech" value={config.nsAsr ?? false} onChange={v => set('nsAsr', v)}/>
             <Slider label="AEC delay"
               sub={hwEchoRef
                 ? 'not used — this device has a hardware echo reference'
                 : 'playback write-to-ear latency compensation'}
               disabled={hwEchoRef}
-              value={config.aecDelayMs ?? 250} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
+              value={config.aecDelayMs ?? 0} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
             <Slider label="AEC tail"
               sub={hwEchoRef
                 ? 'fixed at 80ms — this device has a hardware echo reference'
@@ -11083,15 +11196,16 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         {subHeader('Speech gate')}
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-2) var(--space-10)', ...inputStyle }}>
           <Slider label="Threshold" sub="RMS above this = speech (pre-gain units)" value={config.vadThreshold ?? 0.001} min={0.0001} max={0.02} step={0.0001} onChange={v => set('vadThreshold', v)}/>
-          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 160} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
-          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 800} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
+          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 32} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
+          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 900} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
         </div>
       </Stage>
 
       {/* 06 BLUETOOTH */}
       <Stage n="06" title="Bluetooth"
         chips={<><ScopeChip tone="device">Device</ScopeChip><ScopeChip tone="controller">Controller</ScopeChip></>}
-        desc="Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant. Enabling permanently switches the Dot's Bluetooth chip away from Android's stack (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)."
+        desc={'Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant.'
+          + (androidBluetooth ? " On an Echo running FireOS 5, turning it on permanently takes the Bluetooth chip from Android (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)." : '')}
         scope={scopeEl('bluetooth')} dim={secStyle('bluetooth')}
         after={(config.bleProxyConnections ?? false) ? blePanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
@@ -11177,6 +11291,35 @@ function BleProxyKey({ deviceId, status, isAdmin }) {
       {key && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Home Assistant asks for this on the BT Proxy device. Anyone with it can use this Echo's connections.</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
+  );
+}
+
+// WakeClipSwitch: whether ONE privately listening Echo also sends the audio
+// before each of its own wakes. Saved at once, not with "Push config": it is
+// this Echo's, never the fleet's (em_config_sections.DEVICE_KEYS). What the
+// Echo is really doing is the "Now:" line (listen.clips), never this switch.
+function WakeClipSwitch({ deviceId, capable, on, isAdmin }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (enabled) => {
+    setBusy(true); setError('');
+    try {
+      await API.post(`/api/devices/${deviceId}/wake_clip`, { enabled });
+    } catch (e) {
+      setError(e.error || e.message || 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Toggle label="Save wake clips" disabled={!isAdmin || busy || (!capable && !on)}
+        sub={capable
+          ? 'after each wake, this Echo also sends the 2 seconds before it, to review in Activity. A false wake sends whatever the room was saying. Saves at once'
+          : "needs newer firmware on this Echo"}
+        value={on} onChange={save}/>
+      {error && <div style={{ color: 'var(--error)', fontSize: 'var(--fs-sm)' }}>{error}</div>}
+    </>
   );
 }
 
@@ -12165,13 +12308,15 @@ function App() {
               }}>{ctrlRelease.notes}</pre>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
                             marginTop:'var(--space-7)', lineHeight:1.6 }}>
-                Update it yourself, from wherever your compose file lives:
+                {isIngress()
+                  ? 'Update EchoMuse in Home Assistant, as you would any other app.'
+                  : 'Update it yourself, in the folder that holds your compose file:'}
               </div>
-              <pre style={{
+              {!isIngress() && <pre style={{
                 fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--lcd-green)',
                 background:'rgba(0,0,0,0.35)', border:'1px solid rgba(0,0,0,0.5)',
                 borderRadius:'var(--radius-md)', padding:'var(--space-5) var(--space-6)', margin:'var(--space-4) 0 0', overflowX:'auto',
-              }}>docker compose pull &amp;&amp; docker compose up -d</pre>
+              }}>{CTRL_UPDATE_COMMAND}</pre>}
               {ctrlRelease.release_url && (
                 <a href={ctrlRelease.release_url} target="_blank" rel="noreferrer"
                    style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',

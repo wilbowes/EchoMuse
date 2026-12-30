@@ -8,8 +8,10 @@ Moved out of em_controller (2026-11) with no change to the class body.
 
 import asyncio
 import collections
+import functools
 import json
 import logging
+import time
 
 from websockets.asyncio.server import ServerConnection as WebSocketServerProtocol
 
@@ -19,6 +21,7 @@ import em_events
 import em_limiter
 import em_listen
 import em_mbc
+import em_opus
 import em_pacing
 import em_platform
 import em_player
@@ -26,10 +29,12 @@ import em_playstart
 import em_rttlog
 import em_scenes
 import em_shadow
+import em_speechgate
 import em_tap_burst
 import em_tasks
 import em_tcp
 import em_volume
+import em_wake_clip
 import em_wake_samples
 import em_wakelevel
 import em_wire
@@ -68,6 +73,22 @@ OWW_THRESHOLD = em_db.DEFAULT_DEVICE_CONFIG["owwThreshold"]
 # excursions on this fleet peak around 1.7s, and the device's own buffer holds
 # ~5.5s, so a blip inside this window is inaudible.
 DATA_RECONNECT_GRACE_S = 3.0
+
+
+def _one_voice_stream(send):
+    """
+    Let one voice stream onto an Echo's 0x02 plane at a time, in call order.
+
+    The Echo has no stream id, and pacing keeps a clip on the socket for nearly
+    its own length, so without this a second one (two tts.speak, a reply over
+    an announcement) alternates with it every 43 ms. Cancelled while it waits,
+    a stream sends nothing, not even its end.
+    """
+    @functools.wraps(send)
+    async def in_turn(self, *args):
+        async with self._voice_plane:
+            return await send(self, *args)
+    return in_turn
 
 
 class Device:
@@ -146,9 +167,11 @@ class Device:
         # buffer. Anything that must not write over live audio has to test
         # this, not `speaking`.
         self.speaker_busy = 0
+        self._voice_plane = asyncio.Lock()   # see _one_voice_stream
 
         # Transient state — read by em_device_view.merge_device()
         self.speaking  = False
+        self.spoke_at: float | None = None   # monotonic, when speaking last cleared
         self.muted     = False
         # HA's wake word picker (#286); seeded from the DB at connect.
         self.wake_word_enabled = True
@@ -189,6 +212,7 @@ class Device:
         # consulted when 2+ devices are connected — a solo fleet never
         # pays the latency.
         self.wake_arb_ms:   int   = 300
+        self.follow_up_s:   int   = 5    # followUpTimeoutS
         # Q1 fix (2026-07-05 review): openwakeword's built-in speexdsp noise
         # suppressor — 16kHz-native, applied controller-side, only to the
         # wake path (cannot affect STT audio since STT never sees it). Like
@@ -209,6 +233,10 @@ class Device:
         # Wake-word training clips use the already-streamed wake audio. The
         # default is off because these clips may contain private speech.
         self.wake_clip_capture: bool = False
+        # Clips a privately listening Echo sends after its own wakes
+        # (em_wake_clip): the stored setting, and the one arriving.
+        self.wake_clip_upload: bool = False
+        self.wake_clips = em_wake_clip.Assembler()
         self.wake_clip_min_score: float = 0.20
         self.wake_capture: em_wake_samples.WakeCapture = em_wake_samples.WakeCapture()
         # streamReply: play a reply from HA's early streaming signal rather than
@@ -282,6 +310,7 @@ class Device:
         # it with the configured mode and the firmware's capability.
         self.listen_reported: str | None = None
         self.listen_reason: str = ""
+        self.listen_clips: bool = False
         # Which session audio reaches a turn (em_listen.SessionRouter), and
         # the session the current turn is listening on.
         self.listen_router = em_listen.SessionRouter()
@@ -302,6 +331,7 @@ class Device:
         # `mono` (em_listen.DeviceClock); dates a private wake's capture.
         self.device_clock = em_listen.DeviceClock()
         self.mic_gated = False
+        self.turn_opus = em_opus.TurnDecoder()
 
         # Per-room noise floor estimate (normalized RMS, 0..1), tracked from
         # the continuous wake stream in wake_word_listener. Measurement only —
@@ -477,6 +507,16 @@ class Device:
             or self.speaking
             or em_player.is_playing(self.device_id)
         )
+
+    def speech_scoring(self) -> str:
+        """How the speech gate scores a turn starting now (em_speechgate). A
+        turn has already ducked or paused our own music, so its state is read
+        as Home Assistant sees it; Sendspin's comes from the Echo."""
+        playing = (self.speaking or self.speaker_busy > 0
+                   or em_player.reported_state(self.device_id) == em_player.PLAYING
+                   or (self.sendspin or {}).get("state") == "playing")
+        since = None if self.spoke_at is None else time.monotonic() - self.spoke_at
+        return em_speechgate.scoring_for(playing=playing, since_spoke_s=since)
 
     # ── Playback completion ──────────────────────────────────────────
     #
@@ -772,6 +812,11 @@ class Device:
         return "sendspin" in (self.capabilities or [])
 
     @property
+    def follow_up_timeout_capable(self) -> bool:
+        """The firmware takes a wait for speech on `mic_start` (#1400)."""
+        return "no_speech_timeout_s" in (self.capabilities or [])
+
+    @property
     def wake_cue_capable(self) -> bool:
         """
         Whether this firmware can play its own wake sound (#120). The
@@ -835,6 +880,12 @@ class Device:
         return "oww_trigger" in (self.capabilities or [])
 
     @property
+    def wake_clip_capable(self) -> bool:
+        """Whether this firmware can send the audio before each of its own
+        wakes (em_wake_clip). Whether it IS comes from listen_view.clips."""
+        return em_wake_clip.CAPABILITY in (self.capabilities or [])
+
+    @property
     def oww_local_capable(self) -> bool:
         """Whether this firmware can listen privately (docs/listening.md).
         "Could it" — whether it IS comes from listen_view."""
@@ -846,6 +897,7 @@ class Device:
         return em_listen.resolve(
             em_shadow.normalise_mode(self.oww_on_device),
             self.capabilities, self.listen_reported, self.listen_reason,
+            self.listen_clips,
         )
 
     @property
@@ -947,8 +999,19 @@ class Device:
 
     async def mic_start_turn(self):
         """Start mic for a voice turn — signals device to lock the best directional mic."""
+        await self._start_locked_mic()
+
+    async def mic_start_follow_up(self, seconds: int) -> int | None:
+        """Return the negotiated window, or None for legacy turn defaults."""
+        if not self.follow_up_timeout_capable:
+            await self.mic_start_turn()
+            return None
+        await self._start_locked_mic(no_speech_timeout_s=seconds)
+        return seconds
+
+    async def _start_locked_mic(self, **options):
         self.mic_gated = True
-        await self.send_control({"type": "mic_start", "lock_mic": True})
+        await self.send_control({"type": "mic_start", "lock_mic": True, **options})
 
     async def mic_stop(self):
         await self.send_control({"type": "mic_stop"})
@@ -1041,6 +1104,8 @@ class Device:
         if self.speaking == value:
             return
         self.speaking = value
+        if not value:
+            self.spoke_at = time.monotonic()
         if value:
             # Mutually exclusive phases. Leaving `thinking` set meant the tile
             # FELL BACK to Thinking the moment speaking cleared, instead of
@@ -1052,10 +1117,43 @@ class Device:
         except BaseException:
             pass
 
+    # Seconds the last whole clip took to write to the socket (stream_speaker).
+    clip_write_seconds: float = 0.0
+
+    async def _hold_voice_lead(self, sent_seconds: float, started: float) -> float:
+        """
+        Wait until the reply is at most em_wire.VOICE_LEAD_S ahead of realtime,
+        and return the seconds waited; see the constant for why sending faster
+        is pure cost. Raced against cancel_event, never a bare sleep: a barge-in
+        or mute has to land inside the pacing gap rather than after it.
+        """
+        delay = em_pacing.lead_delay(
+            sent_seconds,
+            asyncio.get_event_loop().time() - started,
+            em_wire.VOICE_LEAD_S,
+        )
+        if delay > 0:
+            try:
+                await asyncio.wait_for(self.cancel_event.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                pass
+        return delay
+
+    @_one_voice_stream
     async def stream_speaker(self, pcm: bytes):
-        """Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS."""
+        """
+        Stream resampled mono 48kHz PCM as 0x02 frames, then 0x03 EOS. Leaves
+        the time spent writing, without the pacing, in clip_write_seconds.
+
+        Paced like stream_speaker_chunks. It was not until 2026-12-27: a whole
+        clip (an announcement, or a reply fetched complete) went out as fast as
+        the socket took it, 63 s of audio in 3.9 s, so a keepalive ping waited
+        behind all of it and we closed the link on a healthy Echo at 30 s.
+        """
         self.begin_data_stream()
         await self._set_speaking(True)
+        started = asyncio.get_event_loop().time()
+        self.clip_write_seconds = 0.0
         try:
             offset = 0
             while offset < len(pcm):
@@ -1067,7 +1165,14 @@ class Device:
                     # up to one full period (~42ms at 48kHz) of the last word is
                     # silently dropped because the old loop required a full period.
                     chunk = chunk + bytes(em_wire.SPEAKER_BYTES - len(chunk))
+                await self._hold_voice_lead(
+                    offset / em_wire.SPEAKER_BYTES * em_wire.SPEAKER_PERIOD_SECONDS,
+                    started)
+                if self.cancel_event.is_set():
+                    break
+                t_send = asyncio.get_event_loop().time()
                 await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
+                self.clip_write_seconds += asyncio.get_event_loop().time() - t_send
                 offset += em_wire.SPEAKER_BYTES
         finally:
             # NOT where speaking clears — see em_playback.run_post_turn_playback. This
@@ -1086,6 +1191,7 @@ class Device:
             except BaseException:
                 pass  # WS gone / re-cancelled — device flush self-heals on reconnect
 
+    @_one_voice_stream
     async def stream_speaker_chunks(self, pcm_chunks, stream_eq):
         """
         Stream an asynchronous PCM source as one device speaker session.
@@ -1125,29 +1231,14 @@ class Device:
                     "sent to device"
                 )
             else:
-                # Hold the queue to em_wire.VOICE_LEAD_S ahead of realtime — see the
-                # constant for why sending faster is pure cost. The first
-                # period is exempt so nothing delays the start of playback,
-                # and the lead is then free to build at full speed until it
-                # is reached, which keeps the prime gate as prompt as it was.
-                delay = em_pacing.lead_delay(
-                    sent_seconds,
-                    asyncio.get_event_loop().time() - first_send_time,
-                    em_wire.VOICE_LEAD_S,
-                )
-                if delay > 0:
-                    paced_seconds += delay
-                    # Raced against cancel_event, never a bare sleep: a
-                    # barge-in or mute has to land inside the pacing gap
-                    # rather than after it, or pacing would add its own
-                    # latency to the thing it must never delay.
-                    try:
-                        await asyncio.wait_for(
-                            self.cancel_event.wait(), timeout=delay)
-                    except asyncio.TimeoutError:
-                        pass
-                    if self.cancel_event.is_set():
-                        return
+                # The first period is exempt so nothing delays the start of
+                # playback, and the lead is then free to build at full speed
+                # until it is reached, which keeps the prime gate as prompt
+                # as it was.
+                paced_seconds += await self._hold_voice_lead(
+                    sent_seconds, first_send_time)
+                if self.cancel_event.is_set():
+                    return
             _t_send = asyncio.get_event_loop().time()
             await self.send_data(bytes([em_wire.SPEAKER_FRAME_TYPE]) + chunk)
             send_seconds += asyncio.get_event_loop().time() - _t_send

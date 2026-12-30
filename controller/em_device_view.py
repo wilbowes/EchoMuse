@@ -81,7 +81,8 @@ def _listen_json(live) -> dict | None:
     view = getattr(live, "listen_view", None)
     if view is None:
         return None
-    return {"state": view.state, "streams": view.streams, "reason": view.reason}
+    return {"state": view.state, "streams": view.streams, "reason": view.reason,
+            "clips": view.clips}
 
 
 def _stored_volume(row):
@@ -248,8 +249,10 @@ def merge_device(row, boot: dict | None = None) -> dict:
         "owwLocalCapable": getattr(live, "oww_local_capable", False) if live else False,
         "listen":          _listen_json(live) if live else None,
         "wakeCueCapable": getattr(live, "wake_cue_capable", False) if live else False,
+        "followUpTimeoutCapable": getattr(live, "follow_up_timeout_capable", False) if live else False,
         "volumeCueCapable": getattr(live, "volume_cue_capable", False) if live else False,
         "wakeMicCapable": getattr(live, "wake_mic_capable", False) if live else False,
+        "wakeClipCapable": getattr(live, "wake_clip_capable", False) if live else False,
         "remoteVolumeArcCapable": getattr(live, "remote_volume_arc_capable", False) if live else False,
         "responseLevelCapable": getattr(live, "response_level_capable", False) if live else False,
         "stockSoundCapable": getattr(live, "stock_sound_capable", False) if live else False,

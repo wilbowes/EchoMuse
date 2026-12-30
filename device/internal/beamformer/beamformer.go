@@ -143,6 +143,12 @@ type Beamformer struct {
 	// micBuf holds the microphones MicChannels extracts beside the one in
 	// use, reused across periods: nothing keeps them past the canceller.
 	micBuf [][]byte
+
+	// point is where the ring points (pointer.go), nil on a board whose
+	// array has not been measured: there it shows the locked microphone.
+	point *pointer
+	// playing is NotePlaying's last word.
+	playing bool
 }
 
 // New creates a Beamformer for a board's microphone array.
@@ -171,6 +177,7 @@ func New(a board.MicArray) *Beamformer {
 		b.chanBuf[d] = make([]float32, periodFrames)
 		b.hfBuf[d] = make([]float32, periodFrames)
 	}
+	b.point = newPointer(b.candidateAngles, a.RadiusMm)
 	for i := range b.energyHistory {
 		b.energyHistory[i] = make([]float64, n)
 	}
@@ -256,6 +263,9 @@ func (b *Beamformer) Lock(enabled bool) {
 
 	b.lockedChannel = b.directionToChannel[best]
 	b.lastLockedDir = best
+	if b.point != nil {
+		b.point.start()
+	}
 }
 
 // SpreadChannels returns n perimeter microphones spaced evenly round the
@@ -352,6 +362,17 @@ func (b *Beamformer) Unlock() {
 		log.Printf("[beam] unlocked from ch%d", b.lockedChannel)
 	}
 	b.lockedChannel = -1
+	if b.point != nil {
+		b.point.stop()
+	}
+}
+
+// DropDirection leaves the ring plain for this lock, for a turn that did not
+// start with the wake word.
+func (b *Beamformer) DropDirection() {
+	if b.point != nil {
+		b.point.stop()
+	}
 }
 
 // Process returns mono S16_LE audio and the estimated source angle.
@@ -374,10 +395,11 @@ func (b *Beamformer) Unlock() {
 //     driven direction, ignores the energy-based lock channel.
 //   - Locked, steerAngle < 0 (auto): the perimeter mic selected at Lock() time.
 //
-// angle is the direction of the microphone in use (0–360°, clockwise from
-// 12 o'clock), or -1 when unlocked. It used to be the loudest smoothed
-// direction, which could differ from the locked mic, so the LED arc pointed
-// somewhere other than the audio.
+// angle is where the ring should point (0–360°, clockwise from 12 o'clock),
+// or -1 for nowhere: unlocked, or no direction found. In auto it is where the
+// wake word came from (pointer.go), which is not the microphone in use; with
+// a fixed beam, or on a board whose array is not measured, it is the
+// microphone in use.
 func (b *Beamformer) Process(raw []byte, steerAngle float64, gain float64) (mono []byte, angle float64) {
 	// Direction estimation runs on every 512-frame period in raw, whatever
 	// the buffer size, and regardless of BeamformingEnabled, so the
@@ -391,6 +413,9 @@ func (b *Beamformer) Process(raw []byte, steerAngle float64, gain float64) (mono
 	}
 
 	ch := b.OutputChannel(steerAngle)
+	if b.point != nil && steerAngle < 0 {
+		return b.extractChannel(raw, ch, gain), b.point.current()
+	}
 	return b.extractChannel(raw, ch, gain), b.candidateAngles[b.channelDirection(ch)]
 }
 
@@ -445,6 +470,9 @@ func (b *Beamformer) analysePeriod(period []byte) {
 	// continuation-turn lock is commanded at first detected speech, whose
 	// burst then has to beat the echo's ratio, not just its level.
 	if b.lockedChannel < 0 {
+		if b.point != nil {
+			b.point.store(b.chanBuf, b.playing || b.playbackIn(period))
+		}
 		b.historyIdx = (b.historyIdx + 1) % historyPeriods
 		if b.historyCount < historyPeriods {
 			b.historyCount++
@@ -454,6 +482,25 @@ func (b *Beamformer) analysePeriod(period []byte) {
 	if b.baselineReady < 100 { // ~3.2s warmup
 		b.baselineReady++
 	}
+}
+
+// NotePlaying says whether the Echo is playing during the audio about to be
+// given to Process, for a board whose loopback is not in the frame (the Dot
+// 3). Called by the goroutine that calls Process.
+func (b *Beamformer) NotePlaying(playing bool) { b.playing = playing }
+
+// playbackIn reports whether the loopback channel carries playback anywhere
+// in a period; false on a board with none in the frame.
+func (b *Beamformer) playbackIn(period []byte) bool {
+	if b.echoRefCh < 0 {
+		return false
+	}
+	for o := b.sampleOff(b.echoRefCh); o+2 < len(period); o += b.frameSize {
+		if v := decodeS24Sample(period[o], period[o+1], period[o+2]); v > playbackFloor || v < -playbackFloor {
+			return true
+		}
+	}
+	return false
 }
 
 // channelDirection is the direction whose microphone is ch. Only perimeter

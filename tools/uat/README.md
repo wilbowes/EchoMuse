@@ -10,7 +10,8 @@ python3 rig.py up --image ghcr.io/wilbowes/echomuse-controller:<candidate>
 python3 rig.py attach <USB Echo serial>        # moves its credentials aside
 python3 run_controls.py --out controls.json    # every fleet-config control
 python3 a11y.py --out a11y.json                # axe-core, WCAG 2.1 AA
-python3 report.py <version> --controls controls.json --a11y a11y.json
+python3 flash_idle.py <serial> [<serial> ...]  # 30 min alone; EA as well as GA
+python3 report.py <version> --controls controls.json --a11y a11y.json --flash flash.json
 python3 rig.py detach <serial> && python3 rig.py down
 ```
 
@@ -19,6 +20,9 @@ python3 rig.py detach <serial> && python3 rig.py down
   fleet. `up` applies it, `run_controls.py` refuses to start without it, and
   the report records its hash. `baseline.py --check|--apply` does the same for
   any controller.
+- **The baseline's wake word is a custom model**, so the rig needs the file:
+  put it in `~/.echomuse-uat/models` (or `UAT_WAKE_MODELS`) and `up` installs
+  it. Without it `up` stops and says so.
 - **Isolated.** The controller runs on a Docker bridge network, so its mDNS
   never reaches other Echoes; the attached Echo reaches it through an endpoint
   file with `mdns: false`. `detach` restores the Echo's own credentials and
@@ -42,6 +46,11 @@ python3 rig.py detach <serial> && python3 rig.py down
   control is either checked or listed as missing. Controls are found by role
   and label, which is also what a screen reader uses: a control the rig cannot
   find is usually one a keyboard user cannot reach either.
+- **An idle Echo leaves its flash alone** (`flash_idle.py`): the kernel's own
+  write count, 30 minutes apart, at most 20 writes an hour on emOS. One Echo of
+  each base, with nobody using it. A FAIL lists what changed under `/data`;
+  read the folders too, since a file made and deleted shows only there.
+  FireOS is measured but has no limit yet, because Android writes by itself.
 - **Every UAT Echo on USB.** emOS Echoes are read over their serial console
   (`emos/tools/emconsole.py --list`), FireOS ones over adb as root with
   Magisk's busybox; `rig.Echo(serial)` picks by whether adb lists the serial.

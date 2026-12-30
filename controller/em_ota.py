@@ -83,6 +83,7 @@ def extract_binary_version(binary: bytes) -> str | None:
     Two schemes, because compile.sh changed and this did not:
 
       v2.12.0-63-g99628d3   `git describe --tags --match 'v*'` — CURRENT
+      v2027.1.0-ea.1-5-gabc1234   the same, built past an Early Access tag
       20260614-1152-dev     date+suffix — used when the tree is DIRTY, and
                             the only scheme this function knew until now
 
@@ -115,7 +116,7 @@ def extract_binary_version(binary: bytes) -> str | None:
     import re as _re
     for pattern in (
         # git describe, suffixed form only — see above
-        rb'v\d+\.\d+\.\d+-\d+-g[0-9a-f]{7,40}',
+        rb'v\d+\.\d+\.\d+(?:-ea\.\d+)?-\d+-g[0-9a-f]{7,40}',
         # dirty-tree builds, and every binary predating the compile.sh change
         rb'20\d{6}-\d{4}-[a-z][a-z0-9]*',
     ):

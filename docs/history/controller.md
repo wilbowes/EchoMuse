@@ -877,6 +877,32 @@ test_voice_pacing.py` guards the lead against `audioChanDepth` **read from the
 Go source**, so raising one without the other fails in CI rather than on
 hardware.
 
+**The whole-clip path was missed until 2026-12-27.** Only
+`stream_speaker_chunks` was paced; `stream_speaker` (announcements, and a reply
+fetched complete) still wrote as fast as the socket took it. 15LE, WiFi at
+-50dBm with 1.9% retries: a 63 s announcement went out in 3.9 s, the ping
+waited behind it, and we closed the link at 30 s. Four drops
+in 30 clips of 40 s or more, none in 174 shorter ones.
+The Echo played everything it had, so all that was lost was its hearing while
+it reconnected. Both paths now share `Device._hold_voice_lead`, and
+`test_voice_pacing.py` drives each against a socket that takes everything at
+once: the older tests read the source of one of them.
+
+**Pacing whole clips broke two things that relied on the instant write**, found
+by review the same day it merged (2026-12-28, never released; off-hardware,
+real code against a modelled socket). A second clip (another `tts.speak`, a
+reply over an announcement) used to queue behind the first in the socket; now
+both were being written for their whole length and went out alternately, 92
+switches in 14 s of audio against 1 in v2.29.0. `em_device._one_voice_stream` lets
+one voice stream out at a time. And the flat 120 s announcement cap now stopped the
+writer, so a 150 s clip was cut at 124 s: playback is held only to
+`ANNOUNCE_LIMIT_S` (290 s, under Home Assistant's 300 s). A clip longer than
+that is cut there, where v2.29.0 played it out after telling HA it had failed.
+Taking turns has its own hazard: a clip blocked on a dead link holds the turn,
+and `close()` on the replaced connection waits behind the same full socket, so
+replies stayed silent after the Echo had redialled. `em_planes._retire` gives
+the close 1 s and then aborts (`tests/test_replaced_data_link.py`, real sockets).
+
 Three properties keep it safe: a stream behind realtime computes a **zero**
 delay (`em_pacing.lead_delay`), so a slow HA or a stalled link is never made
 worse; the **first period is exempt** and the lead builds at full speed, so the
@@ -1028,6 +1054,16 @@ measured driver response is the remaining unknown, and the item that needs
 hardware.
 
 ## Ducking: music and voice are separate planes on the device
+
+- **2026-12-30, D142: a stop said or sent during a voice turn waited for the
+  whole conversation.** 15LE: stop at 17:04:04 took effect at 17:04:58, because
+  the assistant kept asking which player was meant and each follow-up held the
+  speaker. The deferral dates from Echoes with one plane, where the music was
+  already paused on the wire. On one that ducks, `music_flush` cannot touch the
+  reply, so stop and pause now act at once; play and resume still wait. Home
+  Assistant had shown `playing` throughout: `push_media_state` sends
+  `reported_state` whatever it is handed, and that ignored `pending`.
+  `reported_state` now answers with what the deferred command will leave.
 
 **A voice turn DUCKS music; it does not pause it** — on firmware announcing
 the `audio_mix` capability. Music rides its own frame types (`0x04`/`0x05`)
@@ -1295,7 +1331,7 @@ single written ladder. `docs/audio-states.md` §2 is the nearest thing.
 | `em_tap_burst.py` | Coalesces a burst of action-button taps into one single/double/triple event. The window is restarted per tap and `enabled()` is re-checked at expiry, both correct. **The window is timed at the CONTROLLER, on arrival**, so the gap it measures is the real gap plus the RTT difference between the two taps — 26.4% of probes on this fleet exceed 200ms, which is why double/triple are unreliable below ~350ms (#115). The fix is a device-measured gap, the same reasoning as `heldMs` |
 | `em_recordings.py` | Utterance capture storage — WAVs in `recordings/` beside the DB, per-device file-count retention, ownership-checked path resolution |
 | `em_turnclock.py` | When a voice turn stops waiting, as a pure function. **The no-speech window is measured from the FIRST REAL AUDIO FRAME, not from turn start** — those answer different questions, and measured from turn start a slow link masquerades as a silent user. A 1373ms delivery gap (#139) shortened a 5s window to 3.6s and answered `no_speech` to someone mid-sentence, with the audio captured perfectly on the device and TCP holding it. `FIRST_AUDIO_GRACE` bounds the other side so audio that never arrives still ends the turn. Also holds `ha_vad_stalled_verdict` — the controller's own endpoint for turns HA's VAD never engaged on, see below |
-| `em_speechgate.py` | Holds a turn's audio until Silero VAD (shipped inside openwakeword) hears speech, then releases the last `RELEASE_LEAD_S` (1.2s) of the held stream in order — so a turn nobody speaks in sends HA nothing, and Whisper cannot transcribe music residue as "Thank you". Every trigger and both listening modes pass through it in `_stream_mic_audio`. Once open, `speech_seen` comes from the gate, not the RMS check, which residue passes. Fails open (no model = ungated). `SpeechGate` is pure and tested; see the module docstring for why it holds rather than trims. **2026-11-19: releasing the whole hold ended barges on the reply's residue.** C95, barge over a reply, 1.5s pause, then "be quiet": the gate opened at +1840ms, released three loud frames of wake tail and reply residue (61-64 dB) plus 1.5s of quiet in one burst, and HA's segmenter called the command finished 67ms later; STT returned "Yeah." and the real command arrived after the end. HA 2026.11.2's `vad.py` with pymicro-vad 1.0.1 over the saved turn ends it at 1.89s, matching live; released from 1.0-1.2s before the opening frame it is still listening, and a clean turn still ends after its command. 5 of 14 barge transcripts on 2026-11-18 had such junk. 1.2s keeps HA's 760ms warm-up plus 0.3s `speech_seconds` ahead of the opening frame |
+| `em_speechgate.py` | Holds a turn's audio until Silero VAD (shipped inside openwakeword) hears speech, then releases the last `RELEASE_LEAD_S` (1.2s) of the held stream in order — so a turn nobody speaks in sends HA nothing, and Whisper cannot transcribe music residue as "Thank you". Every trigger and both listening modes pass through it in `_stream_mic_audio`. Once open, `speech_seen` comes from the gate, not the RMS check, which residue passes. Fails open (no model = ungated). `SpeechGate` is pure and tested; see the module docstring for why it holds rather than trims. **2026-11-19: releasing the whole hold ended barges on the reply's residue.** C95, barge over a reply, 1.5s pause, then "be quiet": the gate opened at +1840ms, released three loud frames of wake tail and reply residue (61-64 dB) plus 1.5s of quiet in one burst, and HA's segmenter called the command finished 67ms later; STT returned "Yeah." and the real command arrived after the end. HA 2026.11.2's `vad.py` with pymicro-vad 1.0.1 over the saved turn ends it at 1.89s, matching live; released from 1.0-1.2s before the opening frame it is still listening, and a clean turn still ends after its command. 5 of 14 barge transcripts on 2026-11-18 had such junk. 1.2s keeps HA's 760ms warm-up plus 0.3s `speech_seconds` ahead of the opening frame **2026-12-26: two ways of scoring, by whether the Echo was making a sound (#1293).** The first way (640-sample chunks, mean of two) holds whispers back: of 30 whispered commands at 1 m on 15LE it opened for 23. Silero's own (512, best chunk) opened for 30, and for 28 of 30 at normal voice, the same as before. It also opens on ducked music, 3 of 10 silent wakes from 0.32 s on against 0, so it is used only when nothing was playing and the Echo had not spoken for `SETTLE_S` (2 s). Costs, offline: a silent wake in a quiet room, where the wake word's own tail already opened the old gate for 18 of 47, opens the new one for 20; lounge TV with nobody talking to the Echo opened 217 of 338 five-second windows before and 232 after. One talker, one room, 1 m. **The same evening live, that alone passed 13 of 19 whispers**: the office was 15 dB quieter than for the recordings (floor -54 dBFS, whispers about -45), and Silero misses speech that is quiet in absolute terms. Lowering the bar to 0.4 gave 8 of 10. So a quiet turn is scored up to 6 dB louder, by how far the floor the Echo reports sits under `QUIET_FLOOR_DBFS`; a fixed 6 dB opened on the noise of the December room. Live: 8 of 10 whispers against 2 of 10 for the old way on the same audio, 0 of 5 silent wakes opened (old way 0), over music 2 of 5 on the wake word's tail as before. That missed the mark of 9 set beforehand, and no bar would reach it: the two misses peaked at 0.32-0.33, two silent wakes at 0.43-0.45. **Opus turn audio is NOT cleared by this**: replaying that evening's 30 whispers, 28 opened raw and 18 as 24 kbps Opus. **2026-12-27: the wake word's own tail opened the gate** on 10 of 44 silent wakes (15LE, 1 m, one talker: 24 in a quiet room, 20 over ducked music), always within four frames, and the Echo then listened 8 to 15 s to nobody. A private session starts `listen.WakeLead` (260 ms) before the crossing, on purpose, so that is where the tail is. Those four frames are now held but cannot open the gate: 0 of 44. Live the same day that was not enough: a silent wake opened it on the fifth frame at 0.63, the tail's score still fading, so frames five to eight need 0.8. A one-breath "stop" scored 0.98 to 0.99 there (4 of 4). With that, live: 10 of 10 silent wakes held and 5 of 5 one-breath "stop"s opened (0.97 to 1.00). None of those ten tails reached 0.5, so the higher bar itself rests on the recordings. All 60 commands of the 2026-12-21 corpus said in one breath with the wake word still opened it, 24 of them one word and half of them whispered, and of 45 whispers after a pause 41 against 42. Skipping 12 lost three one-word commands. Barge-ins get it too, which these recordings do not cover |
 | `em_wav.py` | Incremental WAV header parsing so TTS reaches the device with no decoder: placeholder sizes on a stream, chunks before `data`, RIFF pad bytes, PCM/EXTENSIBLE `fmt`. `is_wire_pcm` decides passthrough vs ffmpeg. Tested from the format's edges and against ffmpeg's real piped header |
 | `em_runbarrier.py` | Serialising ESPHome pipeline runs across a barge-in, as a pure state machine. The protocol carries **no run identifier**, so the satellite is what keeps two runs from overlapping — see the barge-in rules under the voice backend. Split out for `em_linkauth`'s reason: the suite cannot import `em_esphome` |
 | `em_announce.py` | Running an HA announcement to completion. Owns the two rules that pull against each other — never reply early, always reply — because `VoiceAssistantAnnounceFinished` is HA's completion signal and HA **blocks** on it |
@@ -1452,7 +1488,7 @@ holes in a saved utterance. That mistake was made and corrected on the day.
 
 **Utterance recordings (schema v12).** Opt-in per device via `saveUtterances` (Config → Microphones): the mic audio streamed to HA for a turn is kept as a 16kHz mono WAV in `recordings/` beside the DB, playable and downloadable from each turn's row in the Activity tab (`GET /api/devices/{id}/turns/{turn}/audio`). Lets you hear what STT heard instead of inferring it from a bad transcript. Buffered in `_stream_mic_audio` **below the denoiser**, so the file is byte-for-byte the ESPHome wire payload — it first shipped tapped pre-NS, which answered "how good is the mic" but could not answer "why was the transcript wrong" on any device with `nsAsr` on, and that is the question people actually ask. **Keep the tap below NS**; if a raw comparison is ever wanted it belongs as a *second* file, not by moving this one. Capped at `MAX_UTTERANCE_BYTES` (30s), written in `_persist_turn` because the filename is keyed on the turn's rowid. Retention is a hard per-device **file count** (`em_recordings.KEEP_PER_DEVICE`=10) — much shorter than `TURN_RETENTION`, so **a non-NULL `audio_file` on an older row is a claim to check, not to trust**; every reader goes through `em_recordings.resolve`, which also re-checks that the file belongs to the device in the URL (the endpoint takes both from the path) and treats a missing file as an ordinary 404. Default OFF and it should stay that way: this setting writes recognisable speech to disk. `db.delete_device` unlinks a device's recordings explicitly — nothing cascades to the filesystem. Note the dashboard fetches the WAV via `API.blob` rather than an `<a href>`: sessions are Bearer-header-only, no cookie is ever set, so browser-initiated requests would 401.
 
-**Wake-word sample capture (schema v29).** Separate opt-in via `wakeClipCapture` and `wakeClipMinScore` in Config → Wake word. `handle_data` keeps a 1.5s in-memory pre-roll only while enabled; `wake_word_listener` starts a clip on the first trusted controller score above the floor, and the control path also starts one for on-device crossings, **but only while that Echo is streaming** (`listen_view.streams`). Private-session `0x07` audio never feeds the pre-roll, and the pre-roll resets on session close and on any `owwOnDevice` change: the ring has no timestamps, so fed only by sessions it holds the PREVIOUS session's tail, and the first version saved exactly that as wake audio (reproduced in the #696 review: 42,240 bytes, all stale, none from the wake). A candidate collects 1.25s post-roll; a trigger collects none and instead has a fixed 0.2s trimmed off the end, since its own timestamp is precise enough not to need any added — both capped at 5s total. `em_wake_samples` then writes a WAV and `wake_samples` stores its review metadata. A real trigger is always retained even below the floor; rising-edge gating prevents one sustained score from opening repeated clips. Admin-only Activity routes play, label, download and delete clips. Keep 50 per device; disabling capture clears the in-memory buffer, device deletion removes the files, and the controller never writes audio continuously. This dataset is operator-labelled only — it does not feed training automatically. Both wake samples and `saveUtterances` contain speech, so keep both opt-in and the sample APIs admin-only.
+**Wake-word sample capture (schema v29).** Separate opt-in via `wakeClipCapture` and `wakeClipMinScore` in Config → Wake word. `handle_data` keeps a 3s in-memory pre-roll only while enabled; `wake_word_listener` starts a clip on the first trusted controller score above the floor, and the control path also starts one for on-device crossings, **but only while that Echo is streaming** (`listen_view.streams`). Private-session `0x07` audio never feeds the pre-roll, and the pre-roll resets on session close and on any `owwOnDevice` change: the ring has no timestamps, so fed only by sessions it holds the PREVIOUS session's tail, and the first version saved exactly that as wake audio (reproduced in the #696 review: 42,240 bytes, all stale, none from the wake). A candidate collects 1.25s post-roll; a trigger collects 0.5s and is untrimmed, because the clip has to retain the roughly 2s model input that produced the crossing and a device-reported crossing can arrive ahead of its audio (#1375) — both capped at 5s total. `em_wake_samples` then writes a WAV and `wake_samples` stores its review metadata. A real trigger is always retained even below the floor; rising-edge gating prevents one sustained score from opening repeated clips. Admin-only Activity routes play, label, download and delete clips. Keep 50 per device; disabling capture clears the in-memory buffer, device deletion removes the files, and the controller never writes audio continuously. This dataset is operator-labelled only — it does not feed training automatically. Both wake samples and `saveUtterances` contain speech, so keep both opt-in and the sample APIs admin-only.
 
 ## The emOS console password
 
@@ -2426,6 +2462,26 @@ The escrow reads the DONOR slot (`plan.donorDev`), not the slot LK reports
 booting, since the suffix says nothing about which image is running. The
 restore writes the escrow to A, which is what makes it boot.
 
+- **A slot is `stock` only when its contents match the SHA-1 in its own header**
+  (2026-12-25, `bootImageIntact`). `ANDROID!` and the cmdline are the first
+  bytes a write puts down, so a copy to B that lost power, or failed its
+  read-back twice, classified as a kept stock image and the next run overwrote
+  A, the only complete one. Reproduced on the fake Echo with B cut at half:
+  before, A became emOS and B was never written; after, B is copied again and
+  matches. Such a slot is `partial`: copied over in B, never built from in A,
+  and a refusal when no other slot holds stock. The hash is mkbootimg's `id`,
+  SHA-1 over kernel, ramdisk and second, each with its length. All 30 dumps we
+  hold with an `id` match (FireOS 5 and 6 biscuit, radar, donut, crumpet, rook,
+  lidar), including 0EFF's slot A after our FireOS flow (permissive cmdline,
+  Magisk 17.3). Not covered: Amazon's signature after the second, and an image
+  repacked by f1r30s' magiskboot with Magisk never installed, untested because
+  that binary does not run under qemu 6.2. The proven bytes are the escrow, so
+  the cost is one extra 16 MB read when both slots hold stock. Not yet run on a
+  real Echo.
+- **No Cancel step while the boot partition is written** (2026-12-25,
+  `bootWrite`). `abandonStep` only stops the page waiting; the `dd` carries on,
+  and "Step cancelled" invites an unplug. Hidden for the flash, the FireOS
+  patch and Magisk steps, and a restore. Pulling the cable still ends the step.
 - **Ours-vs-stock is decided in SHELL, not in the parser**, so no test of
   `classifyBootSlots` can reach it. It matches TWO markers: `emos.system=`,
   which the packer stamps, and `ramoops.mem_address=0x44400000`, which it has

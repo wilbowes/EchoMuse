@@ -76,6 +76,19 @@ const (
 	// notifying peripheral can be chatty. Only used when the device announces
 	// `ble_connect` and the controller announces it back.
 	frameTypeBleGatt = byte(0x08)
+	// frameTypeOpus carries one 80 ms frame of turn audio as one Opus packet:
+	// [0x09][session u32 BE][seq u16 BE][speech u8][packet]. speech is this
+	// Echo's own score for the frame (turnscore.go). Session 0 is a bounded turn
+	// (a button press or a follow-up), which frameTypeMic carries raw; any
+	// other is the private-listening session frameTypeListen carries raw. The
+	// sequence number is the one that raw frame would have had. Only sent
+	// against a controller announcing opus_turns; the always-on wake stream
+	// is never encoded, because the controller scores it.
+	frameTypeOpus = byte(0x09)
+	// frameTypeWakeClip is one frame of a wake clip (wakeclip.go):
+	// [0x0B][session u32 BE][seq u16 BE][flags][PCM]. Sent only to a
+	// controller announcing FeatureWakeClip, with wakeClipUpload on.
+	frameTypeWakeClip = byte(0x0B)
 )
 
 // Listen states, reported to the controller as listen_state. See
@@ -154,11 +167,14 @@ const (
 // zero value in production; streamMic falls back to the real constant.
 var noSpeechTimeoutForTest time.Duration
 
-func effectiveNoSpeechTimeout() time.Duration {
+func effectiveNoSpeechTimeout(timeout time.Duration) time.Duration {
 	if noSpeechTimeoutForTest > 0 {
 		return noSpeechTimeoutForTest
 	}
-	return noSpeechTimeout
+	if timeout < time.Second || timeout > 15*time.Second {
+		return noSpeechTimeout
+	}
+	return timeout
 }
 
 func vadPeriodRMS(mono []byte) float64 {
@@ -220,8 +236,9 @@ type DataClient struct {
 	// Mute needs no special case here: muting calls StopMic, which clears
 	// this, and a mic_start arriving while muted is refused in cmd/server.go
 	// before it ever reaches StartMic.
-	micWanted     bool
-	micWantedLock bool
+	micWanted        bool
+	micWantedLock    bool
+	micWantedTimeout time.Duration
 	// micActiveLock is the RUNNING stream's mode, which micWantedLock is
 	// not: a bare mic_start landing on a running turn stream records an
 	// unlocked intent but leaves the stream locked, and reading the intent
@@ -263,6 +280,8 @@ type DataClient struct {
 	// listenGate decides what of the wake stream may leave the device when
 	// listenState is ListenLocal. Always present; idle in the other states.
 	listenGate *listen.Gate
+	// wakeClip is the audio before the last wake, when clips are on.
+	wakeClip wakeClip
 	// wakeEnd finds where this wake's wake word ended, so the session starts
 	// there instead of the fixed listen.WakeLead; nil without templates for
 	// the model. Swapped by SetWakeEnd from the config goroutine.
@@ -276,6 +295,12 @@ type DataClient struct {
 	// onListenEnd reports a session the device closed on its own (deadline,
 	// mute, link). Set once at wiring time.
 	onListenEnd func(listen.End)
+	// canOpusTurns: can the controller decode turn audio as Opus? nil is no.
+	canOpusTurns func() bool
+
+	// playbackAudible: has this Echo made a sound of its own within hold?
+	// nil is not known. See turnScorer.
+	playbackAudible func(hold time.Duration) bool
 
 	// Hardware echo reference detection (#385). Ch8 of the mic capture is a
 	// loopback of the device's own playback on biscuit, arriving in the same
@@ -484,6 +509,11 @@ func (d *DataClient) noteEchoRef(ref []byte) bool {
 	return false
 }
 
+// playbackHold is how long after its loopback goes quiet a Dot 3 still counts
+// as playing, for the ring's direction: a microphone batch is up to 160ms old
+// when it arrives, and the room rings on after the speaker stops.
+const playbackHold = 500 * time.Millisecond
+
 // loopbackRef is the aligned reference for this batch from a microphone
 // whose board has a separate loopback (mic.EchoAligned), or (nil, false) on
 // every other board. A nil reference with true means the aligner has not
@@ -589,6 +619,7 @@ func (d *DataClient) SetListenState(state string) bool {
 	}
 	if old == ListenLocal {
 		d.endListen(d.listenGate.CloseAny(listen.ReasonStopped))
+		d.wakeClip.drop()
 	}
 	log.Printf("[listen] state %s -> %s", old, state)
 	return true
@@ -619,6 +650,7 @@ func (d *DataClient) OnTurnEnded(cb func()) { d.onTurnEnded = cb }
 func (d *DataClient) turnEndedItself() {
 	d.micMu.Lock()
 	d.micWanted, d.micWantedLock = false, false
+	d.micWantedTimeout = 0
 	d.micMu.Unlock()
 	if cb := d.onTurnEnded; cb != nil {
 		go cb()
@@ -656,8 +688,14 @@ func (d *DataClient) OpenListen(crossAt time.Time, word int) (session uint32, ok
 			how += fmt.Sprintf(", match cost %.3f", cost)
 		}
 	}
+	// Taken before the session empties the ring.
+	var clip []byte
+	if d.wakeClip.enabled() {
+		clip = d.listenGate.Before(crossAt, listen.DefaultRing)
+	}
 	session, ok = d.listenGate.OpenLead(crossAt, time.Now(), lead)
 	if ok {
+		d.wakeClip.offer(session, clip)
 		log.Printf("[listen] session %d starts %dms before the crossing frame's end (%s)", session, lead.Milliseconds(), how)
 	}
 	return session, ok
@@ -718,6 +756,9 @@ func (d *DataClient) CloseListen(session uint32) bool { return d.listenGate.Clos
 
 // CloseAnyListen ends whatever session is open, reporting it.
 func (d *DataClient) CloseAnyListen(r listen.Reason) {
+	// Muted, link lost or stopped: a waiting wake clip goes with it, session
+	// open or not.
+	d.wakeClip.drop()
 	d.endListen(d.listenGate.CloseAny(r))
 }
 
@@ -735,6 +776,9 @@ func (d *DataClient) endListen(e *listen.End) {
 		return
 	}
 	log.Printf("[listen] session %d closed on the device: %s", e.Session, e.Reason)
+	if e.Reason == listen.ReasonAckTimeout {
+		d.wakeClip.drop() // the controller never took this wake
+	}
 	if d.onListenEnd != nil {
 		d.onListenEnd(*e)
 	}
@@ -889,6 +933,11 @@ func (d *DataClient) SendBleGatt(payload []byte) bool {
 // routeWakeFrame sends none of it, and it must be remembered: a controller in
 // streaming mode can ask before its config lands and does not ask again.
 func (d *DataClient) StartMic(lockMic bool) {
+	d.StartMicWithTimeout(lockMic, 0)
+}
+
+func (d *DataClient) StartMicWithTimeout(lockMic bool, timeout time.Duration) {
+	// Here rather than in StartMic: every start comes through this one.
 	if lockMic && d.ListenState() == ListenWaiting {
 		log.Println("[data] StartMic: turn refused — no settings from the controller yet")
 		return
@@ -902,6 +951,7 @@ func (d *DataClient) StartMic(lockMic bool) {
 	// yet" and then waits for the controller to ask again — 39 seconds on
 	// 2026-08-30's boot.
 	d.micWanted, d.micWantedLock = true, lockMic
+	d.micWantedTimeout = timeout
 	if d.micActive {
 		log.Println("[data] StartMic: already active — ignoring")
 		return
@@ -917,7 +967,7 @@ func (d *DataClient) StartMic(lockMic bool) {
 	d.micActiveLock = lockMic
 	d.micStopCh = make(chan struct{})
 	d.micConn = conn
-	go d.streamMic(conn, d.micStopCh, lockMic)
+	go d.streamMic(conn, d.micStopCh, lockMic, timeout)
 	log.Println("[data] Mic streaming started")
 }
 
@@ -934,12 +984,13 @@ func (d *DataClient) StartMic(lockMic bool) {
 func (d *DataClient) resumeMic() {
 	d.micMu.Lock()
 	want, lockMic, active := d.micWanted, d.micWantedLock, d.micActive
+	timeout := d.micWantedTimeout
 	d.micMu.Unlock()
 	if !want || active {
 		return
 	}
 	log.Println("[data] restoring mic stream on the new connection")
-	d.StartMic(lockMic)
+	d.StartMicWithTimeout(lockMic, timeout)
 }
 
 func (d *DataClient) StopMic() {
@@ -958,6 +1009,7 @@ func (d *DataClient) StopMic() {
 func (d *DataClient) DropTurnIntent() {
 	d.micMu.Lock()
 	d.micWantedLock = false
+	d.micWantedTimeout = 0
 	d.micMu.Unlock()
 }
 
@@ -1196,7 +1248,7 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 // ungated and AGC-free: every period is sent, continuously. Bounded turn
 // streams (lockMic) keep the VAD gate, preroll ring, end-of-speech sentinels,
 // and no-speech timer.
-func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool) {
+func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, lockMic bool, timeout time.Duration) {
 	if d.mic == nil {
 		log.Println("[data] streamMic: no mic")
 		return
@@ -1258,6 +1310,8 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		lockSnap := config.Get().Snapshot()
 		turnBeamEnabled := lockSnap.BeamformingEnabled != nil && *lockSnap.BeamformingEnabled
 		d.beam.Lock(turnBeamEnabled)
+		// No wake word, so nobody has spoken yet: nothing to point at.
+		d.beam.DropDirection()
 	}
 	d.proc.ResetAGC()
 	d.pipeMu.Unlock()
@@ -1327,6 +1381,9 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			conn.Close()
 		}
 	}
+	// Turn audio as Opus where the controller can decode it (turnopus.go).
+	turnOpus := &turnEncoder{newScorer: d.turnScorer}
+	defer turnOpus.close()
 	sendFrame := func(payload []byte) {
 		frame := make([]byte, 3+len(payload))
 		frame[0] = frameTypeMic
@@ -1343,6 +1400,11 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		if session != listenSession {
 			listenSession, listenSeq = session, 0
 		}
+		if frame := turnOpus.frame(d.opusTurns(), session, listenSeq, payload); frame != nil {
+			listenSeq++
+			writeFrame(frame)
+			return
+		}
 		frame := make([]byte, 7+len(payload))
 		frame[0] = frameTypeListen
 		binary.BigEndian.PutUint32(frame[1:5], session)
@@ -1350,6 +1412,16 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 		listenSeq++
 		copy(frame[7:], payload)
 		writeFrame(frame)
+	}
+
+	// sendTurnFrame is sendFrame for the audio of a bounded turn.
+	sendTurnFrame := func(payload []byte) {
+		if frame := turnOpus.frame(d.opusTurns(), 0, seqNum, payload); frame != nil {
+			seqNum++
+			writeFrame(frame)
+			return
+		}
+		sendFrame(payload)
 	}
 
 	// noSpeechTimer fires if speech is never detected within noSpeechTimeout
@@ -1378,7 +1450,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 	var noSpeechTimer *time.Timer
 	var noSpeechTimerC <-chan time.Time
 	if lockMic {
-		noSpeechTimer = time.NewTimer(effectiveNoSpeechTimeout())
+		noSpeechTimer = time.NewTimer(effectiveNoSpeechTimeout(timeout))
 		defer noSpeechTimer.Stop()
 		noSpeechTimerC = noSpeechTimer.C
 	}
@@ -1482,6 +1554,9 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			extractGain := gainLin
 			if aecArmed {
 				extractGain = gainLin / d.aecHeadroomGain()
+			}
+			if ea, ok := d.mic.(mic.EchoAligned); ok && ea.EchoAligner() != nil {
+				d.beam.NotePlaying(ea.EchoAligner().PlayedWithin(playbackHold))
 			}
 			mono, angle := d.beam.Process(raw, beamAngle, extractGain)
 
@@ -1665,6 +1740,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 						d.noteStream(chunk)
 					}
 					d.routeWakeFrame(state, chunk, at, sendFrame, sendListenFrame)
+					d.sendWakeClip(state, writeFrame)
 				}
 				continue
 			}
@@ -1714,7 +1790,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 							pad := make([]byte, vadOwwChunkBytes-len(buf)%vadOwwChunkBytes)
 							buf = append(buf, pad...)
 							for len(buf) >= vadOwwChunkBytes {
-								sendFrame(buf[:vadOwwChunkBytes])
+								sendTurnFrame(buf[:vadOwwChunkBytes])
 								buf = buf[vadOwwChunkBytes:]
 							}
 							buf = buf[:0]
@@ -1727,7 +1803,7 @@ func (d *DataClient) streamMic(conn *websocket.Conn, stopCh <-chan struct{}, loc
 			if active {
 				buf = append(buf, mono...)
 				for len(buf) >= vadOwwChunkBytes {
-					sendFrame(buf[:vadOwwChunkBytes])
+					sendTurnFrame(buf[:vadOwwChunkBytes])
 					buf = buf[vadOwwChunkBytes:]
 				}
 			} else {

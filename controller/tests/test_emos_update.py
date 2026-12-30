@@ -71,6 +71,13 @@ def test_ten_is_newer_than_nine():
     assert not up.update_available("emos-v0.10", "emos-v0.9")
 
 
+def test_the_2027_numbers_follow_the_old_ones():
+    assert up.update_available("emos-v0.12", "emos-v2027.1.0")
+    assert up.update_available("emos-v2027.1.0-ea.1", "emos-v2027.1.0")
+    assert up.update_available("emos-v2027.9.0", "emos-v2027.10.0")
+    assert not up.update_available("emos-v2027.1.0", "emos-v0.13")
+
+
 def test_a_build_past_the_tag_is_not_offered_that_tag():
     assert not up.update_available("emos-v0.10-2-gabc1234", "emos-v0.10")
     assert not up.update_available("emos-v0.10", "emos-v0.10")

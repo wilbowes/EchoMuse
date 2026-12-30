@@ -159,7 +159,9 @@ func TestBeforeTheFirstConfigNothingIsSent(t *testing.T) {
 // remembered: a streaming controller asks once, perhaps before its config.
 func TestBeforeTheFirstConfigATurnIsRefusedAndAWakeStreamRemembered(t *testing.T) {
 	d := newRoutingClient(t)
+	// Both ways in: the control plane uses the one with a timeout.
 	d.StartMic(true)
+	d.StartMicWithTimeout(true, time.Second)
 	if d.micWanted || d.micWantedLock || d.micActive {
 		t.Fatal("a turn was started or remembered before any config")
 	}

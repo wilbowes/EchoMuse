@@ -100,6 +100,9 @@ class ListenView:
     state:   str
     streams: bool | None
     reason:  str = ""
+    # Each wake also sends the ~2 s before it (em_wake_clip), as the Echo
+    # reports it. Only ever true while listening privately.
+    clips:   bool = False
 
     @property
     def private(self) -> bool:
@@ -108,7 +111,7 @@ class ListenView:
 
 
 def resolve(configured: str, capabilities, reported: str | None,
-            reported_reason: str = "") -> ListenView:
+            reported_reason: str = "", reported_clips: bool = False) -> ListenView:
     """
     The state in force for one Echo.
 
@@ -142,7 +145,7 @@ def resolve(configured: str, capabilities, reported: str | None,
         return ListenView(STATE_LEGACY, True,
                           "update the firmware for private listening")
     if reported == "local":
-        return ListenView(STATE_LOCAL, False)
+        return ListenView(STATE_LOCAL, False, clips=reported_clips)
     if reported == "degraded":
         return ListenView(STATE_DEGRADED, False,
                           reported_reason or "cannot run its wake word — button only")
@@ -258,6 +261,7 @@ class SessionRouter:
         self.active: int | None = None
         self._pending: dict[int, _Pending] = {}
         self._closed: list[int] = []
+        self._ended: list[int] = []   # those of _closed that really ended
         self.dropped = 0          # frames discarded: closed or expired
 
     def frame(self, session: int, pcm: bytes, now: float) -> list[bytes]:
@@ -282,8 +286,16 @@ class SessionRouter:
 
         Any previously active session is closed: the Echo has moved on, so
         its stragglers belong to nobody.
+
+        A session that has ended stays ended. The Echo can close one while its
+        wake is still being arbitrated, and it never reuses the number, so
+        making it active again only pointed the turn at audio that had stopped.
+        One whose early frames merely expired here may still be live on the
+        Echo, and does open.
         """
         self._expire(now)
+        if self.has_ended(session):
+            return []
         if self.active is not None and self.active != session:
             self._remember_closed(self.active)
         self.active = session
@@ -301,7 +313,13 @@ class SessionRouter:
         if p:
             self.dropped += len(p.frames)
         self._remember_closed(target)
+        self._ended = [*self._ended, target][-CLOSED_MEMORY:]
         return target
+
+    def has_ended(self, session: int) -> bool:
+        """True if `session` was closed, here or on the Echo; unlike
+        `is_closed`, not for one whose waiting frames only expired."""
+        return session in self._ended
 
     def is_closed(self, session: int) -> bool:
         """True if `session` has ended, here or on the Echo."""
@@ -355,10 +373,28 @@ class Frame(bytes):
     queues is unchanged.
     """
 
-    def __new__(cls, data: bytes, arrived: float, captured: float | None = None):
+    arrived: float
+    captured: float
+    speech: float | None    # the Echo's own score, or None
+
+    def __new__(cls, data: bytes, arrived: float, captured: float | None = None,
+                speech: float | None = None):
         f = super().__new__(cls, data)
         f.arrived = arrived
         f.captured = arrived if captured is None else captured
+        f.speech = speech
+        return f
+
+
+class Scored(bytes):
+    """Session audio with the Echo's own speech score, for em_speechgate. Audio
+    that came as Opus is not scored here: quiet whispers do not survive it."""
+
+    speech: float | None
+
+    def __new__(cls, data: bytes, speech: float | None):
+        f = super().__new__(cls, data)
+        f.speech = speech
         return f
 
 
@@ -376,7 +412,8 @@ class CaptureClock:
     it was captured.
 
     The minimum is over a sliding window, so it follows the Echo's sample
-    clock drifting against ours (~345ppm measured, ~10ms over the window).
+    clock drifting against ours. (The 345ppm once measured was repeated audio,
+    fixed in #1238; it is 0 on a healthy Echo.)
     Sequence numbers restart with each stream; a restart resets the clock.
     """
 
