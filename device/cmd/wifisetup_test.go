@@ -12,9 +12,9 @@ import (
 // board's ring is numbered.
 func TestThePressRingPointsAtTheActionButton(t *testing.T) {
 	for led0, want := range map[float64][]int{
-		225: {7, 8},    // Dot 2: 75 and 105 degrees
+		225: {7, 8},    // Dot 2 and radar: 75 and 105 degrees
 		195: {8, 9},    // Dot 3
-		240: {6, 7, 8}, // radar: 60, 90 and 120
+		210: {7, 8, 9}, // a ring with an LED on the hour: 60, 90 and 120
 	} {
 		var lit []int
 		for i, l := range setupRing(wifisetup.RingPress, time.Now(), led0) {

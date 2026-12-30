@@ -386,7 +386,7 @@ var biscuitHardware = &Hardware{
 var radarHardware = &Hardware{
 	Keys:       []Input{{Name: "mtk-kpd"}, {Name: "keys"}},
 	LEDRing:    I2C{Driver: "is31fl3236"},
-	RingLED0:   240, // biscuit's old number, not checked on a radar
+	RingLED0:   225, // as biscuit: the action button sits between LEDs 7 and 8 (035T, Wil, 2026-12-30)
 	Capture:    PCM{Name: "TLV320AIC3101 Capture"},
 	Playback:   PCM{Name: "TLV320AIC3204 Playback"},
 	Mics:       radarMics,
