@@ -12,9 +12,12 @@ import logging
 
 import em_device
 import em_eq
+import em_leds
 import em_limiter
 import em_mbc
+import em_player
 import em_playstart
+import em_scenes
 import em_wire
 
 log = logging.getLogger("echomuse")
@@ -347,3 +350,59 @@ async def run_streaming_post_turn_playback(device: em_device.Device, pcm_chunks,
                 await aclose()
             except Exception as e:
                 log.debug(f"[{device.device_id}] TTS stream close: {e}")
+
+
+async def play_standalone(device: em_device.Device, pcm: bytes) -> bool:
+    """
+    Play an announcement, or anything else said outside a turn. Returns
+    whether it was heard to the end.
+
+    Holds `speaker_turn`, which a ringing timer takes for each chime: an
+    announcement that arrives over a chime plays after it, and the next chime
+    waits for the announcement. Playing both at once mixed them, the Echo sent
+    one completion report for the two, and the announcement waited out its
+    8-16s backstop with the ring silent behind it (#373).
+    """
+    async with device.speaker_turn:
+        # Same acoustic-feedback guard as voice turns: announcements
+        # play outside a turn, so the always-on OWW stream is live —
+        # stop it for the duration and put it back after. An active
+        # media session pauses for the announcement and resumes.
+        #
+        # cancel_event is cleared first, exactly as a voice turn does.
+        # It is set by a cancel (a button press during a turn, a mute)
+        # and was ONLY ever cleared when the next voice turn started —
+        # so a cancelled turn left it set and run_post_turn_playback
+        # then abandoned every subsequent announcement at "Cancelled
+        # during playback", silently, until a turn happened to run.
+        # Measured on Test Device 01 on 2026-08-17: a turn cancelled at
+        # 12:02:32 killed the next seven announcements over three
+        # minutes. An announcement is a new action and nothing that set
+        # that flag earlier has any claim on it.
+        device.cancel_event.clear()
+        await em_player.interrupt(device.device_id)
+        await device.mic_stop()
+        # The ring a spoken reply gets (#779): an announcement, and the
+        # opening message of a conversation HA starts, played with the
+        # ring dark. The length is known here, so one TTL covers it.
+        ring = em_scenes.announcement_ring(
+            capable=device.led_anim_capable,
+            turn_running=device.voice_lock.locked(),
+            alarm_ringing=device.timer_alarm_ringing)
+        if ring:
+            meter = dict(device.led_scene["meter_anim"])
+            meter["ttlSec"] = em_scenes.meter_ttl(
+                len(pcm) / (em_wire.SPEAKER_RATE * 2))
+            await device.send_led_anim(meter)
+        try:
+            await run_post_turn_playback(device, pcm)
+        finally:
+            if ring:
+                await em_leds.leds_off(device)
+            await device.mic_start()
+            await em_player.resume_interrupted(device.device_id)
+        # Whether the audio actually reached the speaker. Something that
+        # cancelled mid-playback (a mute, a button) means the user did
+        # not hear it, and telling HA it finished successfully would be
+        # untrue — it is the one thing the announcement reply reports.
+        return not device.cancel_event.is_set()
