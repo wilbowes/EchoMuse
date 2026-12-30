@@ -79,6 +79,22 @@ func (p *pairState) activeLocked(now time.Time, fp string) bool {
 	return true
 }
 
+// close ends the window: the link it was opened for is up.
+func (p *pairState) close() {
+	p.mu.Lock()
+	p.until = time.Time{}
+	p.mu.Unlock()
+}
+
+// linked is a registration the controller accepted. Over the encrypted link
+// that means the token was right, so an Echo that had only been on the wrong
+// network stops asking to pair (035T, 2026-12-30: a hold there asks for both).
+func (p *pairState) linked(tls bool) {
+	if !pairingNeeded(true, tls) {
+		p.close()
+	}
+}
+
 // keepAsking is the repeater's loop test. It clears `asking` in the same
 // critical section that finds the window closed, so an open() racing the
 // repeater's exit always starts a new one.

@@ -760,6 +760,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	}
 
 	log.Printf("[control] Registered as %s (version %s)", c.deviceID, Version)
+	c.pair.linked(attempt.tls)
 
 	// Handshake complete — now safe to publish conn for concurrent use.
 	// done is closed when this connection exits, stopping the pong ticker.
