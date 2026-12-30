@@ -48,14 +48,30 @@ func newWifiSetup(deviceID, version, hardware string, reached func() bool, s *se
 	}
 }
 
+// actionButtonDeg is where the action button is, clockwise from 12 o'clock:
+// the right-hand one of the four (docs/images/ring/buttons.svg).
+const actionButtonDeg = 90
+
 // setupRing is one frame of the ring while setup is offered: a slow blue pulse
-// until the button is pressed, then two blue lights going round. nil when the
-// link's own ring should show.
-func setupRing(r wifisetup.Ring, start time.Time) []led.Led {
+// until a phone connects, then the LEDs by the action button pulsing on a dim
+// ring until it is pressed, then two blue lights going round. nil when the
+// link's own ring should show. led0 is the board's RingLED0.
+func setupRing(r wifisetup.Ring, start time.Time, led0 float64) []led.Led {
 	switch r {
 	case wifisetup.RingWaiting:
 		br := 0.04 + 0.5*(0.5+0.5*math.Sin(2*math.Pi*pulsePhase(start, 4*time.Second)))
 		return allLEDs(0, uint8(60*br), uint8(255*br))
+	case wifisetup.RingPress:
+		leds := allLEDs(0, 2, 8)
+		br := 0.15 + 0.85*(0.5+0.5*math.Sin(2*math.Pi*pulsePhase(start, 1500*time.Millisecond)))
+		for i := range leds {
+			// Two LEDs where the button is between them, three where it is not.
+			off := math.Remainder(led0+30*float64(i)-actionButtonDeg, 360)
+			if math.Abs(off) <= 30 {
+				leds[i] = led.Led{ID: i, G: uint8(90 * br), B: uint8(255 * br)}
+			}
+		}
+		return leds
 	case wifisetup.RingOpen:
 		leds := allLEDs(0, 2, 8)
 		at := int(pulsePhase(start, 1200*time.Millisecond) * float64(len(leds)))

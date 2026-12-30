@@ -23,7 +23,8 @@ type Ring int32
 
 const (
 	RingNone    Ring = iota
-	RingWaiting      // offering: a press is needed
+	RingWaiting      // offering: waiting for a phone
+	RingPress        // a phone is there: a press lets it in
 	RingOpen         // pressed: it will take a network, or is joining one
 )
 
@@ -105,6 +106,11 @@ func (s *Setup) Run(ctx context.Context) {
 		case err := <-done:
 			cancel()
 			done = nil
+			// However it ended, the next one needs another hold. Before the
+			// offer goes, or Ring takes the spent hold for a new one.
+			s.mu.Lock()
+			s.asked = time.Time{}
+			s.mu.Unlock()
 			s.set(nil)
 			s.Radio(false)
 			if err != nil {
@@ -112,10 +118,6 @@ func (s *Setup) Run(ctx context.Context) {
 			} else {
 				log.Println("[setup] Bluetooth setup closed")
 			}
-			// However it ended, the next one needs another hold.
-			s.mu.Lock()
-			s.asked = time.Time{}
-			s.mu.Unlock()
 		case now := <-tick.C:
 			var st improv.State
 			if o := s.get(); o != nil {
@@ -160,12 +162,22 @@ func (s *Setup) Press() bool {
 
 // Ring is what to show.
 func (s *Setup) Ring() Ring {
-	o := s.get()
+	s.mu.Lock()
+	o, asked := s.current, s.asked
+	s.mu.Unlock()
 	if o == nil {
+		// The offer follows the hold by up to a second. Showing it at once
+		// keeps the ring from going back to orange in between.
+		if !asked.IsZero() && time.Since(asked) < openFor {
+			return RingWaiting
+		}
 		return RingNone
 	}
 	switch o.State() {
 	case improv.AuthorizationRequired:
+		if o.client.Load() {
+			return RingPress
+		}
 		return RingWaiting
 	case improv.Authorized, improv.Provisioning:
 		return RingOpen

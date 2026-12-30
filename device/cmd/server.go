@@ -554,7 +554,7 @@ func main() {
 		// are swallowed by the mute suppression on a muted device.
 		s.SetLinkDown(true)
 		sendspinLinkDown(pcmSpeaker)
-		go pulseOrange(pulseCtx, s, wifiSetup.Ring)
+		go pulseOrange(pulseCtx, s, wifiSetup.Ring, layout.RingLED0)
 	})
 
 	// Pending approval — slow white pulse
@@ -1755,7 +1755,7 @@ func pulsePhase(start time.Time, period time.Duration) float64 {
 //
 // While the Echo offers WiFi setup, that is what the ring shows instead: it is
 // a step on from "no controller", and the one its owner can act on.
-func pulseOrange(ctx context.Context, s *server.Server, setup func() wifisetup.Ring) {
+func pulseOrange(ctx context.Context, s *server.Server, setup func() wifisetup.Ring, led0 float64) {
 	const (
 		minBr  = 0.05
 		maxBr  = 0.6
@@ -1770,7 +1770,7 @@ func pulseOrange(ctx context.Context, s *server.Server, setup func() wifisetup.R
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if leds := setupRing(setup(), start); leds != nil {
+			if leds := setupRing(setup(), start, led0); leds != nil {
 				s.SetLEDs(leds, nil)
 				continue
 			}

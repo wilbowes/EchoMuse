@@ -30,6 +30,7 @@ type Offer struct {
 
 	svc     *improv.Service
 	state   atomic.Uint32 // improv.State, for readers outside the session
+	client  atomic.Bool   // a phone is connected, for the same
 	since   time.Time     // the client connected, or was last let in; zero with none
 	expires time.Time
 	cancel  context.CancelFunc
@@ -125,9 +126,10 @@ func NewOffer(c OfferConfig) *Offer {
 			p.Notify(result)
 		}
 	}
-	p.OnConnect = func() { o.since = time.Now() }
+	p.OnConnect = func() { o.since = time.Now(); o.client.Store(true) }
 	p.OnDisconnect = func(reason byte) {
 		o.since = time.Time{}
+		o.client.Store(false)
 		svc.Disconnected()
 		// 0x13 is the phone leaving of its own accord. Any other way it went,
 		// it may not have heard the answer yet.

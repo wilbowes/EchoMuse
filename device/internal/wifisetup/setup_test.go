@@ -154,3 +154,33 @@ func TestAnIdlePhoneIsLetGo(t *testing.T) {
 		t.Fatal("nobody is connected")
 	}
 }
+
+// Orange between the hold's white flash and the blue pulse read as the hold
+// not having taken (Wil, 2026-12-30).
+func TestTheRingAnswersTheHoldAtOnce(t *testing.T) {
+	s := &Setup{Reached: func() bool { return false }, Configured: func() bool { return true }}
+	if s.Ring() != RingNone {
+		t.Fatal("blue with nothing asked for")
+	}
+	s.Ask()
+	if s.Ring() != RingWaiting {
+		t.Fatal("still the link's ring after the hold")
+	}
+	s.asked = time.Now().Add(-openFor)
+	if s.Ring() != RingNone {
+		t.Fatal("blue long after the hold ran out")
+	}
+	o := NewOffer(OfferConfig{Name: "x"})
+	s.set(o)
+	if s.Ring() != RingWaiting {
+		t.Fatal("asks for a press with no phone there")
+	}
+	o.Peripheral.OnConnect()
+	if s.Ring() != RingPress {
+		t.Fatal("a phone is waiting and the ring does not say press")
+	}
+	o.Peripheral.OnDisconnect(0x13)
+	if s.Ring() != RingWaiting {
+		t.Fatal("asks for a press after the phone left")
+	}
+}
