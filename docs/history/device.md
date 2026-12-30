@@ -794,8 +794,10 @@ above the rest). Its TDM is 4ch S32_LE at 16kHz on two tlv320aic3101, and:
 - **`RingLED0`** is the angle of the ring's LED 0 in the microphones' frame:
   225 on biscuit, 195 on the donut (`ringLEDFor`). Both rings straddle the
   hours. Biscuit had 240 until 2026-12-29, 15 degrees off: LEDs 7, 10 and 2
-  lit on C95 read as 75, 165 and 285 degrees (Wil, 2026-12-24). Radar still
-  has 240, unchecked.
+  lit on C95 read as 75, 165 and 285 degrees (Wil, 2026-12-24). Radar had it
+  until 2026-12-30: three LEDs lit there for the action button were the two
+  beside it and one above, so 225. Its microphones are biscuit's too (Wil), so
+  it points by arrival times as the Dots do; no raw radar capture exists.
 
 - The idme `miccal.0-3` values are not applied: read as Q30 they are within
   0.3dB of each other, and stock's config names a Q14 default, so the format
