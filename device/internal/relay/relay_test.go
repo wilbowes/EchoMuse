@@ -1,13 +1,17 @@
 package relay
 
 import (
+	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"io"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +136,46 @@ func TestOuterCertificate(t *testing.T) {
 		if err := check(c.cs); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Go's client reads response headers without limit: a hostile relay took a
+// process to 923 MB in the time a dial is allowed.
+func TestEndlessHeadersAreCutOff(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	sent := make(chan int, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		io.WriteString(c, "HTTP/1.1 101 x\r\n")
+		line := bytes.Repeat([]byte("a:b\r\n"), 1000)
+		n := 0
+		for n < 64<<20 {
+			c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			m, err := c.Write(line)
+			n += m
+			if err != nil {
+				break
+			}
+		}
+		sent <- n
+	}()
+	key := filepath.Join(t.TempDir(), "relay.key")
+	if _, err := PublicKey(key); err != nil {
+		t.Fatal(err)
+	}
+	d := Dialer{Config: good, KeyPath: key, Now: time.Now, TestURL: "ws://" + ln.Addr().String()}
+	if _, err := d.Dial(context.Background()); err == nil || !strings.Contains(err.Error(), "too much") {
+		t.Fatal(err)
+	}
+	if n := <-sent; n >= 64<<20 {
+		t.Fatalf("took %d bytes of headers", n)
 	}
 }

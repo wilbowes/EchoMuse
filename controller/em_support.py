@@ -643,6 +643,7 @@ def build(
     live_state: dict[str, dict],
     controller_log: list[str],
     device_log: list[str],
+    relay_host: str = "",
     accounts: dict[str, str] | None = None,
     controller_stats: dict | None = None,
     views: dict[str, dict] | None = None,
@@ -651,7 +652,7 @@ def build(
     Assemble the bundle. Pure — callers do the I/O, so this is testable
     without a database, and the redaction can be asserted directly.
     """
-    hosts = _endpoint_hosts(fleet_config, *device_configs.values())
+    hosts = [*_endpoint_hosts(fleet_config, *device_configs.values()), relay_host]
     bundle: dict = {
         "generated_at": int(time.time()),
         # 2: controller_log_tail became the CONTROLLER's log; the relayed

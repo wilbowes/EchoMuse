@@ -192,7 +192,21 @@ func (d Dialer) Dial(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 	url := d.TestURL
-	ws := websocket.Dialer{HandshakeTimeout: DialTimeout, NetDialContext: d.Net}
+	// Go reads a response's headers with no limit of its own.
+	var raw *capped
+	ws := websocket.Dialer{HandshakeTimeout: DialTimeout,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dial := d.Net
+			if dial == nil {
+				dial = (&net.Dialer{}).DialContext
+			}
+			c, err := dial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			raw = &capped{Conn: c, left: maxUpgrade}
+			return raw, nil
+		}}
 	if url == "" {
 		url = "wss://" + d.Config.Host
 		roots := x509.NewCertPool()
@@ -213,6 +227,7 @@ func (d Dialer) Dial(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	raw.open = true // from here on each frame is bounded instead
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	if err := d.greet(conn, key); err != nil {
@@ -256,6 +271,30 @@ func (d Dialer) greet(ws *websocket.Conn, key ed25519.PrivateKey) error {
 	ws.SetReadDeadline(time.Time{})
 	ws.SetWriteDeadline(time.Time{})
 	return nil
+}
+
+// maxUpgrade is what a relay may send before the connection is a WebSocket:
+// its certificates (a chain is under 10 KB) and one short response.
+const maxUpgrade = 64 << 10
+
+// capped refuses to read past its allowance until open is set. One goroutine
+// reads it, the one that dials and then sets open.
+type capped struct {
+	net.Conn
+	left int
+	open bool
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	if c.open {
+		return c.Conn.Read(p)
+	}
+	if c.left <= 0 {
+		return 0, errors.New("relay sent too much before connecting")
+	}
+	n, err := c.Conn.Read(p[:min(len(p), c.left)])
+	c.left -= n
+	return n, err
 }
 
 // stream is the WebSocket as a net.Conn. tls.Conn, the only user, never

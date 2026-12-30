@@ -6,10 +6,14 @@ something an independent review broke or removed without any test noticing
 """
 
 import asyncio
+import base64
+import contextlib
+import hashlib
 import json
 import os
 import re
 import ssl
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -267,6 +271,9 @@ def test_streams_end_with_the_home_connection(monkeypatch):
             async def __anext__(self):
                 raise StopAsyncIteration
 
+            async def close(self):
+                pass
+
         class _Ctx:
             async def __aenter__(self):
                 return _Ws()
@@ -340,6 +347,99 @@ def test_a_ping_flood_nobody_reads_the_answers_to_is_ended(home, monkeypatch):
         w.transport.abort()
     listening(home, route, body)
     assert held[0] < 30_000_000
+
+
+def test_a_refused_connection_is_watched_until_it_is_closed(home, monkeypatch):
+    """A route that returns at once leaves a polite close, which goes on
+    answering pings for 10 s: 345 MB from one stream, 2026-12-30."""
+    monkeypatch.setattr(em_relay, "MAX_QUEUED", 200_000)
+    held, seen = [0], []
+
+    async def route(ws, secure):
+        seen.append(ws)
+
+    async def body(_dial):
+        ctx = ssl.create_default_context(cafile=os.path.join(home, "ca.pem"))
+        r, w = await asyncio.open_unix_connection(
+            os.path.join(service._dir, "link"), ssl=ctx, server_hostname=em_pki.TLS_SERVER_NAME, limit=1024)
+        w.write(b"GET /control HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        await r.readuntil(b"\r\n\r\n")
+        ping = b"\x89\xfd\0\0\0\0" + b"x" * 125
+        with pytest.raises(OSError):
+            async with asyncio.timeout(6):
+                while True:
+                    w.write(ping * 500)
+                    await w.drain()
+                    if seen:
+                        held[0] = max(held[0], seen[0].transport.get_write_buffer_size())
+        w.transport.abort()
+    listening(home, route, body)
+    assert seen and held[0] < 30_000_000
+
+
+@pytest.mark.parametrize("role", ["home", "accept"])
+def test_a_relay_that_floods_before_it_says_ready_is_dropped(monkeypatch, role):
+    """The greeting was not watched, so withholding `ready` left a flood 10 s."""
+    monkeypatch.setattr(em_relay, "MAX_QUEUED", 200_000)
+
+    async def hostile(r, w):
+        head = (await r.readuntil(b"\r\n\r\n")).decode()
+        key = re.search(r"(?i)sec-websocket-key: (\S+)", head).group(1)
+        take = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        ask = json.dumps({"v": 1, "nonce": base64.b64encode(bytes(32)).decode()}).encode()
+        w.write((f"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Accept: {take}\r\n\r\n").encode() + bytes([0x81, len(ask)]) + ask)
+        with contextlib.suppress(OSError):
+            while True:
+                w.write((b"\x89\x7d" + b"x" * 125) * 500)
+                await w.drain()
+        w.transport.abort()
+
+    async def go():
+        srv = await asyncio.start_server(hostile, "127.0.0.1", 0, limit=1024)
+        r = _relay()
+        r._base = f"ws://127.0.0.1:{srv.sockets[0].getsockname()[1]}"
+        began = time.monotonic()
+        with contextlib.suppress(ConnectionClosed, OSError):
+            await (r._session() if role == "home" else r._stream("aWQ="))
+        took = time.monotonic() - began
+        srv.close()
+        return took
+    assert asyncio.run(go()) < 5, "it was only dropped when the greeting timed out"
+
+
+def test_two_refused_at_once_still_give_way_to_home(home, monkeypatch):
+    class _Sock:
+        close_code = None
+    at_home, first, second = (SimpleNamespace(device_id=DEV, control_ws=_Sock()) for _ in range(3))
+    gates = {id(d.control_ws): asyncio.Event() for d in (first, second)}
+    for d in (first, second):
+        em_link_gate.mark_relayed(d.control_ws)
+    monkeypatch.setitem(em_state.devices, DEV, at_home)
+
+    async def refuse(ws, *_a):
+        await gates[id(ws)].wait()
+        return False
+    monkeypatch.setattr(em_link_gate, "link_auth_ok", refuse)
+
+    async def go():
+        tasks = []
+        for d in (first, second):
+            tasks.append(asyncio.create_task(em_link_gate.register(d, d.control_ws)))
+            await asyncio.sleep(0)
+        for d in (first, second):
+            gates[id(d.control_ws)].set()
+            await asyncio.sleep(0.01)
+        return await asyncio.gather(*tasks)
+    assert asyncio.run(go()) == [False, False]
+    assert em_state.devices[DEV] is at_home
+
+
+def test_the_stream_header_has_one_name():
+    src = (Path(__file__).resolve().parents[2] / "relay" / "server.go").read_text()
+    assert f'const streamHeader = "{em_relay.STREAM_HEADER}"' in src
 
 
 def test_stopping_does_not_wait_for_a_relay_that_reads_slowly(monkeypatch):

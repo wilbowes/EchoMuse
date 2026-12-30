@@ -34,7 +34,7 @@ log = logging.getLogger("echomuse.relay")
 
 PROTO_LABEL = "echomuse-relay/1"
 # The relay this controller was tested with: relay/main.go's version.
-RELAY_VERSION = "1.0.0"
+RELAY_VERSION = "1.1.0"
 MAX_FRAME = 65536
 READ_CHUNK = 32768
 HANDSHAKE_S = 10.0
@@ -52,6 +52,9 @@ BACKOFF_S = (1, 2, 5, 10, 30, 60)
 
 _VERSION = re.compile(r"^[A-Za-z0-9._-]{1,40}\Z")
 _KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
+# Sent back as a header, so nothing else may be in it.
+_STREAM_ID = re.compile(r"[A-Za-z0-9+/=]{1,64}")
+STREAM_HEADER = "X-Relay-Stream"   # streamHeader in relay/server.go
 
 
 class Refused(Exception):
@@ -181,6 +184,20 @@ async def watch_queue(ws) -> None:
             return
 
 
+@contextlib.asynccontextmanager
+async def watched(ws):
+    """watch_queue for the whole of a dial, the greeting and the close
+    included: a relay can flood before it says ready."""
+    watch = asyncio.create_task(watch_queue(ws))
+    try:
+        yield
+    finally:
+        try:
+            await ws.close()
+        finally:
+            watch.cancel()
+
+
 class Relay:
     """One controller's standing connection to one relay."""
 
@@ -204,11 +221,14 @@ class Relay:
         self.last_error: str | None = None
         self.version: str | None = None
 
-    def _dial(self, role: str):
+    def _dial(self, role: str, stream_id: str | None = None):
+        # The id tells the relay this dial was asked for, so that a neighbour on
+        # the same public address cannot use up our allowance (STREAM_HEADER).
         return _Dial(f"{self._base}/v1/{role}", ssl=self._ssl,
                           max_size=MAX_FRAME, compression=None, proxy=None,
                           open_timeout=HANDSHAKE_S, close_timeout=2,
-                          ping_interval=20, ping_timeout=30)
+                          ping_interval=20, ping_timeout=30,
+                          additional_headers={STREAM_HEADER: stream_id} if stream_id else None)
 
     async def _greet(self, ws, role: str, subject: str = "") -> dict:
         em_tcp.tune(ws.transport.get_extra_info("socket"))
@@ -256,13 +276,12 @@ class Relay:
             await asyncio.sleep(wait * random.uniform(0.5, 1.5))
 
     async def _session(self) -> None:
-        async with self._dial("home") as ws:
+        async with self._dial("home") as ws, watched(ws):
             ready = await self._greet(ws, "home")
             v = ready.get("version")
             self.version = v if isinstance(v, str) and _VERSION.match(v) else None
             self._ws = ws
             self._bad_opens = 0
-            watch = asyncio.create_task(watch_queue(ws))
             try:
                 await self.push_allowed()
                 self.connected, self.last_error = True, None
@@ -272,7 +291,6 @@ class Relay:
                     if msg.get("type") == "open":
                         self._open(msg)
             finally:
-                watch.cancel()
                 self._ws, self.connected = None, False
                 # Not a polite close: that waits for a relay that reads slowly
                 # to take everything queued, and stopping waits with it.
@@ -283,7 +301,7 @@ class Relay:
     def _open(self, msg: dict) -> None:
         stream_id = msg.get("id")
         if (msg.get("echo") not in self._allow or not isinstance(stream_id, str)
-                or len(stream_id) > 64
+                or not _STREAM_ID.fullmatch(stream_id)
                 or len(self._streams) >= min(MAX_STREAMS, STREAMS_PER_ECHO * len(self._allow))):
             now = asyncio.get_running_loop().time()
             if now - self._bad_since > 60:
@@ -302,13 +320,12 @@ class Relay:
         """Carry one Echo connection to the private listener."""
         writer = None
         try:
-            async with self._dial("accept") as ws:
+            async with self._dial("accept", stream_id) as ws, watched(ws):
                 await self._greet(ws, "accept", stream_id)
                 async with asyncio.timeout(HANDSHAKE_S):
                     reader, writer = await asyncio.open_unix_connection(self.local_path)
                 copies = [asyncio.create_task(_to_listener(ws, writer)),
-                          asyncio.create_task(_to_relay(reader, ws)),
-                          asyncio.create_task(watch_queue(ws))]
+                          asyncio.create_task(_to_relay(reader, ws))]
                 try:
                     await asyncio.wait(copies, return_when=asyncio.FIRST_COMPLETED)
                 finally:

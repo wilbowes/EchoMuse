@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -582,4 +584,116 @@ func FuzzHello(f *testing.F) {
 			t.Fatal("forged")
 		}
 	})
+}
+
+// A body announced and never sent held its socket for good.
+func TestAnUnsentBodyIsClosed(t *testing.T) {
+	s := newServer(config{host: testHost, code: testCode})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httpServer(s.handler())
+	go srv.Serve(ln)
+	defer srv.Close()
+	for _, path := range []string{"/healthz", "/v1/home"} {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.Write([]byte("GET " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n"))
+		c.SetReadDeadline(time.Now().Add(5 * authTimeout))
+		if _, err := io.Copy(io.Discard, c); err != nil {
+			t.Errorf("%s: still open: %v", path, err)
+		}
+	}
+}
+
+// The deadline above must not reach a connection once it is upgraded.
+func TestAnUpgradedConnectionOutlivesTheReadTimeout(t *testing.T) {
+	s := newServer(config{host: testHost, code: testCode})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httpServer(s.handler())
+	go srv.Serve(ln)
+	defer srv.Close()
+	url := "ws://" + ln.Addr().String()
+	h, e := newPeer(t), newPeer(t)
+	ctl := joinHome(t, s, url, h, e.pub)
+	time.Sleep(2 * authTimeout)
+	echo, far := connect(t, url, h, e, ctl)
+	time.Sleep(2 * authTimeout)
+	echo.WriteMessage(websocket.BinaryMessage, []byte("hi"))
+	if _, b, err := far.ReadMessage(); err != nil || string(b) != "hi" {
+		t.Fatal(string(b), err)
+	}
+}
+
+func TestOneSiteCannotTakeEveryPlace(t *testing.T) {
+	l := newAddrLimiter()
+	n := 0
+	for i := range 64 { // 64 of a customer's /64s, inside one /48
+		for range maxUnauthPerAddr {
+			if l.enter(fmt.Sprintf("2001:db8:1:%x::/64", i)) {
+				n++
+			}
+		}
+	}
+	if n != maxUnauthPerSite {
+		t.Fatalf("one /48 held %d places", n)
+	}
+	if !l.enter("2001:db8:2::/64") || !l.enter("192.0.2.1") {
+		t.Fatal("somebody else was refused")
+	}
+	l.exit("2001:db8:2::/64")
+	l.exit("192.0.2.1")
+	for i := range 4 {
+		for range maxUnauthPerAddr {
+			l.exit(fmt.Sprintf("2001:db8:1:%x::/64", i))
+		}
+	}
+	if len(l.open) != 0 {
+		t.Fatal("not all given back", l.open)
+	}
+}
+
+// A neighbour behind the same public address uses up its allowance.
+func TestAHomeIsHeardOnACrowdedAddress(t *testing.T) {
+	s, url := start(t)
+	h, e := newPeer(t), newPeer(t)
+	ctl := joinHome(t, s, url, h, e.pub)
+	echo := e.dial(url, roleEcho, testHost, "", hello{Home: h.id()}, nil)
+	id := want(t, ctl, "open").ID
+	for range addrBurst + 5 {
+		s.addrs.allow("127.0.0.1", time.Now())
+	}
+	accept := func(id string) (*websocket.Conn, int) {
+		ws, r, err := websocket.DefaultDialer.Dial(url+"/v1/accept", http.Header{streamHeader: {id}})
+		if err != nil {
+			return nil, r.StatusCode
+		}
+		return ws, 0
+	}
+	for _, bad := range []string{"", "made up"} {
+		if _, code := accept(bad); code != http.StatusTooManyRequests {
+			t.Fatalf("id %q: got %d", bad, code)
+		}
+	}
+	far, _ := accept(id)
+	if far == nil {
+		t.Fatal("the home was refused")
+	}
+	defer far.Close()
+	if _, code := accept(id); code != http.StatusTooManyRequests {
+		t.Fatal("an id was good for a second dial", code)
+	}
+	var ch challenge
+	far.ReadJSON(&ch)
+	text := signedText(roleAccept, testHost, id, ch.Nonce)
+	far.WriteJSON(hello{V: protoVersion, Key: h.pub, ID: id, Sig: b64.EncodeToString(ed25519.Sign(h.priv, text))})
+	want(t, far, "ready")
+	want(t, echo, "ready")
 }

@@ -46,10 +46,12 @@ an attacker.
 8. **The relay connects to nothing.** It only joins two connections it accepted,
    and the controller follows no redirect from it.
 9. **Refusals look the same** whatever the cause.
-10. **Everything is bounded** before authentication (sockets, time, size, rate
-    per address) and after it (streams, bytes, pings). The controller bounds
-    the relay too: 64 KB from a connection not yet proved, a limit on streams,
-    and on what may queue at either end of one that is not being read.
+10. **Everything is bounded** before authentication (sockets, time, size,
+    request bodies, rate per address, sockets per IPv6 /48) and after it
+    (streams, bytes, pings). The controller bounds the relay too: 64 KB from a
+    connection not yet proved, a limit on streams, and on what may queue at
+    either end of one that is not being read, from the dial to the close. An
+    Echo reads at most 64 KB before the relay has connected it.
 11. **Logs carry counts only**: no address, key or home id.
 12. **A relay belongs to one owner.** It will not start without an access code,
     and has no open mode. The project runs none: whoever runs the controller
@@ -78,8 +80,12 @@ signature covers these lines joined by `\n`:
 | Path | Extra fields | Then |
 |---|---|---|
 | `/v1/home` | `code`: base64 HMAC-SHA256 of the signed text, keyed by the code | Relay sends `{"type":"ready","version":"<its build>"}`. Controller sends `{"type":"allow","echoes":["<key>"]}` on every change; relay sends `{"type":"open","id":"<stream id>","echo":"<key>"}` |
-| `/v1/accept` | `id` | `{"type":"ready"}`, then binary frames |
+| `/v1/accept` | `id`, also sent as the header `X-Relay-Stream` | `{"type":"ready"}`, then binary frames |
 | `/v1/echo` | `home` | `{"type":"ready"}`, then binary frames |
+
+The header lets a home's answer past the per-address limits, once for each
+stream the relay is waiting on. Without it a stranger behind the same public
+address (carrier-grade NAT) could keep an Echo out. An older relay ignores it.
 
 ## Known limits
 
