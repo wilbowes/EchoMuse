@@ -59,7 +59,7 @@ func TestOnlyACountSeenFromTheStartIsBelieved(t *testing.T) {
 }
 
 // supplicant is the server half of a control socket.
-func supplicant(t *testing.T, path string, say ...string) *net.UnixConn {
+func fakeEvents(t *testing.T, path string, say ...string) *net.UnixConn {
 	t.Helper()
 	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 	if err != nil {
@@ -92,7 +92,7 @@ func TestFollowsTheNewSupplicantNotTheOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, iface)
-	old := supplicant(t, path, event(6, "WRONG_KEY"), event(7, "WRONG_KEY"))
+	old := fakeEvents(t, path, event(6, "WRONG_KEY"), event(7, "WRONG_KEY"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	refused := watchRefused(ctx)
@@ -103,7 +103,7 @@ func TestFollowsTheNewSupplicantNotTheOld(t *testing.T) {
 	}
 	old.Close()
 	_ = os.Remove(path)
-	fresh := supplicant(t, path, event(1, "WRONG_KEY"), event(2, "WRONG_KEY"))
+	fresh := fakeEvents(t, path, event(1, "WRONG_KEY"), event(2, "WRONG_KEY"))
 	defer fresh.Close()
 	select {
 	case <-refused:
