@@ -33,6 +33,7 @@ import em_reconcile
 import em_shell
 import em_ssh_keys
 import em_state
+import em_wake_clip
 import em_wifi
 
 log = logging.getLogger("echomuse.api")
@@ -57,6 +58,7 @@ def register(app: web.Application) -> None:
     app.router.add_post("/api/devices/{id}/wifi",         _post_device_wifi)
     app.router.add_post("/api/devices/{id}/wifi/scan",    _post_device_wifi_scan)
     app.router.add_post("/api/devices/{id}/ssh",          _post_device_ssh)
+    app.router.add_post("/api/devices/{id}/wake_clip",    _post_device_wake_clip)
 
 
 @auth.require_auth
@@ -661,3 +663,40 @@ async def _post_device_ssh(request: web.Request) -> web.Response:
                           "state": {"config": config}})
     return em_http.ok({"device_id": device_id, "enabled": enabled,
                        "authorized_keys": stored, "pushed": pushed})
+
+
+@auth.require_admin
+async def _post_device_wake_clip(request: web.Request) -> web.Response:
+    """
+    POST /api/devices/{id}/wake_clip — {"enabled": bool}, for ONE Echo.
+
+    Whether a privately listening Echo also sends the ~2 s before each of its
+    own wakes (em_wake_clip). Per Echo and never fleet
+    (em_config_sections.DEVICE_KEYS), so this is its only writer. Whether it
+    IS sending them is what the Echo reports (`listen.clips`).
+    """
+    device_id = request.match_info["id"]
+    enabled = (await em_http.json_body(request)).get("enabled")
+    if not isinstance(enabled, bool):
+        return em_http.error("bad_request", "enabled must be true or false", 400)
+    loop = asyncio.get_event_loop()
+    if await loop.run_in_executor(None, db.get_device, device_id) is None:
+        return em_http.error("device_not_found", f"No device: {device_id}", 404)
+    live = em_state.devices.get(device_id)
+    if (enabled and live is not None and em_wake_clip.CAPABILITY
+            not in (getattr(live, "capabilities", None) or [])):
+        return em_http.error("wake_clip_unavailable",
+                             "This Echo's firmware cannot send wake clips: "
+                             "update it first.", 409)
+    current = await loop.run_in_executor(None, db.get_device_config, device_id)
+    await loop.run_in_executor(None, db.set_device_config, device_id,
+                               {**current, "wakeClipUpload": enabled})
+    config = await loop.run_in_executor(
+        None, db.get_effective_device_config, device_id)
+    log.info(f"[api] wake clips {'on' if enabled else 'off'} for {device_id}")
+    if live is not None:
+        await em_device_config.apply_live_config(device_id, live, config)
+    await em_events.push({"type": "device_update", "device_id": device_id,
+                          "state": {"config": config}})
+    return em_http.ok({"device_id": device_id, "enabled": enabled,
+                       "pushed": live is not None})

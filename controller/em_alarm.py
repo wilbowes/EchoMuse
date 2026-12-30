@@ -132,7 +132,7 @@ async def dismiss_by_speech(device: em_device.Device) -> None:
             frame = await asyncio.wait_for(device.voice_queue.get(), timeout=left)
         except asyncio.TimeoutError:
             break
-        spoke = listen.push(vad.prob(frame))
+        spoke = listen.push(await em_speechgate.frame_prob(vad, frame))
 
     if spoke:
         stopped = [d.device_id for d in ringing_devices()]
@@ -159,7 +159,7 @@ async def dismiss_by_speech(device: em_device.Device) -> None:
                     frame = await asyncio.wait_for(device.voice_queue.get(), timeout=left)
                 except asyncio.TimeoutError:
                     break
-                listen.push(vad.prob(frame))
+                listen.push(await em_speechgate.frame_prob(vad, frame))
     else:
         _release_alarm_holds()
         log.info(f"[{device.device_id}] Wake over a ringing timer, nobody spoke "

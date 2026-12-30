@@ -62,6 +62,7 @@ async def handle_button_event(device: em_device.Device, event: dict):
                 device.button_single_tap_event and device.button_hold_capable
             ),
             has_mic=device.mic_capable,
+            announcing=device.speaking,
         )
 
         if action == em_button.HOLD:
@@ -81,6 +82,14 @@ async def handle_button_event(device: em_device.Device, event: dict):
                 f"[{device.device_id}] Dot button tap "
                 f"{device.tap_burst.count} in burst (window {window_ms}ms)"
             )
+            return
+
+        if action == em_button.STOP:
+            # cancel_event ends our sending, and HA is told it did not finish;
+            # the flush drops what the Echo already holds, as CANCEL below.
+            log.info(f"[{device.device_id}] Dot button — stopping the announcement")
+            device.cancel_event.set()
+            await device.send_control({"type": "speaker_flush"})
             return
 
         if action == em_button.NO_MIC:

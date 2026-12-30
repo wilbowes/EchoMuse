@@ -17,13 +17,14 @@ import em_button
 HOLD_MS = 750
 
 
-def decide(held_ms=0, muted=False, turn_active=False, tap_event=False):
+def decide(held_ms=0, muted=False, turn_active=False, tap_event=False, **kw):
     return em_button.decide(
         held_ms=held_ms,
         hold_ms=HOLD_MS,
         muted=muted,
         turn_active=turn_active,
         tap_event=tap_event,
+        **kw,
     )
 
 
@@ -150,3 +151,23 @@ def test_an_echo_with_no_mic_is_not_listened_to_and_gets_no_wake_word_install():
     sync = _sources.code_only(_sources.def_source("em_oww_sync.reconcile"))
     assert re.search(r"not live\.mic_capable", sync)
 
+
+
+# ── An announcement playing outside a turn ───────────────────────────────────
+
+def test_a_tap_stops_an_announcement_and_starts_no_turn():
+    assert decide(held_ms=10, announcing=True) == em_button.STOP
+
+
+def test_an_announcement_can_be_stopped_while_muted_or_with_no_microphone():
+    assert decide(held_ms=10, announcing=True, muted=True) == em_button.STOP
+    assert decide(held_ms=10, announcing=True, has_mic=False) == em_button.STOP
+
+
+def test_a_turns_own_playback_is_still_cancelled():
+    assert decide(held_ms=10, announcing=True, turn_active=True) == em_button.CANCEL
+
+
+def test_a_hold_and_a_bound_tap_still_go_to_home_assistant():
+    assert decide(held_ms=800, announcing=True) == em_button.HOLD
+    assert decide(held_ms=10, announcing=True, tap_event=True) == em_button.TAP_EVENT

@@ -70,5 +70,20 @@ func (s *VADStream) Prob(samples []float32) (float32, error) {
 	return sum / float32(n), nil
 }
 
+// Step scores one chunk of any length the model takes, carrying the state on.
+// Prob is openwakeword's framing over this; Silero itself is trained on 512.
+func (s *VADStream) Step(chunk []float32) (float32, error) {
+	if len(chunk) == 0 {
+		return 0, fmt.Errorf("ort: run vad: no samples")
+	}
+	var p C.float
+	err := goErr(C.em_vad_run(&s.v.md.m, (*C.float)(unsafe.Pointer(&chunk[0])), C.size_t(len(chunk)),
+		(*C.float)(unsafe.Pointer(&s.h[0])), (*C.float)(unsafe.Pointer(&s.c[0])), &p))
+	if err != nil {
+		return 0, fmt.Errorf("ort: run vad: %w", err)
+	}
+	return float32(p), nil
+}
+
 // Close releases the session. No stream may be used afterwards.
 func (v *VAD) Close() { C.em_model_free(&v.md.m) }

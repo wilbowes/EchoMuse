@@ -1,4 +1,4 @@
-// Tests for the two pure pieces behind the wizard's failure panel.
+// Tests for the pure pieces behind the wizard's failure and recovery text.
 //
 //     node controller/tests/wizard_step_failure.test.mjs
 //
@@ -35,10 +35,12 @@ function liftFunction(name) {
 const code = [
   liftFunction("_f1r30sVerdict"),
   liftFunction("_stepFailureReason"),
-  "export { _f1r30sVerdict, _stepFailureReason };",
+  liftFunction("_wrongMode"),
+  liftFunction("_twrpRoute"),
+  "export { _f1r30sVerdict, _stepFailureReason, _wrongMode, _twrpRoute };",
 ].join("\n");
 
-const { _f1r30sVerdict, _stepFailureReason } = await import(
+const { _f1r30sVerdict, _stepFailureReason, _wrongMode, _twrpRoute } = await import(
   "data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 
 let failures = 0;
@@ -66,6 +68,27 @@ check("first paragraph only",
 check("single paragraph kept whole", _stepFailureReason("  It failed. "), "It failed.");
 check("blank line with spaces still splits", _stepFailureReason("A\n  \nB"), "A");
 check("nothing in, nothing out", _stepFailureReason(undefined), "");
+
+// A serial step printed "this step needs undefined" to someone in the middle
+// of a restore.
+check("a serial step accepts TWRP", _wrongMode("serial", "twrp"), false);
+check("a TWRP step refuses Android", _wrongMode("twrp", "android"), true);
+check("a TWRP step accepts TWRP", _wrongMode("twrp", "twrp"), false);
+check("an unknown banner is not a mismatch", _wrongMode("twrp", "unknown"), false);
+
+for (const board of ["radar", "donut"])
+  check(`${board} is never told to hold a button`, /hold|unplug/.test(_twrpRoute(board)), false);
+check("a Dot 2nd gen gets the button", /hold \+/.test(_twrpRoute("biscuit")), true);
+check("an unread board names the model the button is for",
+  /Echo Dot 2nd gen/.test(_twrpRoute("")), true);
+
+// The ring guide. emOS turns the two bottom segments red after two minutes
+// without WiFi (init.c, WIFI_FAIL_TURNS), so red alone is not a failure.
+const guide = src.slice(src.indexOf("Blue arc growing"), src.indexOf("Restore escrowed boot image</strong>. About"));
+check("the ring guide was found", guide.length > 500 && guide.length < 6000, true);
+check("red at the bottom is called normal", /red after two minutes without WiFi\. That is normal/.test(guide), true);
+check("red alone never means failure", /red, stopped/i.test(guide), false);
+check("no advice needs a TWRP screen", /Wipe → Format Data|Reboot → System/.test(src), false);
 
 if (failures) { console.error(`\n${failures} failed`); process.exit(1); }
 console.log("\nall passed");

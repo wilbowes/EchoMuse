@@ -16,15 +16,16 @@ The Echo Dot runs FireOS 5 (API 22). Standard Go cross-compilation won't work �
 # fork, NOT upstream Binozo. It carries two GetAudioStream fixes: the
 # defer-in-loop leak (v2.9.2) and a fresh slice per read (fork PR #1, #607 —
 # one reused buffer meant queued batches were overwritten by the next read),
-# both now upstream (Binozo/GoTinyAlsa#2). It also carries a PLAYBACK fix
-# upstream does not have: WriteFrames blocks signals around pcm_write (fork
-# PR #2, #707). tinyalsa's pcm_write ignores the partial count a
+# both now upstream (Binozo/GoTinyAlsa#2). It also carries a PLAYBACK fix,
+# upstream since 2026-10-03 (Binozo/GoTinyAlsa#3): WriteFrames blocks signals around pcm_write (fork
+# PR #2, #711). tinyalsa's pcm_write ignores the partial count a
 # signal-interrupted WRITEI returns, so the rest of the buffer was silently
 # dropped — ~15 audible clicks an hour per device, on every playback path,
-# before; 0 after. Don't repoint it upstream until that one is there too.
+# before; 0 after.
 # Fork PR #4 (2026-11-08) added GetAudioStreamChunked for the donut loopback
 # (#1139), merged with a merge commit so 990b29c, the commit EchoMuse pins,
 # stays reachable from the fork's master; a squash would orphan the pin.
+# Upstream does not have that one, which is why the fork stays.
 git submodule update --init
 
 # Build the compiler Docker image (from device/)
@@ -114,6 +115,38 @@ Note the real buffer cadence: GoTinyAlsa's `GetAudioStream` reads the whole ALSA
   `angle` in auto mode was the loudest smoothed direction, not the locked
   mic, so the LED arc could point away from the audio. Found by an external
   review (Codex) of the mic pipeline.
+- **2026-12-27, the ring points at the voice, no longer at the locked
+  microphone** (`beamformer/pointer.go`, biscuit only). Wil: "never felt
+  accurate". The microphone `Lock` picks is not a direction: on a 72mm array a
+  voice is within 3dB at every microphone. 15LE, 39 wakes from one spot at 1m,
+  quiet office: the pick used all six microphones and landed on the two
+  nearest the talker 6 times (chance: 13).
+  - Arrival times (SRP-PHAT, 500-4000Hz, 5 degree grid, loudest 25 of 63
+    64ms frames) put 38 of the same 39 within 30 degrees, all seven mics;
+    the firmware's six edge mics lose nothing that matters.
+  - **The room before the wake is taken off as a cross spectrum.** Without
+    it the pointer went to steady noise: with 15LE's own room noise raised
+    9dB, 3 right, 12 wrong, 14 plain of 29 normal wakes; with it 29 right.
+    Whispers in the quiet room 8 -> 28 of 30.
+  - **Not over playback**: there it reads the Echo's own speaker (42 of 43
+    windows of music), so any loopback in the 3.5s kept means no pointer.
+  - Go code on the same recordings: 28 right, 0 wrong, 8 plain of 36; 0 of
+    12 pointed over music. Live on 15LE: 98-115ms, on its own goroutine; 5
+    of 7 wakes pointed at a cutoff of 0.07, 6 of 6 at 0.05, right by Wil's
+    eye, not measured against marked positions.
+  - The microphone `Lock` picks is unchanged. Picking it by arrival time
+    instead gave no clear gain in transcripts (60 commands, offline).
+  - Owed: radar (`RadiusMm` 0 keeps the old behaviour).
+  - **2026-12-29, the Dot 3 too.** 41C8, talker at 6 o'clock in a quiet lounge:
+    `Lock` picked the 9 o'clock microphone on 7 wakes of 8, then the 3 o'clock
+    one on the next two. Its array is 65mm between opposite microphones (Wil,
+    2026-11-04). The Go code on 16 minutes of film sound from one speaker close
+    to the volume-up side (2026-11-28 captures): 93 of 93 bursts within 30
+    degrees of it. Its loopback is its own PCM, bit-exact zero when idle (3 x
+    120s), so playback comes from there (`PlayedWithin`, held 500ms).
+    The LEDs of both Dots straddle the hours, so one bright LED was 15 degrees
+    off at every button: a direction between two LEDs now lights both alike, on every board
+    (`directionLift`, Wil's idea).
 
 The always-on wake stream (`mic_start` without `lock_mic`) is **ungated and AGC-free**: every 32ms period is sent continuously (batched into 80ms frames) so openwakeword scores an uninterrupted stream, and no adaptive gain state can drift with room noise. The VAD gate and AGC apply only to bounded `lock_mic` turn streams (button-triggered), which get a fresh `ResetAGC()` per stream.
 
@@ -455,6 +488,56 @@ own files that informed it stay off the repo (Amazon's).
   2.10.7 (2026-10-17); 2.10.0-2.10.6 run 9.1.1. Drop the old names when
   supporting those stops being worth the warnings. Interop now checks the
   delay round trip on both.
+- **2026-12-26, turn audio goes up as Opus** (`opus_turns`, frame `0x09`;
+  Wil: first step towards Echoes away from home, and it helps weak WiFi).
+  24 kbps asked for, 21-23 sent, against 256 raw. Word errors on 60 recorded
+  commands (15LE, 1 m, one talker, quiet office), three starts each, Parakeet,
+  one 80 ms packet per frame: whispered raw 7.9%, complexity 5 7.9%, complexity
+  2 7.2%; normal voice 1.8, 0.4, 1.1%. Every 95% interval includes no change;
+  the widest reaches 5.7 points better and 3.8 worse. Not measured: 3 m, a TV
+  on, other speech-to-text engines.
+  **The controller's speech gate cannot judge decoded audio**, so the Echo
+  scores it (next entry). On the same lines, after the wake word, the gate
+  before #1445 (640-sample chunks, mean of two) opened for 23 of 30
+  whispers raw and 15 as Opus; complexity 5 and 10 gave 18 and 17, 48 kbps 18,
+  64 kbps 20, so no setting repairs it. Silero's own framing (512, max) opened
+  for 30 of 30 with or without Opus. That did not hold in a quieter
+  room the same evening: with #1293's fix, 30 live whispers opened 28 times raw
+  and 18 as Opus (32 kbps 20), so the gate has to score raw audio. Normal voice 28 raw, 29 Opus. A round-trip
+  through the codec costs whispers a little score, and that gate's median
+  whisper is 0.60 against a bar of 0.5.
+  CPU on 15LE at 1.3 GHz (`tools/opus_bench`, 60 s of speech, firmware idle
+  beside it): complexity 0 1.8% of a core, 2 2.8%, 5 4.1%, 8 6.9%; at 2 a
+  packet takes 2.2 ms, 3.6 at most. 16, 24 and 32 kbps cost the same. The
+  encoder needs no float sources while `DISABLE_FLOAT_API` is set, which
+  corrects 2026-11-10 above.
+- **2026-12-26, the Echo scores each Opus frame itself** (`turnscore.go`, one
+  byte ahead of the packet). The controller's gate opened for 28 of 30 quiet
+  whispers raw and 18 as Opus (complexity 5 at 32 kbps 20, 12 dB of gain before
+  the encoder 24), yet speech-to-text lost little: words wrong raw 3.8%, 24
+  kbps 4.8% (95% interval of the difference -1.1 to +3.3), 32 kbps 6.3%, with
+  the gain 5.8%, over 28 of them with three starts each. So the gate was the
+  loss, and it scores raw audio now. On 15LE over the same 30 recordings the
+  Echo opened for the same 28 as the controller, every turn at the same frame,
+  peaks equal to four places. Cost beside the live firmware and its wake word,
+  1.3 GHz: scoring 12.6 ms a frame and encoding 4.0, 21% of one core and only
+  while a turn is open; worst frame 46 ms by the clock against 80. The encoder
+  alone reads 4.0 ms here and 2.2 run back to back; probably a cold cache,
+  not checked. No microphone batch was dropped. Radar and donut the next
+  day, same test beside their live firmware: 16.8 and 16.7 ms a frame, both 21%
+  of a core; worst frame 47 and 41 ms; no batch dropped, same 28 of 30 at the same
+  frames. Donut's kernel parks idle cores
+  (`/proc/hps`, floor of two of its four; 2 or 3 seen online), so read `present`, not
+  `online`, for how many it has.
+  **Live the next day** (15LE at 1 m, one talker, marks set beforehand): 50
+  turns, all as Opus with the Echo's score, 0 capture drops in 20 minutes.
+  Normal commands 5 of 5, and 5 of 5 over music. Whispers in a room at -40 dBFS
+  opened 14 of 15 (mark 12), one word wrong in 14. Silent wakes opened 3 of 14 (mark
+  1), all on the second or third frame, the wake word's own tail; the same turns replayed
+  from raw with the old scoring open 2, so Opus is not why. Replaying the
+  Echo's raw stream gives its scores to 0.01 on 47 of 50 turns once the first
+  60 ms are silenced, as `OpenLead` does. The controller scoring the same Opus
+  audio would have opened 12 of the 15 whispers.
 - **2026-12-13, 9.1.1 dropped: the device sends the spec's forms only (Wil).**
   MA 2.10.16's log flagged C95 (and GA Office) "non-compliant client" on four
   forms; the interop run found a fifth (`pair-finalize` without `pair-init`).
@@ -709,8 +792,10 @@ above the rest). Its TDM is 4ch S32_LE at 16kHz on two tlv320aic3101, and:
   fitted.
 
 - **`RingLED0`** is the angle of the ring's LED 0 in the microphones' frame:
-  240 on biscuit, 195 on the donut, whose LEDs straddle the hours, LED 0 the
-  first clockwise past 6 o'clock (`ringLEDFor`).
+  225 on biscuit, 195 on the donut (`ringLEDFor`). Both rings straddle the
+  hours. Biscuit had 240 until 2026-12-29, 15 degrees off: LEDs 7, 10 and 2
+  lit on C95 read as 75, 165 and 285 degrees (Wil, 2026-12-24). Radar still
+  has 240, unchecked.
 
 - The idme `miccal.0-3` values are not applied: read as Q30 they are within
   0.3dB of each other, and stock's config names a Q14 default, so the format
@@ -731,6 +816,20 @@ jack tables and the Android `stop <service>` names.
 - **The Dot 3's eMMC cannot report wear.** H4G2a is eMMC 4.5 (EXT_CSD_REV 6);
   the life-time bytes 267-269 arrived in 5.0 and read 00 00 00, the spec's
   "not defined". "Not reported by this part" is the right answer.
+- **2026-12-29: the stats tick wrote to the eMMC through wpa_cli.** Android
+  5.1's wpa_cli (`/system/bin`, so FireOS 5 and the 64-bit emOS image) binds
+  its client socket to a file in `/data/misc/wifi/sockets`, made and deleted
+  on every call. C95: 60,000 write requests, 640 MB, in 5.3 days; 035T on the
+  32-bit image, whose own `/sbin/wpa_cli` uses `/tmp`: 223. On the same C95,
+  96 requests in 11 min 48 s before `wifi.Status` asked the supplicant itself,
+  0 in 11 min 42 s after. Life time estimate 01/01 before and since 2026-09-06.
+  Found from the folder's modification time: the file is always gone again.
+  `/sys/block/mmcblk0/stat` field 5 is the count, and reading it writes
+  nothing. On VVV (FireOS 5) 989 requests in 41 min before, about
+  1,450 an hour, and 190 in 21 min after, 543 an hour, with the sockets folder
+  untouched since the install. The rest is Android's own: `batterystats.bin`,
+  `procstats`, `property`, `timeservice_db`. (VVV also moved from a 12-24 build
+  to this one, so the fall is not all this change's.)
 - The Dot 3's boot reason after a plain `adb reboot` is `wdt_by_pass_pwk`,
   which the dashboard shows as a warning: its normal reboot misread as a
   fault (not fixed).
@@ -1596,6 +1695,8 @@ Two traps for whoever picks this up:
   minutes and reached -14.8s in one uptime with `stalls=0`. That growth is
   step-shaped, so steps do not distinguish drift from overruns either. The
   field is named `skew` and says `lost`/`capture fast` for this reason.
+  **Superseded by #1238 (2026-11-20):** the surplus was stale periods read
+  twice, not a fast clock. Healthy is 0ppm, and the label now says `repeated`.
 
 **Stereo is not supported and the device end is not the blocker.** ALSA is
 already opened with two channels and `PumpPeriod` duplicates L=R; the mono

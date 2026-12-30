@@ -157,7 +157,7 @@ def test_a_wedged_chime_cannot_outlast_the_announcement_cap():
             fetch=fetch_returning(b"pcm"),
             play=play,
             on_finished=replies,
-            timeout=0.05,
+            limit=0.05,
             preannounce_media_id="chime",
         )
     )
@@ -318,3 +318,17 @@ def test_a_muted_device_still_runs_the_turn_rather_than_going_silent():
         "ask_question will then wait on its answer future forever"
     )
     assert "em_turn.run_voice_locked" in body
+
+
+def test_a_question_waits_as_long_as_a_follow_up():
+    """
+    `ask_question` and `start_conversation` open their own turn, outside the
+    continuation loop, so the follow-up listening time (#1400) has to be asked
+    for here too: on the Echo's microphone AND on the controller's own clock.
+    One without the other still closes at 5 seconds.
+    """
+    src = _strip_py_comments(CONTROLLER_SRC)
+    body = src.split("async def _start_conversation(")[1].split("finally:")[0]
+    assert "window = await _d.mic_start_follow_up(_d.follow_up_s)" in body
+    assert "follow_up_timeout=window" in body
+    assert "mic_start_turn(" not in body

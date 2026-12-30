@@ -72,7 +72,7 @@ def test_the_release_workflow_refuses_what_the_controller_cannot_read():
     wf = (Path(__file__).resolve().parents[2]
           / ".github/workflows/emos-release.yml").read_text()
     pat = re.search(r"grep -Eq '(\^emos-v[^']+)'", wf).group(1)
-    for good in ("emos-v0.1", "emos-v0.10", "emos-v1.0.2", "emos-v0.11-ea.1"):
+    for good in ("emos-v0.1", "emos-v0.10", "emos-v2027.1.0", "emos-v0.11-ea.1"):
         assert re.fullmatch(pat, good), good
         assert up.version_key(good) is not None, good
     for bad in ("emos-v0.11;id", "emos-v0.11-rc1", "emos-v0", "emos-v0.11-ea."):

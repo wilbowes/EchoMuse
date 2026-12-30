@@ -186,3 +186,35 @@ def test_the_wake_word_step_reports_a_good_install(monkeypatch):
     live = Shadow()
     _oww(monkeypatch, live, {"installed": {}, "free_mb": 500}, {"ok": True, "pushed": []})
     assert _run(em_oww_sync.reconcile("D", live)) is True
+
+
+def _two_words(monkeypatch, pushed):
+    """Reconcile an Echo with both words chosen, that lacked `pushed`."""
+    from types import SimpleNamespace
+    sent = []
+
+    class Live(Shadow):
+        async def send_control(self, msg):
+            sent.append(msg["type"])
+    live = Live()
+    _oww(monkeypatch, live, {"installed": {}, "free_mb": 500},
+         {"ok": True, "pushed": [pushed]})
+    A = em_oww_sync.em_oww_assets
+    monkeypatch.setattr(em_oww_sync, "wanted_models", lambda device_id: ["first", "second"])
+    monkeypatch.setattr(A, "desired_assets", lambda models: (
+        [SimpleNamespace(name=f"{n}.onnx", kind="classifier")
+         for n in (*models, "stock")], []))
+    monkeypatch.setattr(A, "reconcile_action", lambda off, missing, gaps: "repair")
+    monkeypatch.setattr(em_oww_sync.em_config_types, "well_typed", lambda d, e: e)
+    monkeypatch.setattr(em_oww_sync.em_wake_bar, "apply", lambda e: e)
+    assert _run(em_oww_sync.reconcile("D", live)) is True
+    return sent
+
+
+def test_a_second_word_installed_on_reconnect_is_loaded(monkeypatch):
+    """The Echo builds its scorer from a config push, so it needs one."""
+    assert _two_words(monkeypatch, "second.onnx") == ["config"]
+
+
+def test_a_stock_word_nobody_chose_does_not_rebuild_the_scorer(monkeypatch):
+    assert _two_words(monkeypatch, "stock.onnx") == []

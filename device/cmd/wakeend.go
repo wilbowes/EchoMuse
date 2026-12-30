@@ -2,10 +2,8 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"log"
-	"os"
 	"path/filepath"
 
 	"github.com/wilbowes/EchoMuse/internal/wakeend"
@@ -33,13 +31,4 @@ func openWakeEnd(model string) *wakeend.Finder {
 	}
 	log.Printf("[wakeend] %d templates from %s", ts.Len(), p)
 	return f
-}
-
-// classifierSig is the classifier file's size and mtime, "" when absent.
-func classifierSig(model string) string {
-	st, err := os.Stat(filepath.Join(shadow.Dir(), shadow.ModelStem(model)+".onnx"))
-	if err != nil {
-		return ""
-	}
-	return fmt.Sprintf("%d@%d", st.Size(), st.ModTime().UnixNano())
 }

@@ -44,6 +44,7 @@ Device WebSocket protocol:
     <binary> [0x01][seq_hi][seq_lo][PCM mono S16_LE 2560 bytes]
     <binary> [0x06][JSON {"adverts": [...]}]   (only if ble_adverts_data)
     <binary> [0x07][session u32][seq u16][PCM]  (only if listen_session)
+    <binary> [0x09][session u32][seq u16][speech u8][Opus packet]  (only if opus_turns)
 
   /data — Server → Device:
     <binary> [0x02][PCM mono S16_LE 48kHz — 4096 bytes per period]
@@ -87,6 +88,7 @@ import em_config_types
 import em_dbwriter
 import em_tasks
 import em_device
+import em_opus
 import em_platform
 import em_boards
 import em_tcp
@@ -95,6 +97,7 @@ import em_eq
 import em_limiter
 import em_mbc
 import em_scenes
+import em_turnclock
 import em_shadow
 import em_wire
 import em_wakeword
@@ -181,7 +184,6 @@ MDNS_NAME    = os.environ.get("MDNS_NAME", "echomuse")
 DB_PATH      = os.environ.get("DB_PATH", "echomuse.db")
 
 # Device approval mode — overridden by system_config after db.init()
-DEVICE_APPROVAL = os.environ.get("DEVICE_APPROVAL", "strict")
 
 
 PING_INTERVAL_SEC = 5.0
@@ -345,7 +347,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
 
         loop         = asyncio.get_event_loop()
         approval_mode = await loop.run_in_executor(
-            None, db.get_config, "device_approval", DEVICE_APPROVAL
+            None, db.get_config, "device_approval", "strict"
         )
         row          = await loop.run_in_executor(None, db.get_device, device_id)
 
@@ -460,7 +462,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         await device.send_control({
             "type": "ack",
             "device_id": device_id,
-            "features": em_wire.CONTROLLER_FEATURES,
+            "features": em_opus.announce(em_wire.CONTROLLER_FEATURES),
             # The device's wall clock. An Echo has no RTC that survives a
             # power cut and boots reading 2010; under emOS nothing ever
             # corrects it, because bionic resolves through Android's property
@@ -496,6 +498,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         await device.send_control({"type": "config", **config})
         device.mirror_wake_words(config)
         device.wake_arb_ms   = int(config.get("wakeArbitrationMs", 300))
+        device.follow_up_s   = em_turnclock.follow_up_seconds(config.get("followUpTimeoutS"))
         device.mic_gain_db   = float(config.get("micGainDb", 24))
         device.adc_gains     = (int(config.get("adcMicpga", 40)),
                                 int(config.get("adcDigitalGain", 88)))
@@ -512,6 +515,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             await device.push_config(wakeWordEnabled=device.wake_word_enabled)
         device.wake_clip_capture = bool(config.get("wakeClipCapture", False))
         device.wake_clip_min_score = float(config.get("wakeClipMinScore", 0.20))
+        device.wake_clip_upload = bool(config.get("wakeClipUpload", False))
         device.stream_reply = bool(config.get("streamReply", False))
         device.barge_in_enabled = bool(config.get("bargeInEnabled", False))
         device.barge_threshold  = float(config.get("bargeInThreshold", 0.6))
@@ -588,7 +592,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         async def _start_conversation(_d=_device_ref) -> None:
             # HA has finished asking; the answer is whatever is said next.
             # Same shape as the button turn — a deliberate act with no wake
-            # word, so mic_stop/mic_start_turn to get the beam-locked stream,
+            # word, so mic_stop/mic_start_follow_up to get the beam-locked stream,
             # and preroll_discard 0 because there is no wake-word tail to trim.
             #
             # The mute check is here rather than a refusal further up because
@@ -614,11 +618,11 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             _d.oww_paused_since = asyncio.get_event_loop().time()
             try:
                 await _d.mic_stop()
-                await _d.mic_start_turn()
+                window = await _d.mic_start_follow_up(_d.follow_up_s)
                 await em_turn.run_voice_locked(
                     _d,
                     trigger_label=esphome.CONVERSATION_TRIGGER,
-                    is_wakeword=False,
+                    is_wakeword=False, follow_up_timeout=window,
                 )
             finally:
                 # Back to the ch6 omni wake stream, exactly as the button turn

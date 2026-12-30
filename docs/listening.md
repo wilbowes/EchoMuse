@@ -40,6 +40,16 @@ streams the audio that follows the wake word, until any one of:
 4. the session has been open for `maxOpen` (30s),
 5. the Echo is muted, or its data connection drops.
 
+**One setting adds to that: wake clips** (`wakeClipUpload`, off by default, set
+on each Echo by itself and never fleet-wide). With it on, a wake also sends the
+audio that led up to it, at most 2 seconds, so that a false wake can be heard
+and reviewed. It is held in the Echo's memory, never written to its storage,
+and sent only after the session has closed. Only a wake that opened a session
+has a clip; a score under the bar never does. Muting, a dropped connection or
+turning the setting off discards a clip not yet sent, and it never reaches back
+past a mute. The Echo reports the setting in `listen_state` (`wakeClips`), and
+the dashboard says so beside "listening privately".
+
 Rules 3–5 are enforced **on the Echo**, so a lost message, a crashed controller
 or a network partition cannot leave it streaming.
 
@@ -53,13 +63,16 @@ user asking, or being asked, to speak: the **action button**, and a Home
 Assistant **follow-up question** ("continue conversation", or an
 `ask_question` / `start_conversation` action). Both use the bounded turn stream (`mic_start` with
 `lock_mic:true`), which the Echo gates on speech and ends itself after 5s of
-nothing; the controller ends it at end of speech exactly as it closes a
+nothing (a follow-up waits for **Follow-up listening time**: 5s unless you
+change it, 15s at most); the controller ends it at end of speech exactly as it closes a
 session, and the Echo goes back to listening locally.
 
 ### What is honest to claim, and what is not
 
 - Say: *audio leaves the Echo only after it hears the wake word, and only
   until you finish speaking.*
+- With wake clips on, say instead: *...and the 2 seconds before it.* The first
+  statement is not true of that Echo.
 - Say: *a false wake sends a few seconds of audio you did not intend.* That is
   true of every wake word system, Amazon's included, and we publish it rather
   than be caught by it.
@@ -236,7 +249,8 @@ controller declines it (`listen_close`), so the rule lives in one place.
 
 ## Arbitration
 
-First to **hear** wins, not first to arrive. Each claim carries the time its
+The Echo that heard you loudest wins. When levels can't decide it, the first to
+**hear** wins, not the first to arrive. Each claim carries the time its
 audio was **captured**, in the controller's clock, measured so that time spent
 in flight cannot move it. A home WiFi link loses packets, TCP retransmits
 them, and a message can arrive seconds late; arrival time is exactly the

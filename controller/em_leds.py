@@ -127,7 +127,7 @@ async def leds_turn_end(device: em_device.Device):
         if anim:
             log.info(f"[{device.device_id}] Turn ended '{outcome}' — ring cue")
             if outcome == "no_ha":
-                # The listening ring is still lit from turn start (30s TTL),
+                # The listening ring is still lit from turn start (LISTENING_TTL),
                 # so this is a hold, not a repaint.
                 await asyncio.sleep(NO_HA_HOLD_S)
             await device.send_led_anim(anim)

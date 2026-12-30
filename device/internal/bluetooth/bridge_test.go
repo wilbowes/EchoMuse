@@ -206,19 +206,26 @@ func TestBridgeRefusals(t *testing.T) {
 			t.Fatalf("req %d: %v, want %s", req, r, c.want)
 		}
 	}
-	// Not JSON, and JSON with no type: nothing to answer, nothing sent.
-	w.mu.Lock()
-	before := len(w.msgs)
-	w.mu.Unlock()
+	// Not JSON, and JSON with no type: nothing to answer. The slot req 13's
+	// timeout gave back is announced on its own, and can land in this window.
+	answers := func() (out []map[string]any) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for _, m := range w.msgs {
+			if m["t"] != "slots" || m["req"] != nil {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	before := len(answers())
 	b.Handle([]byte(`{"t":`))
 	b.Handle([]byte(`{"req":99}`))
 	b.Handle(nil)
 	time.Sleep(20 * time.Millisecond)
-	w.mu.Lock()
-	if len(w.msgs) != before {
-		t.Fatalf("answered garbage: %v", w.msgs[before:])
+	if got := answers(); len(got) != before {
+		t.Fatalf("answered garbage: %v", got[before:])
 	}
-	w.mu.Unlock()
 
 	for i, a := range []string{peerA, peerB, peerC} {
 		ask(b, `{"t":"connect","req":%d,"addr":"%s","addr_type":1}`, 20+i, a)

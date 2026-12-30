@@ -9,10 +9,14 @@ others' TTS through the room, transcribes it as a follow-up, and HA's
 `continue_conversation` reopens the mic — a self-feeding loop that ran
 for ~70 seconds on 2026-07-20 before a no-speech timeout broke it.
 
-**First detector wins.** The first device to cross threshold claims the
-utterance immediately and answers with zero added latency. Any other
-device detecting within `window_s` of that claim loses and stands down.
-No one ever waits.
+**One Echo answers, and it is usually the loudest.** With two or more Echoes
+able to claim, the first claim is held 0.25s (em_listen.ARB_HOLD_S), every
+claim heard within `window_s` is collected, and `pick()` gives the turn to the
+loudest, or without a usable level to the one that heard it first. The rest
+stand down. A lone Echo never waits.
+
+The sections below are in the order the rules were learnt. Where an early one
+says nobody waits, the last one replaces it.
 
 **Only devices that can serve a turn get here.** Detection order is a
 proximity proxy and says nothing about whether Home Assistant is connected
