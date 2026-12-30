@@ -252,9 +252,23 @@ def reported_state(device_id: str) -> str:
     s = _sessions.get(device_id)
     if s is None:
         return IDLE
+    if s.pending is not None:
+        # What the deferred command will leave behind. A resume with nothing
+        # paused will do nothing, so it claims nothing.
+        kind = s.pending[0]
+        if kind != "resume" or (s.state == PAUSED and s.url):
+            return {"stop": IDLE, "pause": PAUSED}.get(kind, PLAYING)
     if s.owned_by_turn and s.resume_after and s.pending is None:
         return PLAYING
     return s.state
+
+
+def _music_has_its_own_plane(s) -> bool:
+    """Whether this turn ducked the music rather than pausing it. A stop or a
+    pause then acts at once, since it cannot touch the reply. Deferred, it
+    waited for every follow-up question: 54 s of "which player?" over the music
+    it was meant to stop (15LE, 2026-12-30, D142)."""
+    return s.duck_depth > 0
 
 
 # Media URLs come from Home Assistant's play_media and go straight to ffmpeg,
@@ -299,6 +313,10 @@ async def pause(device_id: str) -> None:
     """Pause from the USER (HA / Music Assistant / the media_player entity)."""
     s = _session(device_id)
     async with s._command_lock:
+        if s.owned_by_turn and _music_has_its_own_plane(s):
+            s.pending = None    # an earlier deferred play or resume is replaced
+            await s.pause()
+            return
         if s.owned_by_turn:
             # Already paused on the wire by interrupt(); record that the user now
             # OWNS the paused state so the turn's end does not undo it.
@@ -324,6 +342,10 @@ async def resume(device_id: str) -> None:
 async def stop(device_id: str) -> None:
     s = _session(device_id)
     async with s._command_lock:
+        if s.owned_by_turn and _music_has_its_own_plane(s):
+            s.pending = None
+            await s.stop()
+            return
         if s.owned_by_turn:
             s.pending = ("stop", None)
             await s.push_intent(IDLE)
