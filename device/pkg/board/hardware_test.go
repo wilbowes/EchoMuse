@@ -566,3 +566,13 @@ func TestEveryBoardStatesAnAllowedAECFrame(t *testing.T) {
 		t.Errorf("donut's canceller frame is %d, measured best at 160", f)
 	}
 }
+
+// Radar has biscuit's ring and microphones: the light that points at a voice
+// needs both, and was off there while they were unchecked.
+func TestRadarPointsAsBiscuitDoes(t *testing.T) {
+	r, b := Radar.Hardware, Biscuit.Hardware
+	if r.RingLED0 != b.RingLED0 || r.Mics.RadiusMm != b.Mics.RadiusMm || r.Mics.RadiusMm == 0 {
+		t.Errorf("radar: LED 0 at %v, %v mm; biscuit: %v, %v mm",
+			r.RingLED0, r.Mics.RadiusMm, b.RingLED0, b.Mics.RadiusMm)
+	}
+}

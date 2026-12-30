@@ -180,8 +180,13 @@ def resolve(device_id: str, name: str, db_path: str | None = None) -> Path | Non
     safe   = safe_device_id(device_id)
     if parsed is None or safe is None or parsed[0] != safe:
         return None
-    path = recordings_dir(db_path) / name
-    return path if path.is_file() else None
+    # The name rule above already keeps it a plain filename; the containment
+    # check makes that visible where the path is built (CodeQL py/path-injection).
+    base = os.path.realpath(recordings_dir(db_path))
+    path = os.path.realpath(os.path.join(base, name))
+    if not path.startswith(base + os.sep) or not os.path.isfile(path):
+        return None
+    return Path(path)
 
 
 def delete_device(device_id: str, db_path: str | None = None) -> int:
