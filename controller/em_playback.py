@@ -134,7 +134,7 @@ async def run_post_turn_playback(device: em_device.Device, voice_response: bytes
                 # uncancellable wait here is what caused the 5.7s dead window
                 # fixed on 2026-07-10.
                 audio_duration = len(speaker_pcm) / (em_wire.SPEAKER_RATE * 2) + em_wire.SPEAKER_PRIME_SECONDS
-                elapsed        = asyncio.get_event_loop().time() - t_stream_start
+                elapsed        = device.clip_write_seconds
                 device.playback_send_ms = int(elapsed * 1000)
                 timeout        = audio_duration * 2 + 10.0
                 log.info(

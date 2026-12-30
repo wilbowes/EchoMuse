@@ -77,13 +77,7 @@ options:
   # channel so the two add-ons hand out disjoint ranges — see em_db's
   # ESPHOME_PORT_BASE and sync_channels.py, which rewrites this line.
   esphome_port_base: 16001
-  oww_model: "hey_jarvis"
-  # Keep in step with em_db.DEFAULT_DEVICE_CONFIG["owwThreshold"] — a fresh
-  # add-on install is precisely the case that default exists for, and
-  # test_addon_default_threshold_matches_the_controller pins the pair.
-  oww_threshold: 0.5
   require_device_tls: false
-  device_approval: "strict"
   debug: false
   # Per-logger level overrides, as comma-separated name=LEVEL pairs:
   # "echomuse.esphome=DEBUG,aiohttp.access=INFO". Applied on top of the
@@ -112,10 +106,7 @@ schema:
   mdns_name: "match(^[a-z0-9][a-z0-9-]{0,62}$)"
   esphome_project_version: "str"
   esphome_port_base: "int(1024,60000)"
-  oww_model: "str"
-  oww_threshold: "float(0,1)"
   require_device_tls: "bool"
-  device_approval: "list(strict|auto)"
   debug: "bool"
   log_levels: "str"
   extra_ca_cert: "str?"

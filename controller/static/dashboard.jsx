@@ -45,6 +45,11 @@ function isIngress() {
   return document.baseURI.includes('/hassio_ingress/');
 }
 
+// The commands for the setup our docs publish, which names its compose file:
+// without -f, compose looks for docker-compose.yml and finds nothing.
+const CTRL_UPDATE_COMMAND = 'docker compose -f docker-compose.deploy.yml pull\n'
+  + 'docker compose -f docker-compose.deploy.yml up -d';
+
 // Why WebUSB is unavailable, or null when it is fine.
 //
 // The emOS console's USB identity: emos/init/init.c sets idVendor 1949 and
@@ -2327,7 +2332,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   button used to be a default-weight pill reading "Approve
                   Device", which read as an acknowledgement rather than a
                   decision — say what it does, then size it like it matters. */}
-              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--text),var(--bg))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
+              <div style={{ marginTop: 'var(--space-12)', background: 'linear-gradient(160deg,var(--raised),var(--surface))', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)', padding: 'var(--space-7) var(--space-8)' }}>
                 <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', color: 'var(--text2)', lineHeight: 1.5, marginBottom: 'var(--space-7)' }}>
                   Approving adds this device to your fleet: it receives the fleet
                   configuration, gets a voice satellite Home Assistant can drive,
@@ -2648,12 +2653,15 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 localCapable={!device.connected || !!device.owwLocalCapable}
                 listen={device.connected ? device.listen : null}
                 wakeCueCapable={!device.connected || !!device.wakeCueCapable}
+                followUpTimeoutCapable={!device.connected || !!device.followUpTimeoutCapable}
                 wakeWord2Capable={!device.connected || !!device.wakeWord2Capable}
                 volumeCueCapable={!device.connected || !!device.volumeCueCapable}
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
                 responseLevelCapable={!device.connected || !!device.responseLevelCapable}
                 stockSoundCapable={device.connected && !!device.stockSoundCapable}
                 wakeMicCapable={!device.connected || !!device.wakeMicCapable}
+                board={device.board || ''}
+                androidBluetooth={device.baseOs !== 'emos'}
                 sendspinCapable={!device.connected || !!device.sendspinCapable}
                 sendspinPanel={device.connected && device.sendspinCapable
                   ? <SendspinPairing deviceId={device.device_id} status={device.sendspin} isAdmin={isAdmin}/>
@@ -2662,6 +2670,9 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 blePanel={device.connected && device.bleConnectCapable
                   ? <BleProxyKey deviceId={device.device_id} status={device.bleProxy} isAdmin={isAdmin}/>
                   : null}
+                wakeClipPanel={<WakeClipSwitch deviceId={device.device_id}
+                  capable={!device.connected || !!device.wakeClipCapable}
+                  on={!!(device.config || {}).wakeClipUpload} isAdmin={isAdmin}/>}
                 sshPanel={device.sshCapable
                   ? <SshAccess deviceId={device.device_id} status={device.ssh}
                       own={device.config || {}} isAdmin={isAdmin}/>
@@ -2972,8 +2983,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                   <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', lineHeight:1.6, marginBottom:'var(--space-7)' }}>
                     The ONNX runtime and wake models the device needs to score
                     locally (~15MB). They are not part of the firmware, so they
-                    install separately and survive updates. Scoring only starts
-                    after a device restart.
+                    install separately and survive updates. No restart is needed.
                   </div>
                   {assets?.blocked && (
                     <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--error)', marginBottom:'var(--space-6)' }}>
@@ -9104,7 +9114,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
     try { await c.shell('su -c reboot'); } catch {}
     await c.close();
     setAdb(null);
-    addLog('Device rebooting. It will appear in the controller dashboard within ~30s via mDNS.', 'ok');
+    addLog('Device rebooting. It will appear in the controller dashboard within ~30s.', 'ok');
   }
 
   async function runStep(stepIdx, useLatest) {
@@ -9855,8 +9865,8 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
             {isDone && (
               <div style={{ margin: '6px 0 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 11, color: 'var(--ok)', lineHeight: 1.7 }}>
-                  Provisioning complete. The device has rebooted and will discover the controller via mDNS,
-                  appearing in the dashboard as a pending device within ~30s.
+                  Provisioning complete. The device has rebooted and will appear in the dashboard
+                  as a pending device within ~30s.
                 </div>
                 <div><Pill accent onClick={onClose}>Done</Pill></div>
               </div>
@@ -9912,15 +9922,51 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
 // ─── DeviceDiagram ────────────────────────────────────────────────────────────
 // Top-down Echo Dot diagram. 0°=top (vol+ button / cable), clockwise.
 // SVG coords: x=sin(deg)*r, y=-cos(deg)*r
-// MK1=330° (-45,-78), MK2=30° (45,-78), MK3=90° (90,0),
-// MK4=150° (45,78),   MK5=210° (-45,78), MK6=270° (-90,0)
+// The microphones are the Echo's own (_micLayout).
 
-function DeviceDiagram({ activeMics, patternType }) {
-  const MIC_POS = {
-    mk1: [-45,-78], mk2: [45,-78], mk3: [90,0],
-    mk4: [45,78],   mk5: [-45,78], mk6: [-90,0],
-  };
-  const ALL = Object.keys(MIC_POS);
+// A board's edge mics in the firmware's order, as degrees clockwise from volume
+// up, and whether it has a centre one (device/pkg/board/hardware.go, held to it
+// by config_copy.test.mjs). An unknown board, and the fleet view, get the
+// seven-mic array of the Echo and the Echo Dot 2nd gen.
+function _micLayout(board) {
+  return board === 'donut'
+    ? { angles: [90, 180, 270, 0], centre: false }
+    : { angles: [330, 30, 90, 150, 210, 270], centre: true };
+}
+const _micXY = (deg) => [90 * Math.sin(deg * Math.PI / 180), -90 * Math.cos(deg * Math.PI / 180)];
+// The edge mic a fixed beam angle takes, as the firmware picks it
+// (Beamformer.nearestDirection): the nearest, and the first of two as near.
+// 180 is between MK4 and MK5 on seven mics and takes MK4; 0 takes MK1.
+function _micNearest(board, deg) {
+  const off = (a) => { const d = (deg - a + 360) % 360; return d > 180 ? 360 - d : d; };
+  const { angles } = _micLayout(board);
+  return `mk${angles.reduce((best, a, i) => off(a) < off(angles[best]) ? i : best, 0) + 1}`;
+}
+// Auto's ring: one arc per edge mic, centred on it. Every layout has a mic at 90
+// degrees, which is where an SVG circle's dashes start.
+function _micArcs(n, radius, gap) {
+  const arc = 2 * Math.PI * radius / n - gap;
+  return { strokeDasharray: `${arc} ${gap}`, transform: `rotate(${-arc / 2 / radius * 180 / Math.PI})` };
+}
+
+// Which Pickup preset a config is, or null for a beam angle set by hand under
+// Advanced. beamformingEnabled decides first: with it off the Echo never locks
+// to an edge mic, whatever the angle says (Beamformer.Lock). Its default is on,
+// here as on the Echo, so an absent value reads as Auto. Auto used to show as
+// Omni, and clicking Omni then turned it off with nothing changing on screen.
+//
+// Front is 6 o'clock and Rear 12, on the clock face the LED ring is described
+// with. They used to send 90 and 270, the mics at the action and mute buttons,
+// under a picture of the bottom and top halves. A stored 90 or 270 still means
+// that mic, so it now shows as an angle set by hand.
+function _pickupPreset(config) {
+  if ((config.beamformingEnabled ?? true) === false) return 'omni';
+  const angle = config.beamAngle ?? -1;
+  return angle < 0 ? 'auto' : angle === 180 ? 'front' : angle === 0 ? 'rear' : null;
+}
+
+function DeviceDiagram({ activeMics, patternType, board }) {
+  const { angles, centre } = _micLayout(board);
 
   return (
     <svg width="200" height="200" viewBox="-110 -110 220 220" style={{ display:'block', overflow:'visible' }}>
@@ -9949,6 +9995,9 @@ function DeviceDiagram({ activeMics, patternType }) {
       </defs>
 
       {/* Pickup pattern — behind shell */}
+      {patternType === 'auto' &&
+        <circle cx="0" cy="0" r="116" fill="rgba(64,88,120,0.07)" stroke="#405878" strokeWidth="3"
+          {..._micArcs(angles.length, 116, 20)}/>}
       {patternType === 'omni' && <>
         <circle cx="0" cy="0" r="116" fill="rgba(64,88,120,0.07)" stroke="rgba(64,88,120,0.25)" strokeWidth="5" filter="url(#dcfpg)"/>
         <circle cx="0" cy="0" r="116" fill="none" stroke="#405878" strokeWidth="1.5" strokeDasharray="5 3"/>
@@ -9997,11 +10046,14 @@ function DeviceDiagram({ activeMics, patternType }) {
       </g>
 
       {/* Centre mic */}
-      <circle cx="0" cy="0" r="2.5" fill="rgba(255,255,255,0.18)"/>
+      {!centre ? null : activeMics.includes('centre')
+        ? <circle cx="0" cy="0" r="4" fill="#4a7ab8" filter="url(#dcfmg)"/>
+        : <circle cx="0" cy="0" r="2.5" fill="rgba(255,255,255,0.18)"/>}
 
       {/* Perimeter mics */}
-      {ALL.map(id => {
-        const [cx, cy] = MIC_POS[id];
+      {angles.map((deg, i) => {
+        const id = `mk${i + 1}`;
+        const [cx, cy] = _micXY(deg);
         const active = activeMics.includes(id);
         return (
           <g key={id}>
@@ -10019,11 +10071,8 @@ function DeviceDiagram({ activeMics, patternType }) {
 }
 
 // Mini version for preset cards
-function DeviceDiagramMini({ activeMics, patternType }) {
-  const MIC_POS = {
-    mk1: [-45,-78], mk2: [45,-78], mk3: [90,0],
-    mk4: [45,78],   mk5: [-45,78], mk6: [-90,0],
-  };
+function DeviceDiagramMini({ activeMics, patternType, board }) {
+  const { angles, centre } = _micLayout(board);
   return (
     <svg width="52" height="52" viewBox="-110 -110 220 220">
       <circle cx="0" cy="0" r="108" fill="#0a0a0a"/>
@@ -10035,13 +10084,19 @@ function DeviceDiagramMini({ activeMics, patternType }) {
       <circle cx="0" cy="0" r="96" fill="none" stroke="#161616" strokeWidth="11"
         strokeDasharray="1.5 49" transform="rotate(-90)"/>
       <circle cx="0" cy="0" r="82" fill="#1a1a1a"/>
-      {patternType === 'omni' && <circle cx="0" cy="0" r="68" fill="rgba(64,88,120,0.18)" stroke="#405878" strokeWidth="2"/>}
+      {patternType === 'auto' && <circle cx="0" cy="0" r="68" fill="rgba(64,88,120,0.18)" stroke="#405878" strokeWidth="5"
+        {..._micArcs(angles.length, 68, 16)}/>}
+      {patternType === 'omni' && <>
+        <circle cx="0" cy="0" r="68" fill="rgba(64,88,120,0.18)" stroke="#405878" strokeWidth="2"/>
+        {activeMics.includes('centre') && <circle cx="0" cy="0" r="9" fill="#4a7ab8"/>}
+      </>}
       {patternType === 'front' && <path d="M-68,0 A68,68 0 0,0 68,0 Z" fill="rgba(64,88,120,0.18)" stroke="#405878" strokeWidth="2"/>}
       {patternType === 'rear'  && <path d="M-68,0 A68,68 0 0,1 68,0 Z" fill="rgba(64,88,120,0.18)" stroke="#405878" strokeWidth="2"/>}
-      {Object.entries(MIC_POS).map(([id,[cx,cy]]) => (
-        <circle key={id} cx={cx} cy={cy} r="4"
-          fill={activeMics.includes(id) ? '#4a7ab8' : '#2a2a2a'}/>
-      ))}
+      {angles.map((deg, i) => {
+        const [cx, cy] = _micXY(deg);
+        const on = activeMics.includes(`mk${i + 1}`);
+        return <circle key={i} cx={cx} cy={cy} r={on ? 9 : 4} fill={on ? '#4a7ab8' : '#2a2a2a'}/>;
+      })}
     </svg>
   );
 }
@@ -10115,7 +10170,7 @@ const STAGE_MONO = "var(--font-mono)";
 // be silently wrong.
 const CONFIG_SECTIONS = {
   "playback": ["eqBands", "eqLoudness", "duckDb", "responseLevel", "limiterEnabled", "limiterThreshold", "limiterRelease", "bassGuardEnabled", "bassGuardDb", "streamReply", "volumeButtonSound"],
-  "wakeword": ["owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
+  "wakeword": ["owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "followUpTimeoutS", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
   "microphones": ["adcMicpga", "adcDigitalGain", "micGainDb", "beamformingEnabled", "beamAngle", "wakeMic", "aecEnabled", "aecDelayMs", "aecTailMs", "aecRefSource", "nsAsr", "saveUtterances"],
   "ring": ["ledScene", "ledListenColor", "ledThinkColor", "ledFestive", "remoteVolumeArc", "meterAttack", "meterDecay", "meterFloor", "meterGamma", "meterRef", "meterCurve"],
   "advanced": ["agcEnabled", "vadThreshold", "vadSpeechMs", "vadSilenceMs", "buttonSingleTapEvent", "buttonMultiTapMs", "consolePassword", "consoleTimeoutMin", "controllerEndpoints"],
@@ -10138,7 +10193,7 @@ Object.entries(CONFIG_SECTIONS).forEach(([sid, keys]) => {
 const STATE_KEYS = ['startupVolume'];
 // Mirror of em_config_sections.DEVICE_KEY_DEFAULTS — one Echo's own, never
 // the fleet's: off unless set on that Echo.
-const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '' };
+const DEVICE_KEY_DEFAULTS = { sshEnabled: false, sshAuthorizedKeys: '', wakeClipUpload: false };
 
 // Effective config = fleet, with the device's own values layered over it for
 // the sections it overrides. This must FILTER rather than blind-merge
@@ -10298,7 +10353,8 @@ function onDeviceMode(config) {
 // private unless the Echo said so: `streams === null` is "not known yet".
 function listenStatusText(listen) {
   switch (listen.state) {
-    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word';
+    case 'local':      return 'Now: listening privately — nothing leaves this Echo until it hears the wake word'
+      + (listen.clips ? '. Each wake then also sends the 2 seconds before it (wake clips are on)' : '');
     case 'degraded':   return `Now: button only — ${listen.reason}`;
     case 'controller': return 'Now: streaming continuously to the controller';
     case 'diagnostic': return 'Now: streaming continuously (diagnostic)';
@@ -10321,21 +10377,40 @@ function listenFleetText(devices) {
   return parts.length ? parts.join(' · ') : null;
 }
 
+// The wake word microphone choices for a board. The Dot 3rd gen has four mics
+// and no centre one: 0 is its MK1, and a number past the last mic is read as 0
+// (Beamformer.SetWakeMic), so offering MK5 there did nothing.
+function _wakeMicChoices(board) {
+  const { angles, centre } = _micLayout(board);
+  const mics = angles.length, donut = !centre;
+  const mk = Array.from({ length: mics }, (_, i) => ({ value: i + 1, label: `MK${i + 1}` }));
+  return {
+    sub: donut
+      ? 'MK1, by the action button, unless that mic has failed; this Echo has four, all around the edge'
+      : 'Centre unless that mic has failed; MK1 to MK6 are the ones around the edge',
+    shown: (v) => (v > mics || (donut && v === 1)) ? 0 : v,
+    options: donut ? [{ value: 0, label: 'MK1' }, ...mk.slice(1)] : [{ value: 0, label: 'Centre' }, ...mk],
+  };
+}
+
 function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             shadowCapable = true, mixCapable = true,
                             holdCapable = true, triggerCapable = true,
                             localCapable = true, listen = null,
                             hwEchoRef = false, hwRefCapable = true,
-                            emosFleet = true, wakeCueCapable = true,
+                            emosFleet = true, wakeCueCapable = true, followUpTimeoutCapable = true,
                             wakeWord2Capable = true,
                             volumeCueCapable = true,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
                             stockSoundCapable = false,
-                            wakeMicCapable = true,
+                            wakeMicCapable = true, board = '', wakeClipPanel = null,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null, overrides = null }) {
+                            sshPanel = null, overrides = null,
+                            androidBluetooth = true }) {
+  // androidBluetooth defaults TRUE: the warning it shows is about something
+  // that cannot be undone, so only an Echo known to run emOS goes without it.
   // emosFleet defaults TRUE for the same reason the capability props above do,
   // and for one more: it gates the console password, which is emOS-only, and
   // disabling a setting because we do not KNOW the fleet has an emOS device
@@ -10381,18 +10456,21 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
     ? { opacity: 0.45, pointerEvents: 'none' }
     : {};
 
-  // Derive current mic preset from beamAngle
-  const angle = config.beamAngle ?? -1;
-  const currentPreset = angle === -1 ? 'omni' : (angle === 90 ? 'front' : angle === 270 ? 'rear' : 'omni');
+  const currentPreset = _pickupPreset(config);
 
+  // activeMics is what the firmware will use: a fixed angle takes the one edge
+  // mic at that angle, and omni the wake mic, which is the centre one or the
+  // edge mic chosen under Advanced (MK1 on a board with no centre).
+  const layout = _micLayout(board);
+  const wakeMicNo = config.wakeMic >= 1 && config.wakeMic <= layout.angles.length ? config.wakeMic : 0;
   const PRESETS = {
-    // omni = centre mic (ch6) for everything, beamforming genuinely off.
-    // beamformingEnabled:true with beamAngle -1 is AUTO mode (onset-ratio
-    // perimeter mic selection at turn start), which is not what this
-    // preset's label or polar plot promise.
-    omni:  { beamAngle: -1,  beamformingEnabled: false, activeMics: ['mk1','mk2','mk3','mk4','mk5','mk6'], patternType: 'omni'  },
-    front: { beamAngle: 90,  beamformingEnabled: true,  activeMics: ['mk3','mk4','mk5','mk6'],             patternType: 'front' },
-    rear:  { beamAngle: 270, beamformingEnabled: true,  activeMics: ['mk1','mk2','mk3','mk6'],             patternType: 'rear'  },
+    // auto = the default: the turn locks to the edge mic that heard the wake
+    // word best. omni = no lock, so the wake mic for everything.
+    auto:  { beamAngle: -1,  beamformingEnabled: true,  activeMics: layout.angles.map((_, i) => `mk${i + 1}`), patternType: 'auto'  },
+    omni:  { beamAngle: -1,  beamformingEnabled: false,
+             activeMics: [wakeMicNo ? `mk${wakeMicNo}` : layout.centre ? 'centre' : 'mk1'],  patternType: 'omni'  },
+    front: { beamAngle: 180, beamformingEnabled: true,  activeMics: [_micNearest(board, 180)],patternType: 'front' },
+    rear:  { beamAngle: 0,   beamformingEnabled: true,  activeMics: [_micNearest(board, 0)],  patternType: 'rear'  },
   };
 
   function selectPreset(key) {
@@ -10479,6 +10557,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
   // cannot follow a second), so this is the one place it is chosen; it goes
   // to the same assistant. Firmware without wake_word_2 cannot score it on
   // the Echo; scored on the controller it works anywhere.
+  const wakeMics = _wakeMicChoices(board);
   const word2Ok = wakeWord2Capable || onDeviceMode(config) === 'off';
   const bar2 = wakeBar(config, customModels, 1);
 
@@ -10691,9 +10770,13 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
 
       {/* 02 WAKE WORD */}
       <Stage n="02" title="Wake word"
-        chips={<ScopeChip tone="controller">Controller</ScopeChip>}
+        chips={<>
+          {onDeviceMode(config) !== 'off' && <ScopeChip tone="device">Device</ScopeChip>}
+          {onDeviceMode(config) !== 'on' && <ScopeChip tone="controller">Controller</ScopeChip>}
+        </>}
         desc="The words this Echo wakes to. It listens for them itself unless Wake word detection below says the controller does. Sensitivity sets how sure it must be; when the controller listens, near-misses are counted on the Activity tab."
-        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}>
+        scope={scopeEl('wakeword')} dim={secStyle('wakeword')}
+        after={onDeviceMode(config) === 'on' ? wakeClipPanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
             {WW_MODELS.map(m => wakeTile({ value: m.value, label: m.label, sub: m.value }))}
@@ -10765,8 +10848,15 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
               </div>)}
             </div>
             <div style={{ marginTop: 'var(--space-8)', ...inputStyle }}>
-              <Toggle label="Speex denoise" sub="cleans audio before scoring — try in noisy rooms" value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>
-              <Toggle label="Barge-in" sub="wake word interrupts playback — enable AEC first" value={config.bargeInEnabled ?? false} onChange={v => set('bargeInEnabled', v)}/>
+              <Toggle label="Speex denoise"
+                sub={onDeviceMode(config) === 'on'
+                  ? "only works with wake word detection On the controller"
+                  : 'cleans audio before scoring — try in noisy rooms'}
+                disabled={onDeviceMode(config) === 'on'}
+                value={config.owwSpeexNs ?? false} onChange={v => set('owwSpeexNs', v)}/>
+              <Toggle label="Barge-in" sub={(config.aecEnabled ?? true)
+                  ? 'wake word interrupts playback'
+                  : 'wake word interrupts playback — turn on Echo cancel (AEC) under 03 Microphones first'} value={config.bargeInEnabled ?? true} onChange={v => set('bargeInEnabled', v)}/>
               <Slider label="Barge threshold" sub="wake confidence needed during playback — raise it if a response cuts itself short"
                 value={bargeTrack} min={BARGE_T_MIN} max={BARGE_T_MAX} step={BARGE_T_STEP}
                 formatValue={() => bargeT.toFixed(2)}
@@ -10776,17 +10866,17 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 <span style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>Eager</span>
               </div>
               <Slider label="Arbitration window" sub="ms within which Echoes that hear you count as one request, and one answers; 0 disables" value={config.wakeArbitrationMs ?? 700} min={0} max={2000} step={50} unit="ms" onChange={v => set('wakeArbitrationMs', v)}/>
-              <Toggle label="Save wake-word samples"
+              {!(onDeviceMode(config) === 'on' && wakeClipPanel) && <Toggle label="Save wake-word samples"
                 sub={onDeviceMode(config) === 'off'
                   ? 'saves clips for review in Activity'
-                  : "only works with wake word detection On the controller"}
+                  : "only works with wake word detection On the controller; for an Echo that listens itself, turn on wake clips on that Echo's page"}
                 disabled={onDeviceMode(config) !== 'off'}
-                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>
+                value={config.wakeClipCapture ?? false} onChange={v => set('wakeClipCapture', v)}/>}
               <Slider label="Minimum sample score" sub="lower catches more near-misses, but more ordinary speech too"
                 disabled={onDeviceMode(config) !== 'off'}
                 value={config.wakeClipMinScore ?? 0.20} min={0.05} max={0.95} step={0.01} formatValue={v => v.toFixed(2)} onChange={v => set('wakeClipMinScore', v)}/>
               <Slider label="Clips kept per device" sub="how many captured clips are kept for review — oldest are pruned as new ones arrive"
-                disabled={onDeviceMode(config) !== 'off'}
+                disabled={onDeviceMode(config) !== 'off' && !(onDeviceMode(config) === 'on' && wakeClipPanel)}
                 value={config.wakeClipKeep ?? 50} min={10} max={500} step={10} unit="clips"
                 formatValue={v => Math.round(v)} onChange={v => set('wakeClipKeep', Math.round(v))}/>
               {/* Accessibility first: the ring is the only other sign the Echo
@@ -10807,6 +10897,15 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                   ]}
                   onChange={v => set('wakeSoundLevel', v)}/>
               )}
+              {/* An Echo streaming to the controller needs nothing from its
+                  firmware here; one listening for itself ends the wait itself. */}
+              <Slider label="Follow-up listening time"
+                sub={followUpTimeoutCapable || onDeviceMode(config) === 'off'
+                  ? 'how long you have to start answering when Home Assistant asks a question; longer keeps the microphone open longer'
+                  : 'needs newer firmware on this Echo, which always waits 5 seconds'}
+                disabled={!followUpTimeoutCapable && onDeviceMode(config) !== 'off'}
+                value={config.followUpTimeoutS ?? 5} min={1} max={15} step={1} unit="s"
+                formatValue={v => Math.round(v)} onChange={v => set('followUpTimeoutS', Math.round(v))}/>
               {/* Where the wake word is detected (docs/listening.md). Two
                   choices; "shadow" is a developer diagnostic, set through the
                   API and shown here only on an Echo already in it, labelled as
@@ -10853,14 +10952,17 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 03 MICROPHONES */}
       <Stage n="03" title="Microphones"
         chips={<ScopeChip tone="device">Device</ScopeChip>}
-        desc="Capture from the 7-mic array. Presets steer which perimeter mic is used during voice turns — wake-word listening always uses the centre mic. Gain here is the only gain in the wake path: it sets the level everything downstream hears."
+        desc={`${!board ? 'Seven mics on the Echo and Echo Dot 2nd gen, four on the Echo Dot 3rd gen.'
+          : layout.centre ? 'This Echo has seven mics: six around the edge and one in the centre.'
+            : 'This Echo has four mics, all around the edge.'} The presets choose which one hears your request: Auto picks the edge mic that heard you best, Omni stays on the one that listens for the wake word, Front uses a mic at the bottom of the picture, by volume down, and Rear one at the top, by volume up. Gain here is the only gain in the wake path: it sets the level everything downstream hears.`}
         scope={scopeEl('microphones')} dim={secStyle('microphones')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 'var(--space-10)', alignItems: 'center' }}>
           <DeviceDiagram
-            activeMics={PRESETS[currentPreset].activeMics}
-            patternType={PRESETS[currentPreset].patternType}
+            activeMics={PRESETS[currentPreset]?.activeMics || [_micNearest(board, config.beamAngle)]}
+            patternType={PRESETS[currentPreset]?.patternType}
+            board={board}
           />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 'var(--space-3)', ...inputStyle }}>
             {Object.entries(PRESETS).map(([key, p]) => (
               <div key={key} {...asButton(() => selectPreset(key), { pressed: currentPreset === key })} style={{
                 background: currentPreset === key
@@ -10872,7 +10974,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                 display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--space-3)',
                 transition: 'border-color 0.15s, background 0.15s',
               }}>
-                <DeviceDiagramMini activeMics={p.activeMics} patternType={p.patternType}/>
+                <DeviceDiagramMini activeMics={p.activeMics} patternType={p.patternType} board={board}/>
                 <div style={{ fontFamily: mono, fontSize: 'var(--fs-sm)', color: 'var(--text2)' }}>
                   {key.charAt(0).toUpperCase() + key.slice(1)}
                 </div>
@@ -10886,18 +10988,18 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             <Slider label="Digital gain" sub="ADC digital gain — affects wake + turns" value={config.adcDigitalGain ?? 88} min={0} max={100} onChange={v => set('adcDigitalGain', v)}/>
             <Slider label="Mic gain" sub="fixed gain on the 24-bit capture, pre-16-bit stream" value={config.micGainDb ?? 24} min={0} max={42} unit="dB" onChange={v => set('micGainDb', v)}/>
             <Slider label="Beam angle" sub="-1 = auto (onset-ratio selection)" value={config.beamAngle ?? -1} min={-1} max={359} step={1} onChange={v => set('beamAngle', v)}/>
-            <Toggle label="Beamforming" sub="perimeter mic lock during turns" value={config.beamformingEnabled ?? false} onChange={v => set('beamformingEnabled', v)}/>
-            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? false} onChange={v => set('aecEnabled', v)}/>
+            <Toggle label="Beamforming" sub="perimeter mic lock during turns" value={config.beamformingEnabled ?? true} onChange={v => set('beamformingEnabled', v)}/>
+            <Toggle label="Echo cancel (AEC)" sub="subtracts the device's own playback — wake + turns" value={config.aecEnabled ?? true} onChange={v => set('aecEnabled', v)}/>
             <Toggle label="Noise suppression" sub="DTLN denoise on speech-to-text audio only — helps fans/hum, not TV speech" value={config.nsAsr ?? false} onChange={v => set('nsAsr', v)}/>
             <Slider label="AEC delay"
               sub={hwEchoRef
                 ? 'not used — this device has a hardware echo reference'
                 : 'playback write-to-ear latency compensation'}
               disabled={hwEchoRef}
-              value={config.aecDelayMs ?? 250} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
+              value={config.aecDelayMs ?? 0} min={0} max={1000} step={10} unit="ms" onChange={v => set('aecDelayMs', v)}/>
             <Slider label="AEC tail"
               sub={hwEchoRef
-                ? 'fixed at 64ms — this device has a hardware echo reference'
+                ? 'fixed at 80ms — this device has a hardware echo reference'
                 : 'filter length — residual delay error + room reverb'}
               disabled={hwEchoRef}
               value={config.aecTailMs ?? 300} min={50} max={500} step={10} unit="ms" onChange={v => set('aecTailMs', v)}/>
@@ -10929,16 +11031,11 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
               reason on firmware that ignores the key. */}
           <Select label="Wake word microphone"
             sub={wakeMicCapable
-              ? 'Centre unless that mic has failed; MK1 to MK6 are the ones around the edge'
+              ? wakeMics.sub
               : 'needs newer firmware on this Echo'}
             disabled={!wakeMicCapable}
-            value={config.wakeMic ?? 0}
-            options={[
-              { value: 0, label: 'Centre' },
-              { value: 1, label: 'MK1' }, { value: 2, label: 'MK2' },
-              { value: 3, label: 'MK3' }, { value: 4, label: 'MK4' },
-              { value: 5, label: 'MK5' }, { value: 6, label: 'MK6' },
-            ]}
+            value={wakeMics.shown(config.wakeMic ?? 0)}
+            options={wakeMics.options}
             onChange={v => set('wakeMic', v)}/>
         </StageAdvanced>
       </Stage>
@@ -11040,7 +11137,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 05 ADVANCED — button-turn internals: processing + speech gate */}
       <Stage n="05" title="Advanced"
         chips={<><ScopeChip tone="device">Device</ScopeChip><ScopeChip>Button turns only</ScopeChip></>}
-        desc="Everything here affects only bounded button-press turns — except the action button setting, which decides whether a tap starts one at all, and the USB console and controller address, which are not about turns. Wake-word turns stream continuously — Home Assistant's VAD endpoints them, and the controller closes accidental wakes after 5s of silence relative to the room's measured noise floor — so none of these settings touch the wake path."
+        desc="Settings for requests you start with the button. Two things here are wider: the action button setting decides whether a tap starts a request at all, and the USB console, SSH and controller address are not about requests. Nothing here changes requests that start with the wake word."
         scope={scopeEl('advanced')} dim={secStyle('advanced')}
         after={<>
           {subHeader('SSH')}
@@ -11069,7 +11166,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
             label="Console password"
             disabled={!emosFleet}
             sub={emosFleet
-              ? "prompts before the USB serial console hands over a root shell. Applies to emOS devices only — FireOS uses adb. Fleet-wide, and pushed straight to every connected device on save; one that is offline picks it up when it reconnects. Forgetting it costs a reflash, not a device."
+              ? "prompts before the USB serial console hands over a root shell. Applies to emOS devices only — FireOS uses adb. Fleet-wide, and pushed straight to every connected device on save; one that is offline picks it up when it reconnects. If you forget it, set a new one here."
               : 'every device in this fleet runs FireOS, which uses adb for USB access — this setting would do nothing'}
             isSet={config.consolePassword === '__unchanged__'}
             onChange={v => set('consolePassword', v)}/>
@@ -11099,15 +11196,16 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         {subHeader('Speech gate')}
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-2) var(--space-10)', ...inputStyle }}>
           <Slider label="Threshold" sub="RMS above this = speech (pre-gain units)" value={config.vadThreshold ?? 0.001} min={0.0001} max={0.02} step={0.0001} onChange={v => set('vadThreshold', v)}/>
-          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 160} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
-          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 800} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
+          <Slider label="Speech gate" sub="speech needed to open" value={config.vadSpeechMs ?? 32} min={32} max={320} step={32} unit="ms" onChange={v => set('vadSpeechMs', v)}/>
+          <Slider label="Silence gate" sub="silence needed to close" value={config.vadSilenceMs ?? 900} min={200} max={2000} step={100} unit="ms" onChange={v => set('vadSilenceMs', v)}/>
         </div>
       </Stage>
 
       {/* 06 BLUETOOTH */}
       <Stage n="06" title="Bluetooth"
         chips={<><ScopeChip tone="device">Device</ScopeChip><ScopeChip tone="controller">Controller</ScopeChip></>}
-        desc="Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant. Enabling permanently switches the Dot's Bluetooth chip away from Android's stack (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)."
+        desc={'Turns the device into a Home Assistant Bluetooth proxy: it passively listens for BLE advertisements (presence beacons, temperature sensors) and forwards them to HA as a separate ESPHome device — independent of the voice assistant.'
+          + (androidBluetooth ? " On an Echo running FireOS 5, turning it on permanently takes the Bluetooth chip from Android (Bluetooth speaker pairing, never used by EchoMuse, stops being possible)." : '')}
         scope={scopeEl('bluetooth')} dim={secStyle('bluetooth')}
         after={(config.bleProxyConnections ?? false) ? blePanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
@@ -11123,7 +11221,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 07 SENDSPIN */}
       <Stage n="07" title="Sendspin"
         chips={<ScopeChip tone="device">Device</ScopeChip>}
-        desc="Makes the Echo a Sendspin player, so Music Assistant can group it with other speakers and play to all of them in sync. Music Assistant connects to the Echo directly. Music from Home Assistant still takes priority and leaves the group. Early Access."
+        desc="Makes the Echo a Sendspin player, so Music Assistant can group it with other speakers and play to all of them in sync. Music Assistant connects to the Echo directly. Music from Home Assistant still takes priority and leaves the group."
         scope={scopeEl('sendspin')} dim={secStyle('sendspin')}
         after={(config.sendspinEnabled ?? false) ? sendspinPanel : null}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 var(--space-12)', ...inputStyle }}>
@@ -11193,6 +11291,35 @@ function BleProxyKey({ deviceId, status, isAdmin }) {
       {key && <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-sm)' }}>Home Assistant asks for this on the BT Proxy device. Anyone with it can use this Echo's connections.</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
+  );
+}
+
+// WakeClipSwitch: whether ONE privately listening Echo also sends the audio
+// before each of its own wakes. Saved at once, not with "Push config": it is
+// this Echo's, never the fleet's (em_config_sections.DEVICE_KEYS). What the
+// Echo is really doing is the "Now:" line (listen.clips), never this switch.
+function WakeClipSwitch({ deviceId, capable, on, isAdmin }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (enabled) => {
+    setBusy(true); setError('');
+    try {
+      await API.post(`/api/devices/${deviceId}/wake_clip`, { enabled });
+    } catch (e) {
+      setError(e.error || e.message || 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Toggle label="Save wake clips" disabled={!isAdmin || busy || (!capable && !on)}
+        sub={capable
+          ? 'after each wake, this Echo also sends the 2 seconds before it, to review in Activity. A false wake sends whatever the room was saying. Saves at once'
+          : "needs newer firmware on this Echo"}
+        value={on} onChange={save}/>
+      {error && <div style={{ color: 'var(--error)', fontSize: 'var(--fs-sm)' }}>{error}</div>}
+    </>
   );
 }
 
@@ -12181,13 +12308,15 @@ function App() {
               }}>{ctrlRelease.notes}</pre>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',
                             marginTop:'var(--space-7)', lineHeight:1.6 }}>
-                Update it yourself, from wherever your compose file lives:
+                {isIngress()
+                  ? 'Update EchoMuse in Home Assistant, as you would any other app.'
+                  : 'Update it yourself, in the folder that holds your compose file:'}
               </div>
-              <pre style={{
+              {!isIngress() && <pre style={{
                 fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--lcd-green)',
                 background:'rgba(0,0,0,0.35)', border:'1px solid rgba(0,0,0,0.5)',
                 borderRadius:'var(--radius-md)', padding:'var(--space-5) var(--space-6)', margin:'var(--space-4) 0 0', overflowX:'auto',
-              }}>docker compose pull &amp;&amp; docker compose up -d</pre>
+              }}>{CTRL_UPDATE_COMMAND}</pre>}
               {ctrlRelease.release_url && (
                 <a href={ctrlRelease.release_url} target="_blank" rel="noreferrer"
                    style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-xs)', color:'var(--muted)',

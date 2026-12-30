@@ -22,6 +22,7 @@ import em_shellplane
 import em_state
 import em_tasks
 import em_turn
+import em_wake_clip
 import em_wake_samples
 import em_wire
 import em_wsclose
@@ -46,6 +47,34 @@ def _store_wake_candidate(device_id: str, sample: dict) -> int | None:
 async def _persist_wake_candidate(device, sample: dict) -> None:
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, _store_wake_candidate, device.device_id, sample)
+
+
+# How long a replaced data connection gets to close politely.
+RETIRE_S = 1.0
+
+
+async def _retire(ws) -> None:
+    """
+    Close a data connection the Echo has replaced, and make sure it goes.
+
+    A dead link's socket is usually full, and close() then waits behind the
+    blocked audio like everything else on it, for minutes. The clip stuck in
+    that send holds the voice plane (em_device._one_voice_stream), so every
+    later reply would wait with it. abort() fails the send at once.
+    """
+    try:
+        await asyncio.wait_for(ws.close(code=1000, reason="replaced"), RETIRE_S)
+    except Exception as e:  # noqa: BLE001  expected on a dead link; aborted below
+        log.debug(f"[data] replaced connection did not close cleanly: {e!r}")
+    finally:
+        ws.transport.abort()
+
+
+def _on_wake_clip(device, raw: bytes) -> None:
+    sample = device.wake_clips.frame(raw, device.wake_clip_upload)
+    if sample is not None:
+        em_tasks.spawn(_persist_wake_candidate(device, sample))\
+            .add_done_callback(em_tasks.log_exception)
 
 
 async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
@@ -95,7 +124,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
         if replaced is not None and replaced is not ws:
             # #751: a redial means the old link is dead; left open it lasts
             # to the ping timeout. Playback carries on over this connection.
-            em_tasks.spawn(replaced.close(code=1000, reason="replaced"))
+            em_tasks.spawn(_retire(replaced))
         # The connection bridge rides this plane: ask what the device holds
         # now that there is somewhere for the answer to arrive.
         em_tasks.spawn(em_ble_proxy.sync_slots(device.device_id))
@@ -119,6 +148,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
         _frame_err_suppressed = 0
         async for raw in ws:
             try:
+                raw = device.turn_opus.unwrap(raw)  # Opus back to the raw frame
                 if not isinstance(raw, bytes):
                     continue
                 # Checked before the mic-frame guards below, which would
@@ -138,6 +168,9 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                 if raw and raw[0] == em_wire.BLE_GATT_TYPE:
                     em_ble_proxy.gatt_from_device(device.device_id, raw[1:])
                     continue
+                if raw and raw[0] == em_wake_clip.FRAME_TYPE:
+                    _on_wake_clip(device, raw)
+                    continue
                 if raw and raw[0] == em_listen.FRAME_TYPE:
                     # Private-listening session audio. The router holds it
                     # until its wake arrives, and drops it once the session
@@ -152,7 +185,7 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     # would otherwise hold whatever a PRIOR session last said
                     # (#696 review) — this frame type carries nothing else.
                     for chunk in device.listen_router.frame(
-                            session, pcm, asyncio.get_event_loop().time()):
+                            session, em_listen.Scored(pcm, device.turn_opus.speech), asyncio.get_event_loop().time()):
                         em_turn.put_voice_frame(device, chunk)
                     continue
                 if len(raw) <= em_wire.MIC_HEADER_LEN:
@@ -191,7 +224,8 @@ async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
                     # A VAD-gated turn stream skips frames, so its sequence
                     # does not count time; arrival is the best it offers.
                     _now if device.mic_gated else device.capture_clock.observe(
-                        int.from_bytes(raw[1:3], "big"), _now))
+                        int.from_bytes(raw[1:3], "big"), _now),
+                    device.turn_opus.speech)
                 q = device.voice_queue if device.oww_paused.is_set() else device.mic_queue
                 try:
                     q.put_nowait(payload)

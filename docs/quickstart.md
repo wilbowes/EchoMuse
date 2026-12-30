@@ -88,8 +88,8 @@ Home Assistant renamed add-ons to **Apps**. If your version still says
    `192.0.2.10`, and select **Save**. Echoes living on a different VLAN
    from Home Assistant don't change this; that's Stage 3.
 
-   The other options can stay as they are. **Device approval policy** is
-   `strict`, which means every new Echo waits for you to approve it.
+   The other options can stay as they are. Every new Echo waits for you to
+   approve it.
 
 5. On the **Info** tab, turn on **Start on boot** and **Show in sidebar**,
    then select **Start**.

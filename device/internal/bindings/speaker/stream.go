@@ -108,9 +108,12 @@ type audioStream struct {
 	// out, which isActive cannot say once a stream has fully arrived.
 	lastTakeNs atomic.Int64
 
+	// playing is mid-stream from the consumer's point of view. Only the ALSA
+	// goroutine writes it. Atomic because flush reads it.
+	playing atomic.Bool
+
 	// ── consumption-side accounting, pump-loop-local by contract ──────────
 	// Only the ALSA goroutine touches these, so they need no synchronisation.
-	playing     bool // mid-stream from the consumer's point of view
 	periods     uint64
 	underruns   uint64
 	minDepth    int   // -1 = nothing consumed yet this stream
@@ -167,6 +170,16 @@ func (s *audioStream) pump(period []byte, wireBytes int) (bool, error) {
 	}
 }
 
+// arriving reports whether a stream is still coming in over the wire: begun
+// and not yet ended. A stream whose EOS was lost with the link would read as
+// arriving forever, so it also needs a period within stale.
+func (s *audioStream) arriving(now time.Time, stale time.Duration) bool {
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	return active && now.UnixNano()-s.lastWireNs.Load() < stale.Nanoseconds()
+}
+
 // endStream marks the EOS. Called from the WS read goroutine the instant the
 // frame arrives, so by the time the pump loop drains the channel the flag is
 // already set and the drain is not counted as an underrun.
@@ -178,23 +191,18 @@ func (s *audioStream) pump(period []byte, wireBytes int) (bool, error) {
 // Measured after this was briefly wrong: a 2800ms response reported complete
 // after 15 periods (640ms), which ended the turn, cleared the ring and
 // released the duck while the device was still holding most of the audio.
-// arriving reports whether a stream is still coming in over the wire: begun
-// and not yet ended. A stream whose EOS was lost with the link would read as
-// arriving forever, so it also needs a period within stale.
-func (s *audioStream) arriving(now time.Time, stale time.Duration) bool {
-	s.mu.Lock()
-	active := s.active
-	s.mu.Unlock()
-	return active && now.UnixNano()-s.lastWireNs.Load() < stale.Nanoseconds()
-}
-
+//
+// An EOS with no stream to end does not arm it either: the controller closes a reply
+// cancelled before its first period with a bare EOS, and one arriving after
+// the cancel's flush undid what flush had just cleared (#1450).
 func (s *audioStream) endStream() {
 	s.mu.Lock()
+	wasActive := s.active
 	s.active = false
 	wasDiscarding := s.discarding
 	s.discarding = false
 	s.mu.Unlock()
-	if wasDiscarding {
+	if wasDiscarding || !wasActive {
 		return
 	}
 	s.eosPending.Store(true)
@@ -235,14 +243,19 @@ func (s *audioStream) abandonIdleSince(linkLost time.Time) bool {
 // so the remainder still in TCP buffers is swallowed rather than played.
 //
 // eosPending is set so the drain the pump loop is about to see is accounted
-// as an end of stream rather than an underrun.
+// as an end of stream rather than an underrun. That drain only comes while
+// playing: a cancel while idle, before the reply starts, or pressed again
+// after the drain has nothing to consume the flag, and the NEXT stream would
+// report itself complete at its first mid-stream dip. It is cleared then, not
+// just left alone, because the EOS of a reply too short to prime has already
+// set it.
 func (s *audioStream) flush() {
 	s.mu.Lock()
 	if s.active {
 		s.discarding = true
 	}
 	s.mu.Unlock()
-	s.eosPending.Store(true)
+	s.eosPending.Store(s.playing.Load())
 	for {
 		select {
 		case <-s.ch:
@@ -291,7 +304,7 @@ func (s *audioStream) ready(prime int) bool {
 	if n == 0 {
 		return false
 	}
-	if s.playing {
+	if s.playing.Load() {
 		return true
 	}
 	return n >= prime || s.eosPending.Load()
@@ -310,7 +323,7 @@ func (s *audioStream) take() ([]byte, bool) {
 	select {
 	case period := <-s.ch:
 		first := s.periods == 0
-		s.playing = true
+		s.playing.Store(true)
 		s.periods++
 		s.lastTakeNs.Store(time.Now().UnixNano())
 		// Buffer margin: occupancy remaining *after* taking this period.
@@ -344,7 +357,7 @@ func (s *audioStream) take() ([]byte, bool) {
 //
 // Returns the stats to report, or nil for an underrun.
 func (s *audioStream) drained() *StreamStats {
-	s.playing = false
+	s.playing.Store(false)
 	if !s.eosPending.Swap(false) {
 		// Mid-stream drain: the WS sender fell behind realtime playback and
 		// a silence gap is being injected — the audible stutter on weak WiFi

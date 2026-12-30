@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 // speechish is band-limited noise with a syllable-rate envelope: enough
@@ -225,5 +226,28 @@ func TestABatchSlipOnTheDonutsDelayIsFoundAgain(t *testing.T) {
 	}
 	if !r.a.Locked() || r.a.offset-before != -2560 {
 		t.Errorf("locked=%v moved %d, want -2560: a delay of %.1f ms was never found", r.a.Locked(), r.a.offset-before, float64(2426+2560)/16)
+	}
+}
+
+func TestPlayedWithinFollowsTheLoopback(t *testing.T) {
+	a := New()
+	if a.PlayedWithin(time.Hour) {
+		t.Error("played before any loopback")
+	}
+	quiet := make([]byte, 768*4)
+	a.PushLoopback(quiet)
+	if a.PlayedWithin(time.Hour) {
+		t.Error("silence counted as playback")
+	}
+	loud := make([]byte, 768*4)
+	loud[len(loud)-2] = 1
+	a.PushLoopback(loud)
+	if !a.PlayedWithin(time.Second) {
+		t.Error("playback not seen")
+	}
+	time.Sleep(20 * time.Millisecond)
+	a.PushLoopback(quiet)
+	if a.PlayedWithin(10 * time.Millisecond) {
+		t.Error("still playing after the hold")
 	}
 }

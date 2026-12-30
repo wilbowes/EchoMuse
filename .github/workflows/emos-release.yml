@@ -88,12 +88,13 @@ jobs:
     steps:
       # The tag reaches a shell below, and git allows $ ( ) ; in a tag name.
       # Every emOS tag ever cut matches this; anything else is refused before
-      # it can be interpolated anywhere. Same rule as release.yml.
+      # it can be interpolated anywhere. Same rule as release.yml; 0.x is the
+      # old numbering.
       - name: Refuse a malformed tag
         run: |
-          echo "$GITHUB_REF_NAME" | grep -Eq '^emos-v[0-9]+\.[0-9]+(\.[0-9]+)?(-ea\.[0-9]+)?$' || {
-            echo "::error::$GITHUB_REF_NAME is not emos-vX.Y or emos-vX.Y-ea.N"; exit 1; }
-      # Early Access emOS is emos-vX.Y-ea.N, published as a prerelease, which
+          echo "$GITHUB_REF_NAME" | grep -Eq '^emos-v(0\.[0-9]+(\.[0-9]+)?|20[2-9][0-9]\.([1-9]|1[0-2])\.(0|[1-9][0-9]*))(-ea\.[1-9][0-9]*)?$' || {
+            echo "::error::$GITHUB_REF_NAME is not emos-vYYYY.M.P or emos-vYYYY.M.P-ea.N"; exit 1; }
+      # Early Access emOS is emos-vYYYY.M.P-ea.N, published as a prerelease, which
       # GA controllers skip (em_emos_update.choose_release); EA and dev
       # controllers offer it to the wizard and as an update.
       - name: Channel

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Re-vendors libopus: the decoder sources in sources.txt and the headers beside
+# Re-vendors libopus: the sources in sources.txt and the headers beside
 # them, byte-identical to the release, plus one wrapper .c per source in this
 # directory (cgo only compiles .c files here, and a wrapper keeps upstream's
 # relative includes resolving). NEON files get an _arm suffix so host builds
@@ -17,7 +17,7 @@ src="$tmp/opus-$VER"
 rm -rf libopus zz_*.c
 mkdir -p libopus
 cp "$src/COPYING" "$src/AUTHORS" libopus/
-for d in include celt celt/arm silk silk/arm src; do
+for d in include celt celt/arm silk silk/arm silk/fixed silk/fixed/arm src; do
 	mkdir -p "libopus/$d"
 	cp "$src/$d"/*.h "libopus/$d/" 2>/dev/null || true
 done

@@ -528,7 +528,7 @@ _VIEW_FIELDS = (
     "emos_update_queued", "emos_update_stage",
 )
 _VIEW_NESTED = {
-    "listen": ("state", "streams", "reason"),
+    "listen": ("state", "streams", "reason", "clips"),
     "voiceSatellite": ("port", "listening", "haConnected"),
     "linkQuality": ("verdict", "lossPct", "minutes"),
     "bleProxy": ("port", "listening", "haConnected", "haSubscribed",

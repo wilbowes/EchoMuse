@@ -3,7 +3,7 @@
 # Used only by controller-release.yml. The controller image is built on every
 # push to main and published by commit sha; the release promotes that exact
 # image rather than rebuilding it, so what ships is what CI examined — a
-# rebuild resolves floating base layers and unpinned wheels again, and what
+# rebuild takes whatever Debian packages are current that day, and what
 # shipped was then never quite what was scanned.
 #
 # `docker buildx imagetools create` would be the natural promote and takes

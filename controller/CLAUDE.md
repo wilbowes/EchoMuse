@@ -11,7 +11,9 @@ changing that area or reopening a decision.
 
 `cd controller && cp .env.example .env` (set `SERVER_IP`), `pip install -r
 requirements.txt`, `python em_controller.py` (Python 3.12); or
-`docker-compose up --build`. Dashboard `:8768`, devices `:8767`. Env:
+`docker-compose up --build`. Dependencies are edited in `requirements.in`;
+`requirements.txt` is generated from it with hashes by the `pip-compile`
+command in its header, never by hand (#1410). Dashboard `:8768`, devices `:8767`. Env:
 `SERVER_IP` (advertised via mDNS), `OWW_MODEL`/`OWW_THRESHOLD`,
 `DEVICE_APPROVAL` (`strict`/`auto`), `DEBUG` — read once at import, parsed as
 `== "1"` (em_start writes `"0"` for false), also add-on option `debug`.
@@ -276,10 +278,11 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_oww_assets.py` | Wake word asset plan. Pure; transports `em_oww_sync`, wizard |
 | `em_shadow.py` | Device crossings vs controller detections |
 | `em_listen.py` | `resolve` — the only source for privacy statements; `SessionRouter` |
+| `em_opus.py` | Turn audio sent as Opus (`0x09`) back to the raw frame it stands for, at the socket |
 | `em_config_sections.py` | Section scoping, `STATE_KEYS`, `FLEET_KEYS` |
 | `em_recordings.py` | Utterance WAVs; ownership-checked `resolve` |
 | `em_turnclock.py` | **No-speech measured from the first real audio frame**, not turn start; `FIRST_AUDIO_GRACE` |
-| `em_speechgate.py` | Holds turn audio until Silero hears speech; all triggers and modes; fails open |
+| `em_speechgate.py` | Holds turn audio until Silero hears speech; all triggers and modes; fails open. Scored the sensitive way only when the Echo was silent (`Device.speech_scoring`): it passes whispers, and music residue; the first `WAKE_TAIL_FRAMES` of an Echo-opened session are held but cannot open it, and the next few need `TAIL_THRESHOLD` |
 | `em_wakelevel.py` | Wake level; same definition as `device/internal/client/wakelevel.go`, shared vector |
 | `em_endpoints.py` | `controller.json`; fleet sync removes only `managed_by` files, the wizard any |
 | `em_wifi.py` | SSID/PSK rules mirroring `ssid.go` and `_ssidProblem`/`_pskProblem` |
