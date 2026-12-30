@@ -7,5 +7,3 @@
 2	internal/processor/processor_test.go	SA4003
 1	internal/sendspin/noise.go	U1000
 1	internal/sendspin/timefilter.go	U1000
-1	pkg/buttons/button.go	U1000
-2	pkg/buttons/button_test.go	U1000
