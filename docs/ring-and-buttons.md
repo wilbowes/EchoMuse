@@ -162,6 +162,8 @@ When an Echo can't reach the controller, holding the action button for seven
 seconds makes it ready to take new WiFi from your phone:
 
 - **A slow blue pulse**: it's waiting for a phone. This lasts ten minutes.
+- **The lights beside the action button pulse**: a phone has connected. Press
+  the action button to let it in.
 - **Two blue lights running round**: you've pressed the action button to let
   your phone in, or the Echo is joining the network.
 
@@ -175,7 +177,8 @@ An Echo usually takes about a minute to start. After you plug it in:
 1. The ring fills with blue, clockwise from the bottom. For the first few seconds
    you may see a light running round a blue ring instead.
 2. The two lights at the bottom pulse while the Echo joins your WiFi. This is
-   usually the longest part.
+   usually the longest part. The rest of the ring empties from the top while
+   it waits, and fills again when the Echo joins.
 3. A burst of light runs up both sides of the ring, flashes white at the top and
    fades out. The Echo has joined your WiFi.
 
@@ -202,10 +205,10 @@ it another few minutes, then tell whoever set it up that an update failed.
 
 ### If it gets stuck
 
-- **The two bottom lights keep pulsing for more than two minutes.** The Echo
+- **The two bottom lights keep pulsing in a full blue ring.** The Echo
   doesn't know your WiFi's details, and waits like this until someone
   [adds them](quickstart.md#step-8-configure-wifi).
-- **The blue goes out after two minutes and the ring pulses orange.** The Echo
+- **The ring empties over two minutes and then pulses orange.** The Echo
   can't join the WiFi. It keeps trying, so check that the WiFi is on. If the
   WiFi's name or password has changed,
   [give the Echo new WiFi from your phone](fixing-problems.md#give-an-echo-new-wifi-from-your-phone).

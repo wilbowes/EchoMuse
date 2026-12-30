@@ -408,7 +408,7 @@ dashboard](#move-an-echo-to-a-new-wifi-network) instead.
    Leave that one alone.
 4. **Enter the new network's name and password.**
 5. **Let your phone in.** When the app asks you to authorise it, press the
-   action button once.
+   action button once. The lights beside it pulse to show you where.
 
    **You should see** two blue lights running round the ring.
 6. **Pair when your phone asks.** Pairing encrypts the connection, so

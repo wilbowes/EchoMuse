@@ -1989,6 +1989,18 @@ different controller without the scanner callback being rebuilt.
   within 45 s of that. Before this, emOS never started the firmware without a
   network, and every earlier test had cut the WiFi of a running Echo, which
   hid it.
+- **To a network with no controller and home again** (15LE and the radar 035T,
+  2026-12-30): each joined a phone's hotspot, kept it, took a second hold and
+  went home with its token intact, every link encrypted. The radar's first conf
+  was Android's own file, 15LE's emOS's.
+- **The old network's address outlives it on emOS** (same day): both reported
+  home joined while still holding the hotspot's 172.20.10.x, so a network with
+  no DHCP would have been called a success. Dropped on every switch now
+  (`wifi/addr.go`).
+- **So does the controller link** (same day): 035T, moved to the hotspot from
+  the dashboard, passed the reconnect gate after 2 s on a connection that took
+  45 s to die, and stayed. The rollback came only at the next start, 20 s after
+  it. The released firmware's gate is the same `IsConnected`; now `NewLink`.
 - **SSIDs are case-sensitive and people type them by hand**: two of six tries
   were a real network's name without its capitals, 45 s each and the same
   "unable to connect".
