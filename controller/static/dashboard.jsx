@@ -11713,7 +11713,7 @@ function RelaySwitch({ device, isAdmin }) {
         disabled={!isAdmin || busy || (!on && !device.relayCapable)}
         sub={!on && device.connected && !device.relayCapable
           ? 'needs newer firmware'
-          : 'when home does not answer, connect through your relay (Settings → System). Saves at once'}/>
+          : 'lets this Echo connect through your relay when it is not at home. At home it makes no difference. Saves at once'}/>
       {device.relayed && <div>Connected from away now</div>}
       {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
     </div>
