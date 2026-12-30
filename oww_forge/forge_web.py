@@ -324,6 +324,17 @@ async def api_wakeword_create(request):
     return web.json_response({"ok": True, "name": ns.name or forge.default_name(phrase)})
 
 
+def _url_name(request) -> str:
+    """The {name} in a route, held to the same rule as a new wake word
+    (forge.check_name): aiohttp decodes %2F after routing, so "../" would
+    otherwise reach the folder paths. The UI has no login (a LAN utility),
+    so this is the only thing between a request and the forge's folders."""
+    try:
+        return forge.check_name(request.match_info["name"])
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e))
+
+
 def _require_wakeword(name: str) -> None:
     if not (forge.WAKEWORDS / name / "config.yml").exists():
         raise web.HTTPNotFound(text=f"unknown wake word: {name}")
@@ -358,7 +369,7 @@ async def api_add_samples(request):
     """Real recordings (you, the kids) → the positive training set. The
     generate step counts existing clips toward n_samples, so these displace
     synthetic ones rather than growing the set."""
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     import yaml as _yaml
 
@@ -387,7 +398,7 @@ async def api_add_samples(request):
 
 
 async def api_build(request):
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     missing = forge.missing_assets()
     if missing:
@@ -401,7 +412,7 @@ async def api_build(request):
 
 
 async def api_google_tts(request):
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     body = await request.json() if request.can_read_body else {}
     samples = int(body.get("samples") or 2000)
@@ -584,7 +595,7 @@ async def api_wakeword_patch(request):
     place rather than round-tripping the YAML, because the template's
     comments explain every field and a dump would silently delete them.
     """
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     if _job and _job.poll() is None:
         raise web.HTTPConflict(
@@ -621,7 +632,7 @@ async def api_wakeword_patch(request):
 
 
 async def api_piper_voices(request):
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     body = await request.json() if request.can_read_body else {}
     samples = int(body.get("samples") or 4000)
@@ -682,7 +693,7 @@ async def api_preview(request):
 
 
 async def api_test(request):
-    name = request.match_info["name"]
+    name = _url_name(request)
     if not (forge.MODELS / f"{name}.onnx").exists():
         raise web.HTTPNotFound(text="model not built yet")
     uploads = await _save_uploads(request, "wav")
@@ -709,11 +720,8 @@ async def api_test(request):
 
 
 async def api_delete(request):
-    name = request.match_info["name"]
-    try:  # before anything is removed: a decoded %2F can put "../" in name
-        sidecars = [forge.model_path(name, ext) for ext in forge.MODEL_SIDECARS]
-    except ValueError:
-        raise web.HTTPBadRequest(text="not a wake word name")
+    name = _url_name(request)
+    sidecars = [forge.model_path(name, ext) for ext in forge.MODEL_SIDECARS]
     _require_wakeword(name)
     if _job and _job.poll() is None and name in _job.label:
         raise web.HTTPConflict(text="a job for this wake word is running")
@@ -725,7 +733,7 @@ async def api_delete(request):
 
 
 async def api_rename(request):
-    name = request.match_info["name"]
+    name = _url_name(request)
     _require_wakeword(name)
     if _job and _job.poll() is None and f"'{name}'" in _job.label:
         raise web.HTTPConflict(text="stop the job running for this wake word first")
@@ -738,11 +746,8 @@ async def api_rename(request):
 
 
 def _model_file(request, ext: str):
-    name = request.match_info["name"]
-    try:
-        path = forge.model_path(name, ext)
-    except ValueError:
-        raise web.HTTPNotFound()
+    name = _url_name(request)
+    path = forge.model_path(name, ext)
     if not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={
