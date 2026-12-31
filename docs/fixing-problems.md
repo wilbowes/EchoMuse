@@ -725,7 +725,9 @@ Echo is doing right now.
 - With the option **On this Echo**, which is the default, the line reads
   **Now: listening privately**. Nothing leaves the Echo until it hears
   its wake word. Then it sends what you say, until you stop speaking. A
-  false wake sends a few seconds you didn't mean to send.
+  false wake sends a few seconds you didn't mean to send. If the Echo's
+  **Save wake clips** switch is on, it also sends the 2 seconds before
+  each wake, and the **Now:** line says so.
 - With the option **On the controller**, the line reads **Now: streaming
   continuously**. The Echo sends its microphone to the controller all
   the time, on your network.
@@ -738,10 +740,16 @@ Whether that stays in your home or goes to a cloud service depends on how
 you set up your Home Assistant voice assistant. EchoMuse doesn't decide
 it.
 
-The controller keeps recordings only if the **Save utterances** setting
-is turned on. It's in the **03 Microphones** section, under **▸
-Advanced**. The setting is off by default. When it's on, the controller
-keeps the recordings of the last ten turns.
+The controller keeps recordings only if one of these is turned on. All
+three are off by default:
+
+- **Save utterances** keeps the last ten requests from each Echo. It's in
+  the **03 Microphones** section, under **▸ Advanced**.
+- **Save wake clips** keeps the 2 seconds before each wake. It's set on one
+  Echo at a time, for an Echo that listens for its own wake word.
+- **Save wake-word samples** keeps short clips around each wake. It works
+  when the controller listens for the wake word.
+
 [listening.md](listening.md) has the full rules.
 
 ---
