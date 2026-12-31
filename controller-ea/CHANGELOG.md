@@ -38,6 +38,7 @@
 - The speaker could lock up after 12 hours of audio with no silent moment (#1463).
 - A wake word model uploaded again under the same name is used straight away, without a restart (#1455). A second word installed while an Echo reconnects is too (#1461).
 - A wake word model in use as an Echo's second word can no longer be deleted (#1468).
+- A saved wake sample now holds all the audio that set the wake word off. It used to stop just short of it (#1383).
 - With wake word detection on the controller, two Echoes starting together could stop one listening for a second (#1441).
 - The setup wizard no longer trusts a stock boot copy that was cut short, and hides Cancel while the boot partition is written, because it never stopped the write (#1433). It no longer calls two red lights a failed boot: that's an Echo waiting for WiFi (#1431).
 
@@ -56,6 +57,12 @@
 - One-word commands said quietly, such as "stop", can still be missed (#1327).
 - Two wake words that sound alike can be confused: the Echo wakes once, but the Activity tab may name the other word.
 - A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+
+### Thanks
+
+For code: @mvanhorn (#1425), @costajohnt (#1450), @Seyamalam (#1383), and @DaSonOfPoseidon (#1410, #1411, #1419) for the code checks behind this release.
+
+For reports that led to a change: @Padde86 (#1293), @KaiPschm (#1400), @love2cad (#1424), @Elijaht-dev (#1444), @midiland (#1375), @ModulesUnraveled (#373) and @xster2 (#1327).
 
 ## 2.29.0-ea.5 (Early Access)
 
