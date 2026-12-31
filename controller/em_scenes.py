@@ -335,6 +335,17 @@ def announcement_ring(*, capable: bool, turn_running: bool, alarm_ringing: bool)
     return capable and not turn_running and not alarm_ringing
 
 
+def timer_light(*, capable: bool, turn_running: bool, alarm_ringing: bool,
+                alarm_held: bool) -> bool:
+    """
+    Whether an announcement shows the timer's light while it plays. A timer
+    that is ringing looks like one throughout (Wil, 2026-12-31). Not while a
+    turn has the ring, or while the ring is quiet for someone who has just
+    said the wake word: the light is the listening one then.
+    """
+    return capable and alarm_ringing and not alarm_held and not turn_running
+
+
 def meter_ttl(audio_seconds: float) -> int:
     """
     Dead-man TTL for a playback meter ring, sized to the response actually

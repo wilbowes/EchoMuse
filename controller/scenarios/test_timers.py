@@ -120,3 +120,36 @@ def test_an_announcement_over_a_ringing_timer_plays_and_the_ring_goes_on(scenari
             gap = echo.streams[2][0] - echo.reports[1]
             assert echo.streams[2][1] == chime and gap < 3, f"the ring came back after {gap:.1f}s"
     scenario(body)
+
+
+def test_an_announcement_chime_and_message_stay_together_under_a_timer(scenario, monkeypatch):
+    """The Echo rang between an announcement's chime and its message, and its
+    amber light went out part way through: it is renewed once per ring, for 5 s,
+    and an announcement holds the next ring back (15LE, 2026-12-31)."""
+    assert shutil.which("ffmpeg"), "the alarm sound is decoded with ffmpeg"
+    monkeypatch.setattr("test_voice_turn.FakeEcho", PlayingEcho)
+
+    async def body(ctl):
+        async with room(ctl) as (echo, ha, tts):
+            chime, chime_url = _reply(tts, "chime.wav", 1.5)
+            said, url = _reply(tts, "done.wav", 4.0)
+            ha.client.send_voice_assistant_timer_event(
+                T.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "pasta", 60, 0, False)
+            await wait_for(lambda: echo.voice, 10, "the alarm to ring")
+            await ha.client.send_voice_assistant_announcement_await_response(
+                url, 30, "Your pasta timer is done.", preannounce_media_id=chime_url)
+            await wait_for(lambda: len(echo.streams) > 2, 20, "the ring to resume")
+            ring = echo.streams[0][1]
+            lengths = [len(p) for _, p in echo.streams]
+            assert abs(lengths[1] - len(chime) - len(said)) < 16384, (
+                f"the chime and the message were not one stream: {lengths} bytes")
+            assert echo.streams[2][1] == ring
+            back = echo.streams[2][0]
+            lights = [(at, m["anim"]) for at, m in zip(echo.control_at, echo.control)
+                      if m.get("type") == "led_anim" and at < back - 0.5]
+            first = next(i for i, (_, a) in enumerate(lights) if a.get("colors") == [[255, 170, 0]])
+            lights = lights[first:]
+            assert all(a.get("colors") == [[255, 170, 0]] for _, a in lights), lights
+            dark = back - max(at + a["ttlSec"] for at, a in lights)
+            assert dark < 0, f"the timer's light went out {dark:.1f}s before the next ring"
+    scenario(body)

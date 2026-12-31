@@ -29,6 +29,16 @@ def test_it_leaves_the_ring_to_a_turn_or_a_ringing_timer():
         capable=True, turn_running=False, alarm_ringing=True)
 
 
+def test_a_ringing_timer_keeps_its_light_through_an_announcement():
+    """It went dark part way: each ring renews it for 5 s, and the
+    announcement holds the next ring back (15LE, 2026-12-31)."""
+    on = dict(capable=True, turn_running=False, alarm_ringing=True, alarm_held=False)
+    assert em_scenes.timer_light(**on)
+    for change in ({"capable": False}, {"turn_running": True},
+                   {"alarm_ringing": False}, {"alarm_held": True}):
+        assert not em_scenes.timer_light(**{**on, **change}), change
+
+
 def test_firmware_without_ring_animations_is_left_alone():
     assert not em_scenes.announcement_ring(
         capable=False, turn_running=False, alarm_ringing=False)

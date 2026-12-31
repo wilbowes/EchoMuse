@@ -18,6 +18,7 @@ import em_mbc
 import em_player
 import em_playstart
 import em_scenes
+import em_timers
 import em_wire
 
 log = logging.getLogger("echomuse")
@@ -389,8 +390,16 @@ async def play_standalone(device: em_device.Device, pcm: bytes) -> bool:
             capable=device.led_anim_capable,
             turn_running=device.voice_lock.locked(),
             alarm_ringing=device.timer_alarm_ringing)
-        if ring:
-            meter = dict(device.led_scene["meter_anim"])
+        # A ringing timer keeps its light: each ring renews it for 5 s, and
+        # this holds the next ring back, so it is renewed here for as long as
+        # the announcement lasts. Its next ring puts the 5 s back.
+        amber = em_scenes.timer_light(
+            capable=device.led_anim_capable,
+            turn_running=device.voice_lock.locked(),
+            alarm_ringing=device.timer_alarm_ringing,
+            alarm_held=device.timer_alarm_held)
+        if ring or amber:
+            meter = dict(em_timers.TIMER_ANIM if amber else device.led_scene["meter_anim"])
             meter["ttlSec"] = em_scenes.meter_ttl(
                 len(pcm) / (em_wire.SPEAKER_RATE * 2))
             await device.send_led_anim(meter)
