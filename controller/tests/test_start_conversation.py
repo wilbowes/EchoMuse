@@ -87,7 +87,7 @@ def test_the_chime_plays_before_the_message():
         )
     )
     assert ok is True
-    assert played == [b"chime", b"message"], (
+    assert played == [b"chimemessage"], (
         "the attention chime must arrive before the message it announces"
     )
 
