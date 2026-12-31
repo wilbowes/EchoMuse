@@ -581,8 +581,9 @@ seconds of listening usually settles it — and it's the only sensible way to
 A/B **Mic gain**, the pickup presets, or **Noise suppression**, since you can
 compare the same phrase before and after.
 
-**Off by default, and worth thinking about before switching on.** This is the
-only setting that stores recognisable speech on the controller. What's kept:
+**Off by default, and worth thinking about before switching on.** The
+controller stores no speech unless you turn on this setting, **Save wake-word
+samples** or **Save wake clips**. What this one keeps:
 the **last 10 turns per device**, as plain WAV files in the controller's data
 folder, each overwritten as newer ones arrive. Only the audio sent for
 recognition is saved — never the always-on wake-word listening, which is
@@ -624,9 +625,10 @@ forever. Older firmware falls back to controller-rendered frames.
 - **Custom** — pick your own **Listening** (solid ring while recording) and
   **Thinking** (spinner while processing) colours.
 
-Two things never change, in every scene: the **red mute ring** (red always
-means the microphones are off — it's a privacy indicator, not decoration)
-and the cyan volume arc. The directional "which mic is listening" highlight
+Two things never change, in every scene: the **red mute ring** (a solid
+red ring means the microphones are off — it's a privacy indicator, not
+decoration) and the cyan volume arc. The Malevolent scene listens in a dark
+crimson, which can look similar across a room. The directional "which mic is listening" highlight
 also adapts automatically: it brightens the scene's ring colour rather than
 painting green.
 

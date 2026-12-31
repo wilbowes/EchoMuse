@@ -56,6 +56,20 @@ for (const [board, array] of [["biscuit", "biscuitMics"], ["donut", "donutMics"]
   check(`${board}: every stored value shows as one of the choices`,
         [0, 1, 2, 3, 4, 5, 6].every(v => c.options.some(o => o.value === c.shown(v))));
 }
+// "Sends nothing until it hears it" is untrue of an Echo with wake clips on
+// (docs/listening.md, "What is honest to claim").
+const { privateListeningText, listenStatusText } = new Function(
+  `${lift("privateListeningText")}\n${lift("listenStatusText")}\nreturn { privateListeningText, listenStatusText };`)();
+for (const [where, text] of [["the setting", privateListeningText], ["the Now line", listenStatusText]]) {
+  check(`${where}: names the 2 seconds before a wake when the Echo sends them`,
+        /2 seconds before/.test(text({ state: "local", clips: true })));
+  check(`${where}: does not name them when it doesn't`,
+        !/2 seconds/.test(text({ state: "local", clips: false })));
+}
+check("the fleet page, with no Echo to ask, names the exception",
+      /Save wake clips on also sends the 2 seconds before/.test(privateListeningText(undefined)));
+check("the setting shows that text", src.includes("? privateListeningText(listen)"));
+
 check("the Dot 3rd gen is not offered a centre mic",
       !_wakeMicChoices("donut").options.some(o => o.label === "Centre"));
 check("radar, the fleet view and an unknown board get the full array",
