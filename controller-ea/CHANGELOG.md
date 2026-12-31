@@ -4,7 +4,7 @@
 
 **An Echo that has lost its WiFi can be given a new network from the Home Assistant app on your phone, or from Chrome.** Hold the action button for 7 s, and it offers setup over Bluetooth for 10 minutes; a second press lets the phone in. It needs an Echo running emOS, with both updates below. The steps are in [Fixing problems](https://github.com/wilbowes/EchoMuse/blob/main/docs/fixing-problems.md).
 
-**Version numbers now follow the calendar:** 2027.1.0 is January 2027's release, for the controller, the firmware and emOS alike. It comes after 2.29.
+**Version numbers now follow the calendar:** 2027.1.0 is January 2027's release, for the controller, the firmware and emOS alike. It comes after 2.29. The numbers aren't tied to Home Assistant's: 2027.1.0 doesn't need Home Assistant 2027.1. The three parts can also differ, because each one only changes number when it has changed.
 
 **Update in this order:** the controller, then the firmware (v2027.1.0-ea.1), then emOS (emos-v2027.1.0-ea.1). The controller offers both.
 
