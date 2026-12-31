@@ -21,7 +21,9 @@ import (
 
 func newTestClient(t *testing.T) *DataClient {
 	t.Helper()
-	return NewDataClient("resume-test", newFanoutMic(), nil, aec.New(board.BiscuitMics().NumMics()))
+	d := NewDataClient("resume-test", newFanoutMic(), nil, aec.New(board.BiscuitMics().NumMics()))
+	d.SetListenState(ListenStream) // past the first config, which a turn needs
+	return d
 }
 
 func micIntent(d *DataClient) (want, active bool) {

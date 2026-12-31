@@ -120,6 +120,7 @@ func TestStreamRestartOverlapIsRaceFree(t *testing.T) {
 	defer cleanup()
 
 	d := NewDataClient("race-test", mic, nil, aec.New(board.BiscuitMics().NumMics()))
+	d.SetListenState(ListenStream)
 	d.connMu.Lock()
 	d.conn = conn
 	d.connMu.Unlock()
@@ -173,6 +174,7 @@ func TestContextCancelReleasesMicStream(t *testing.T) {
 	addr := "ws://" + strings.TrimPrefix(srv.URL, "http://")
 
 	d := NewDataClient("zombie-test", mic, nil, aec.New(board.BiscuitMics().NumMics()))
+	d.SetListenState(ListenStream)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	connectDone := make(chan error, 1)

@@ -104,6 +104,9 @@ const (
 	// scorer). Nothing is sent; the button still works. Never falls back to
 	// streaming.
 	ListenDegraded = listen.StateDegraded
+	// ListenWaiting: no config has arrived since the firmware started, so
+	// nothing is sent and no turn stream starts. The state at boot.
+	ListenWaiting = listen.StateWaiting
 )
 
 // ─── WebSocket keepalive (data + control) ─────────────────────────────────────
@@ -369,7 +372,7 @@ func NewDataClient(deviceID string, microphone mic.Subscribable, spk speaker.Spe
 		listenGate: listen.New(0, 0, 0),
 	}
 	d.newSpeechStream = d.sileroStream
-	d.listenState.Store(ListenStream)
+	d.listenState.Store(ListenWaiting)
 	// Seeded from the env default so a device that never reaches a
 	// controller still honours EM_AEC_HW_REF; the first config push
 	// supersedes it (SetAecRefSource).
@@ -715,8 +718,8 @@ func (d *DataClient) SetWakeEnd2(f *wakeend.Finder) {
 
 // routeWakeFrame decides what of one wake-stream frame leaves the device
 // (docs/listening.md): in ListenStream every frame is sent; in ListenLocal
-// only an open session's audio, through the gate; in ListenDegraded, or any
-// unknown state, nothing, though the gate still sees the frame so its noise
+// only an open session's audio, through the gate; in ListenDegraded,
+// ListenWaiting or any unknown state, nothing, though the gate still sees the frame so its noise
 // floor stays current. Only ListenStream sends unconditionally.
 // Split out of streamMic so the privacy rules are testable without a mic or
 // a socket (listen_routing_test.go): "nothing ever falls back to streaming"
@@ -733,8 +736,8 @@ func (d *DataClient) routeWakeFrame(state string, chunk []byte, at time.Time,
 	case ListenStream:
 		send(chunk)
 	default:
-		// ListenDegraded, or any state this build does not know: nothing
-		// leaves (fail closed). The gate still tracks the floor.
+		// ListenDegraded, ListenWaiting, or any state this build does not
+		// know: nothing leaves (fail closed). The gate still tracks the floor.
 		d.listenGate.Push(chunk, at)
 	}
 }
@@ -923,11 +926,22 @@ func (d *DataClient) SendBleGatt(payload []byte) bool {
 	return true
 }
 
+// StartMic starts the wake stream, or with lockMic a turn stream.
+//
+// Before the first config (ListenWaiting) a turn stream is refused: it sends
+// whatever the listen state is. The wake stream may start, because
+// routeWakeFrame sends none of it, and it must be remembered: a controller in
+// streaming mode can ask before its config lands and does not ask again.
 func (d *DataClient) StartMic(lockMic bool) {
 	d.StartMicWithTimeout(lockMic, 0)
 }
 
 func (d *DataClient) StartMicWithTimeout(lockMic bool, timeout time.Duration) {
+	// Here rather than in StartMic: every start comes through this one.
+	if lockMic && d.ListenState() == ListenWaiting {
+		log.Println("[data] StartMic: turn refused — no settings from the controller yet")
+		return
+	}
 	d.micMu.Lock()
 	defer d.micMu.Unlock()
 	// Recorded BEFORE either early return, so an instruction that cannot be

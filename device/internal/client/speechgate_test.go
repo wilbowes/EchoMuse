@@ -75,6 +75,7 @@ func runTurn(t *testing.T, scorer speechScorer, useScorer bool) (audio int, noSp
 	mic := newFanoutMic()
 	defer mic.close()
 	d := NewDataClient("gate-test", mic, nil, aec.New(board.BiscuitMics().NumMics()))
+	d.SetListenState(ListenStream)
 	if useScorer {
 		d.newSpeechStream = func() speechScorer { return scorer }
 	} else {

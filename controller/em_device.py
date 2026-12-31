@@ -989,6 +989,12 @@ class Device:
         if not self.wake_word_enabled:
             log.debug(f"[{self.device_id}] mic_start skipped — wake word off")
             return
+        # The end of an announcement, a ring or a button turn all restart the
+        # wake stream here, and any can land before the Echo has said it is
+        # listening privately. The wake listener starts it once it has.
+        if em_listen.awaiting_report(self.listen_view):
+            log.debug(f"[{self.device_id}] mic_start skipped — the Echo has not reported how it listens")
+            return
         self.mic_gated = False
         await self.send_control({"type": "mic_start"})
 
