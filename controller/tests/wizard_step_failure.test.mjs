@@ -82,11 +82,11 @@ check("a Dot 2nd gen gets the button", /hold \+/.test(_twrpRoute("biscuit")), tr
 check("an unread board names the model the button is for",
   /Echo Dot 2nd gen/.test(_twrpRoute("")), true);
 
-// The ring guide. emOS turns the two bottom segments red after two minutes
-// without WiFi (init.c, WIFI_FAIL_TURNS), so red alone is not a failure.
+// The ring guide. emOS before 2027.1.0 turned the two bottom segments red after
+// two minutes without WiFi, so red alone is not a failure. Later ones stay blue.
 const guide = src.slice(src.indexOf("Blue arc growing"), src.indexOf("Restore escrowed boot image</strong>. About"));
 check("the ring guide was found", guide.length > 500 && guide.length < 6000, true);
-check("red at the bottom is called normal", /red after two minutes without WiFi\. That is normal/.test(guide), true);
+check("red at the bottom is called normal", /before 2027\.1\.0 they turn red after two minutes\. That is normal/.test(guide), true);
 check("red alone never means failure", /red, stopped/i.test(guide), false);
 check("no advice needs a TWRP screen", /Wipe → Format Data|Reboot → System/.test(src), false);
 
