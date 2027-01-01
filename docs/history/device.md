@@ -1946,7 +1946,16 @@ different controller without the scanner callback being rebuilt.
   (0.2 s apart), worst round trip 503 ms. Idle only: a scan during music is
   unmeasured.
 - **The Echo hears the access point far better than it is heard**, 15 dB here,
-  so a threshold on the Echo's own reading has to sit high: -65, not -75.
+  so a threshold on the Echo's own reading has to sit high: -60, not -75.
+- **The weak access point was the donut's uplink loss**: 27-82 retransmits in
+  every one of the 30 full hours before the move, 2 in total over the 12 after.
+- **A raw reading needs smoothing** (bench, 2027-01-02). Three in a row at -65
+  or weaker never came on that access point: -68, -64, -65, -64, -64. Its
+  hourly averages were -65 or weaker in 35 of 154 hours and -60 or weaker in
+  129. Smoothed, at -60, 11C8 pushed back onto the old access point scanned
+  by itself 66 s later and was on the better one at the next reading.
+- **Amazon's supplicant takes the same command**: `SCAN` on C95 answered OK,
+  18 access points, link up throughout.
 - The firmware asks for the scan (`wifi/roam.go`) and the supplicant decides
   whether to move, since it already has the margins. In the firmware because
   that covers both supplicants and knows when the Echo is busy.

@@ -67,6 +67,35 @@ func TestAWeakSignalThatLastsAsksForOneScan(t *testing.T) {
 	}
 }
 
+// Readings that straddle the threshold: on raw ones, every strong one started
+// the count again and the scan never came.
+func TestASignalThatWobblesAcrossTheThresholdStillScans(t *testing.T) {
+	scans := scanRig(t, "COMPLETED", "OK\n")
+	var r Roamer
+	now := t0
+	for range 5 {
+		for _, rssi := range []int{weakSignal - 4, weakSignal + 1} {
+			now = run(&r, now, 1, rssi, yes)
+		}
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("%d scans, want 1", got)
+	}
+}
+
+// What 11C8 read on its old access point, 30 s apart.
+func TestTheBenchReadingsScan(t *testing.T) {
+	scans := scanRig(t, "COMPLETED", "OK\n")
+	var r Roamer
+	now := run(&r, t0, goodTicks, -48, yes)
+	for _, rssi := range []int{-68, -64, -65, -65, -64, -64, -64} {
+		now = run(&r, now, 1, rssi, yes)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("%d scans, want 1", got)
+	}
+}
+
 func TestAGoodSignalNeverScans(t *testing.T) {
 	scans := scanRig(t, "COMPLETED", "OK\n")
 	run(&Roamer{}, t0, 200, weakSignal+1, yes)
@@ -115,13 +144,13 @@ func TestAnEchoThatStaysWeakScansLessOften(t *testing.T) {
 func TestOnlyALastingGoodSignalClearsTheWait(t *testing.T) {
 	scans := scanRig(t, "COMPLETED", "OK\n")
 	var r Roamer
-	now := run(&r, t0, weakTicks, -80, yes) // scan 1
-	now = run(&r, now, goodTicks-1, -50, yes)
+	now := run(&r, t0, weakTicks, -80, yes)   // scan 1
+	now = run(&r, now, goodTicks+2, -50, yes) // the level needs three to recover, so nine good
 	if r.wait != roamWaitMin {
 		t.Fatalf("a short good spell cleared the wait")
 	}
-	now = run(&r, now, 1, -80, yes) // one weak tick starts the good count again
-	now = run(&r, now, 1, -50, yes)
+	now = run(&r, now, 1, -100, yes) // one weak tick starts the good count again
+	now = run(&r, now, 3, -50, yes)
 	if r.wait != roamWaitMin {
 		t.Fatalf("good ticks were counted across a weak one")
 	}
@@ -129,7 +158,7 @@ func TestOnlyALastingGoodSignalClearsTheWait(t *testing.T) {
 	if r.wait != 0 {
 		t.Fatalf("a lasting good signal left the wait at %v", r.wait)
 	}
-	run(&r, now, weakTicks, -80, yes)
+	run(&r, now, weakTicks+2, -80, yes)
 	if got := scans.Load(); got != 2 {
 		t.Fatalf("%d scans, want 2", got)
 	}

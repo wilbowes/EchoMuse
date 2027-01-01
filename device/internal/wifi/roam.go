@@ -21,9 +21,16 @@ import (
 // supplicant's. FireOS runs its own scans through the Android framework.
 const (
 	// weakSignal is what the Echo hears. An access point hears the Echo
-	// worse: that donut read -66 dBm while UniFi had it at -81, so the usual
-	// -75 would never have fired.
-	weakSignal = -65
+	// worse: that donut read -66 dBm while UniFi had it at -81, and #1485
+	// measured stalls of 9.5 s at -61 to -64. A scan too many costs little,
+	// since the supplicant still decides; the house's good links read -36 to
+	// -48.
+	weakSignal = -60
+	// signalShare is how much of each new reading the smoothed level takes.
+	// One reading wobbles by 4 dB at rest, and at a threshold of -65 on raw
+	// readings that donut, back on its old access point, never had three weak
+	// ones in a row (bench, 2027-01-02).
+	signalShare = 0.25
 	// weakTicks and goodTicks are stats ticks, 30 s each.
 	weakTicks = 3
 	goodTicks = 10
@@ -35,6 +42,7 @@ const (
 
 // Roamer decides when to scan. It belongs to one goroutine, the stats loop.
 type Roamer struct {
+	level      float64 // smoothed signal, 0 before the first reading
 	weak, good int
 	wait       time.Duration
 	next       time.Time
@@ -62,10 +70,14 @@ func (r *Roamer) due(now time.Time, rssi *int) bool {
 	// No reading, or 0: not associated, which the supplicant is already
 	// scanning for.
 	if rssi == nil || *rssi >= 0 {
-		r.weak, r.good = 0, 0
+		r.level, r.weak, r.good = 0, 0, 0
 		return false
 	}
-	if *rssi > weakSignal {
+	if r.level == 0 {
+		r.level = float64(*rssi)
+	}
+	r.level += signalShare * (float64(*rssi) - r.level)
+	if r.level > weakSignal {
 		r.weak = 0
 		// Only a lasting good signal clears the wait: one that hovers at the
 		// threshold, or two access points trading places, must not.
