@@ -364,24 +364,32 @@ restore, so the warning above still applies.
 
 ## Give an Echo new WiFi from your phone
 
-Use this when an Echo has lost its WiFi: you moved house, replaced the
+Use this when an Echo can't reach its old WiFi: you moved house, replaced the
 router, or changed the network's name or password. You stand next to the
 Echo and send it the new network over Bluetooth. The Echo keeps its name,
 its settings and its pairing with the controller.
 
-If the old network still works, [move the Echo from the
+If the Echo is still online, [move it from the
 dashboard](#move-an-echo-to-a-new-wifi-network) instead.
+
+> [!IMPORTANT]
+> **Joining the WiFi is only half of it.** The Echo also has to reach your
+> controller, which runs with Home Assistant. If Home Assistant stays in
+> another house, the Echo joins the WiFi there but can't answer you. Don't
+> open the controller's ports to the internet to get round this.
 
 **You need:**
 
 - **An Echo running emOS**, our own small system, that has been set up
   before. A new Echo needs the [Quick Start](quickstart.md).
-- **Firmware v2027.1.0 and emOS v2027.1.0, or later.** With an older emOS this
-  works only until the Echo is next unplugged.
+- **Firmware v2027.1.0 and emOS v2027.1.0, or later.** The Early Access
+  versions ending in `-ea.1` count too. With an older emOS, an Echo that has
+  been unplugged can't offer this, so update it before you move.
 - **The Home Assistant app on your phone**, with Bluetooth on and signed in
   as an administrator. We've tested it on an iPhone. The app has to be able
   to open your Home Assistant, so away from home you need the same remote
-  access you normally use.
+  access you normally use. If you don't have any, [use a
+  computer](#use-a-computer-instead-of-a-phone), which doesn't need it.
 - **A network that uses WPA2, or WPA2/WPA3 mixed.** An Echo can't join a
   WPA3-only network, one that asks for a username, or one with a sign-in
   page, like a hotel's.
@@ -393,7 +401,7 @@ dashboard](#move-an-echo-to-a-new-wifi-network) instead.
 
 1. **Wait for the slow orange pulse.** It means the Echo can't reach the
    controller. After you plug an Echo in, it can take a little over two
-   minutes to appear.
+   minutes to appear, and the blue ring empties while you wait.
 2. **Start WiFi setup.** Hold the action button, the one with the dot, for
    seven seconds.
 
@@ -435,6 +443,9 @@ Chrome on a Mac. Firefox and Safari can't do it.
 6. Enter the new network's name and password. If your computer asks to pair,
    accept.
 
+   **You should see** the ring go dark once the Echo has found the
+   controller, usually within half a minute.
+
 **Identify** on that page makes the Echo's ring pulse violet for 30 seconds, so
 you can tell which one you've picked.
 
@@ -459,7 +470,9 @@ button again when asked.
 
 The Echo is on the network, but the controller isn't reachable from there.
 This happens on a guest network, for example. Hold the action button for
-seven seconds and send it the network Home Assistant is on. If the Echo has
+seven seconds and send it the network Home Assistant is on. Until you do, the
+Echo keeps the network you gave it. If Home Assistant is in another house, the
+Echo can't work from here. If the Echo has
 to stay on a separate network, it needs a
 [controller address](quickstart.md#stage-3--tell-the-echo-where-the-controller-is-only-if-it-cant-find-it).
 
@@ -489,8 +502,8 @@ to stay on a separate network, it needs a
 
 ## Move an Echo to a new WiFi network
 
-Use this section when only the Echo is moving and the old network is
-staying. If you're replacing your router, see the [next section](#replacing-your-router-or-mesh).
+Use this section when the Echo is online now and can also pick up the new
+network from where it stands. If you're replacing your router, see the [next section](#replacing-your-router-or-mesh).
 
 The new network must use WPA2, or WPA2/WPA3 mixed, for its security. An
 Echo can't join a WPA3-only network.
