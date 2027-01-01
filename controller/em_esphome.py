@@ -87,6 +87,7 @@ import em_announce
 import em_recordings
 import em_runbarrier
 import em_earlytts
+import em_notification_cues
 import em_speechgate
 import em_oww_models
 import em_oww_metadata
@@ -445,6 +446,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         if self._thinking_entered or self._turn_cancelled:
             return
         self._thinking_entered = True
+        if getattr(self, "_notification_turn", None):
+            self._notification_turn.thinking()
         if self._on_thinking:
             em_tasks.spawn(self._on_thinking())
 
@@ -950,6 +953,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             text = data.get("text", "")
             log.info(f"[{self._log_name}] STT result: {text!r}")
             self._stt_ended = True
+            if getattr(self, "_notification_turn", None):
+                self._notification_turn.speech_result(text)
             # HA has final text, so no further microphone audio can change
             # this turn — stop feeding it, the same "HA is done" shape the
             # RUN_END-without-RUN_START and ERROR paths already use.
@@ -984,10 +989,14 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         elif event_type == ET.VOICE_ASSISTANT_TTS_START:
             log.info(f"[{self._log_name}] TTS starting")
             self._tts_started = True
+            if getattr(self, "_notification_turn", None):
+                self._notification_turn.reply()
 
         elif event_type == ET.VOICE_ASSISTANT_TTS_END:
             # TTS URL arrives here in some pipeline configurations.
             url = data.get("url", "")
+            if url and getattr(self, "_notification_turn", None):
+                self._notification_turn.reply()
             if url:
                 log.info(f"[{self._log_name}] TTS URL: {url}")
             if self._trace and self._trace.t_tts_url_ms < 0:
@@ -1010,6 +1019,9 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._early_tts_url = em_earlytts.run_start_url(data)
 
         elif event_type == ET.VOICE_ASSISTANT_INTENT_PROGRESS:
+            if (getattr(self, "_notification_turn", None)
+                    and (data.get("text") or data.get("tts_start_streaming") == "1")):
+                self._notification_turn.reply()
             # The reply's first text has arrived and HA is feeding it to the TTS
             # engine. Play the URL from RUN_START now instead of waiting for
             # TTS_END, which comes after the whole reply (see em_earlytts).
@@ -1050,6 +1062,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # is the established shape for "HA is done, stop feeding it".
                 self._ha_never_started = True
                 self._run_finished = True
+                if getattr(self, "_notification_turn", None):
+                    self._notification_turn.stop.set()
                 self._ha_vad_end.set()
                 self._tts_event.set()
                 return
@@ -1078,6 +1092,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 # this run, so teardown has nothing left to serialise
                 # against — the overwhelmingly common case.
                 self._run_finished = True
+                if getattr(self, "_notification_turn", None):
+                    self._notification_turn.stop.set()
                 self._tts_event.set()
             elif self._stt_started:
                 # HA ended the run after STT began, before intent completed.
@@ -1097,6 +1113,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 )
                 self._run_finished = True
                 self._ha_ended_early = True
+                if getattr(self, "_notification_turn", None):
+                    self._notification_turn.stop.set()
                 self._ha_vad_end.set()
                 self._tts_event.set()
             else:
@@ -1110,6 +1128,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             message = data.get("message", "")
             log.warning(f"[{self._log_name}] Pipeline error: {code} — {message}")
             self._pipeline_error = True
+            if getattr(self, "_notification_turn", None):
+                self._notification_turn.failed(code)
             # C1c fix: if the HA pipeline dies mid-STT, _stream_mic_audio may
             # still be running (waiting on the device's own VAD-end sentinel).
             # Unblock it too, not just the TTS waiter — otherwise the mic
@@ -1314,6 +1334,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             log.warning(f"[{self._log_name}] No active HA connection — cannot start voice turn")
             return
 
+        self._notification_turn = em_notification_cues.TurnCues(device)
         self._turn_active           = True
         self._turn_cancelled        = False
         self._turn_end_reason       = None
@@ -1462,6 +1483,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             except asyncio.TimeoutError:
                 log.warning(f"[{self._log_name}] Timeout waiting for TTS response from HA")
                 if trace: trace.outcome = "timeout"
+                if self._notification_turn.recognized:
+                    self._notification_turn.failed("reply-timeout")
                 # HA's run is still live here — that is what a timeout MEANS
                 # — but it is serialised at teardown along with every other
                 # abandoned turn, not on this path. See the note there.
@@ -1563,11 +1586,23 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             elif self._ended_without_reply():  # "never mind": not a failure
                 log.info(f"[{self._log_name}] HA ended the turn with no reply")
                 if trace: trace.outcome = "silent_reply"
+                self._notification_turn.complete = True
             else:
                 log.info(f"[{self._log_name}] No TTS audio URL received — turn ended without response")
                 if trace: trace.outcome = "no_tts"
 
+        except asyncio.CancelledError:
+            self._notification_turn.stop.set()
+            self._turn_cancelled = True
+            raise
         finally:
+            # Stop a pending/playing processing cue before reporting the
+            # terminal outcome or allowing another turn to own the speaker.
+            cues = self._notification_turn
+            self._notification_turn = None
+            await cues.finish(cancelled=bool(
+                self._turn_cancelled or self._turn_end_reason
+                or self._ha_ended_early or self._no_speech_timeout))
             # Signal HA that the satellite has finished playing TTS and is
             # back at idle. The reference implementation (linux-voice-assistant
             # _tts_finished callback) sends VoiceAssistantAnnounceFinished —
@@ -2081,6 +2116,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         else:
             log.info(f"[{self._log_name}] Turn cancelled (local only)")
         self._turn_cancelled = True
+        if getattr(self, "_notification_turn", None):
+            self._notification_turn.stop.set()
         # WHY it was cancelled, which the outcome needs and the flag alone
         # cannot say. _turn_cancelled is set by the dot button, by a mute and
         # by a barge during thinking, and recording all three as "cancelled"

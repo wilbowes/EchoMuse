@@ -1427,7 +1427,7 @@ func capabilities() []string {
 	// it IS on is listen_state's wakeClips.
 	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
-		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
+		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "notification_cues", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
 		"wake_word_off", "sendspin", "identify_ring", "playback_start", "wake_clip", "ble_connect"}
 	if MicUnavailable() == "" {
@@ -1733,6 +1733,9 @@ const FeatureWakeClip = "wake_clip"
 // audio UNPROCESSED and leaves EQ, bass guard and limiter to the device.
 // Absent, the controller is still processing and the device must not.
 const FeatureOutputChain = "output_chain"
+
+// FeatureNotificationCues means the controller can configure custom cues.
+const FeatureNotificationCues = "notification_cues"
 
 // FeatureOpusTurns is announced by a controller that can decode turn audio
 // sent as Opus (frameTypeOpus). Absent, turns go up as raw PCM.

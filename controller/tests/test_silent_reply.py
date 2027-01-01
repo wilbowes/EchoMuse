@@ -118,3 +118,47 @@ def test_the_done_cue_is_a_brief_solid_hold_in_the_scenes_own_colour():
             f"{cfg['ledScene']}: the done cue must take the scene's colour")
     custom = em_scenes.resolve(configs[-1])["done_anim"]["colors"]
     assert custom == [[0xab, 0xcd, 0xef]]
+
+
+def test_custom_cues_follow_real_pipeline_events():
+    import asyncio
+    from em_notification_cues import TurnCues
+
+    class CueDevice:
+        notification_cues_capable = True
+        notification_processing = False
+        notification_delay_ms = 750
+
+        def __init__(self):
+            self.cues = []
+
+        async def play_cue(self, cue):
+            self.cues.append(cue)
+
+    async def run():
+        d = CueDevice()
+        s = satellite()
+        s._notification_turn = TurnCues(d)
+        up_to_intent_end(s)
+        send(s, ET.VOICE_ASSISTANT_RUN_END)
+        s._notification_turn.complete = s._ended_without_reply()
+        await s._notification_turn.finish()
+        assert d.cues == ["completion"]
+
+        s = satellite()
+        s._notification_turn = TurnCues(d)
+        up_to_intent_end(s)
+        send(s, ET.VOICE_ASSISTANT_TTS_START, text="Okay")
+        send(s, ET.VOICE_ASSISTANT_RUN_END)
+        s._notification_turn.complete = s._ended_without_reply()
+        await s._notification_turn.finish()
+        assert d.cues == ["completion"]
+
+        s = satellite()
+        s._notification_turn = TurnCues(d)
+        up_to_intent_end(s)
+        send(s, ET.VOICE_ASSISTANT_ERROR, code="tts-failed", message="boom")
+        await s._notification_turn.finish()
+        assert d.cues == ["completion", "error"]
+
+    asyncio.run(run())

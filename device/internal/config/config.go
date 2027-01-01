@@ -658,6 +658,15 @@ type ConfigMessage struct {
 	// WakeSound: a pointer so "off" is distinguishable from absent.
 	WakeSound      *bool  `json:"wakeSound,omitempty"`
 	WakeSoundLevel string `json:"wakeSoundLevel,omitempty"`
+	// Custom notification PCM is optional; an explicit empty string clears a clip.
+	NotificationWake              *string `json:"notificationWake,omitempty"`
+	NotificationProcessing        *string `json:"notificationProcessing,omitempty"`
+	NotificationCompletion        *string `json:"notificationCompletion,omitempty"`
+	NotificationError             *string `json:"notificationError,omitempty"`
+	NotificationProcessingEnabled *bool   `json:"notificationProcessingEnabled,omitempty"`
+	NotificationCompletionEnabled *bool   `json:"notificationCompletionEnabled,omitempty"`
+	NotificationErrorEnabled      *bool   `json:"notificationErrorEnabled,omitempty"`
+	NotificationVolume            *int    `json:"notificationVolume,omitempty"`
 	// VolumeButtonSound: a pointer so "off" is distinguishable from absent.
 	VolumeButtonSound *bool `json:"volumeButtonSound,omitempty"`
 	// RemoteVolumeArc: a pointer so "off" is distinguishable from absent.

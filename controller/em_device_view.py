@@ -249,6 +249,7 @@ def merge_device(row, boot: dict | None = None) -> dict:
         "owwLocalCapable": getattr(live, "oww_local_capable", False) if live else False,
         "listen":          _listen_json(live) if live else None,
         "wakeCueCapable": getattr(live, "wake_cue_capable", False) if live else False,
+        "notificationCuesCapable": getattr(live, "notification_cues_capable", False) if live else False,
         "followUpTimeoutCapable": getattr(live, "follow_up_timeout_capable", False) if live else False,
         "volumeCueCapable": getattr(live, "volume_cue_capable", False) if live else False,
         "wakeMicCapable": getattr(live, "wake_mic_capable", False) if live else False,

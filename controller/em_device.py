@@ -818,6 +818,10 @@ class Device:
         return "no_speech_timeout_s" in (self.capabilities or [])
 
     @property
+    def notification_cues_capable(self) -> bool:
+        return "notification_cues" in (self.capabilities or [])
+
+    @property
     def wake_cue_capable(self) -> bool:
         """
         Whether this firmware can play its own wake sound (#120). The

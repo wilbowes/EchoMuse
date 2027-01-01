@@ -77,6 +77,13 @@ SECTIONS: dict[str, dict] = {
         "label": "Sendspin",
         "keys": ["sendspinEnabled", "sendspinUnpaired"],
     },
+    "notifications": {
+        "label": "Notification sounds",
+        "keys": ["notificationWake", "notificationProcessing", "notificationCompletion",
+                 "notificationError", "notificationProcessingEnabled",
+                 "notificationCompletionEnabled", "notificationErrorEnabled",
+                 "notificationVolume", "notificationDelayMs"],
+    },
 }
 
 # Keys that live in the config dict but are NOT user-facing settings, and so

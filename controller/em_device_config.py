@@ -100,6 +100,10 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
     # it is the one where the setting would otherwise silently do nothing.
     if "wakeSound" in effective:
         live.wake_sound = bool(effective["wakeSound"])
+    if "notificationDelayMs" in effective:
+        live.notification_delay_ms = effective["notificationDelayMs"]
+    if "notificationProcessing" in effective and "notificationProcessingEnabled" in effective:
+        live.notification_processing = bool(effective["notificationProcessing"]) and bool(effective["notificationProcessingEnabled"])
     if "micGainDb" in effective:
         live.mic_gain_db = float(effective["micGainDb"])
     # What a wake's level reading still contains; see em_arbiter.pick.

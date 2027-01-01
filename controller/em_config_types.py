@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import logging
 import math
+import base64
+import binascii
 
 INT = "an integer"
 FLOAT = "a number"
@@ -72,6 +74,15 @@ KINDS: dict[str, str] = {
     "sendspinUnpaired": BOOL,
     "wakeSound": BOOL,
     "wakeSoundLevel": STR,
+    "notificationWake": STR,
+    "notificationProcessing": STR,
+    "notificationCompletion": STR,
+    "notificationError": STR,
+    "notificationProcessingEnabled": BOOL,
+    "notificationCompletionEnabled": BOOL,
+    "notificationErrorEnabled": BOOL,
+    "notificationVolume": INT,
+    "notificationDelayMs": INT,
     "volumeButtonSound": BOOL,
     "remoteVolumeArc": BOOL,
     "ledFestive": BOOL,
@@ -118,10 +129,31 @@ def fits(kind: str, value) -> bool:
     raise ValueError(f"unknown kind: {kind}")
 
 
+CUE_KEYS = frozenset({"notificationWake", "notificationProcessing",
+                      "notificationCompletion", "notificationError"})
+# PCM16 little-endian, mono, 16 kHz, at most three seconds per clip.
+MAX_CUE_BYTES = 96000
+
+def _cue_value_ok(key: str, value) -> bool:
+    if key in CUE_KEYS:
+        if len(value) > MAX_CUE_BYTES * 4 // 3:
+            return False
+        try:
+            pcm = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error):
+            return False
+        return len(pcm) <= MAX_CUE_BYTES and len(pcm) % 2 == 0
+    if key == "notificationVolume":
+        return 0 <= value <= 100
+    if key == "notificationDelayMs":
+        return 0 <= value <= 2000
+    return True
+
 def invalid_keys(config: dict) -> list[str]:
     """Listed keys in `config` whose values do not fit, sorted."""
     return sorted(k for k, kind in KINDS.items()
-                  if k in config and not fits(kind, config[k]))
+                  if k in config and (not fits(kind, config[k])
+                                      or not _cue_value_ok(k, config[k])))
 
 
 def problems(body: dict, stored: dict) -> list[str]:
@@ -136,7 +168,10 @@ def problems(body: dict, stored: dict) -> list[str]:
     for key in invalid_keys(body):
         if key in stored and stored[key] == body[key] and type(stored[key]) is type(body[key]):
             continue
-        out.append(f"{key} must be {KINDS[key]}, got {body[key]!r}")
+        if key in CUE_KEYS or key in {"notificationVolume", "notificationDelayMs"}:
+            out.append(f"{key}: invalid notification sound or setting")
+        else:
+            out.append(f"{key} must be {KINDS[key]}, got {body[key]!r}")
     return out
 
 
