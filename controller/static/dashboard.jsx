@@ -10476,7 +10476,7 @@ function NotificationSound({label, description, value, disabled, onChange, enabl
     {onToggle ? <Toggle label={label} sub={description} value={enabled}
       disabled={disabled} onChange={onToggle}/> :
       <div><strong>{label}</strong><div>{description}</div></div>}
-    <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap'}}>
+    <div style={{display:'flex', alignItems:'center', gap:'var(--space-4)', flexWrap:'wrap'}}>
       <input aria-label={label + ' WAV'} type="file" accept=".wav,audio/wav"
         disabled={disabled || busy} onChange={upload}/>
       {value && <button type="button" disabled={disabled || busy}
@@ -10484,7 +10484,7 @@ function NotificationSound({label, description, value, disabled, onChange, enabl
       {busy && <span>Converting…</span>}
       {preview && <audio controls preload="none" src={preview} style={{maxWidth:'100%'}}/>}
     </div>
-    {error && <div role="alert" style={{color:'var(--danger)'}}>{error}</div>}
+    {error && <div role="alert" style={{color:'var(--error)'}}>{error}</div>}
   </div>;
 }
 

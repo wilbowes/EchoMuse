@@ -1596,13 +1596,6 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             self._turn_cancelled = True
             raise
         finally:
-            # Stop a pending/playing processing cue before reporting the
-            # terminal outcome or allowing another turn to own the speaker.
-            cues = self._notification_turn
-            self._notification_turn = None
-            await cues.finish(cancelled=bool(
-                self._turn_cancelled or self._turn_end_reason
-                or self._ha_ended_early or self._no_speech_timeout))
             # Signal HA that the satellite has finished playing TTS and is
             # back at idle. The reference implementation (linux-voice-assistant
             # _tts_finished callback) sends VoiceAssistantAnnounceFinished —
@@ -1610,6 +1603,13 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             # This is what actually transitions HA's Assist satellite panel out
             # of "Responding." RUN_END only signals server-side pipeline completion;
             # the satellite may still be fetching and playing audio at that point.
+            # Stop a pending/playing processing cue before reporting the
+            # terminal outcome or allowing another turn to own the speaker.
+            cues = self._notification_turn
+            self._notification_turn = None
+            await cues.finish(cancelled=bool(
+                self._turn_cancelled or self._turn_end_reason
+                or self._ha_ended_early or self._no_speech_timeout))
             if self._transport and not self._transport.is_closing():
                 # Not after HA cancelled the run: nothing was played, and HA
                 # is by then waiting on AnnounceFinished for the announcement

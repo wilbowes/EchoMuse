@@ -170,7 +170,7 @@ The controller reads capabilities via `@property` gates on the `Device` class
 `mic_capable`, `button_hold_capable`, `oww_shadow_capable`,
 `oww_trigger_capable`, `oww_local_capable`, `aec_hw_ref_capable`,
 `pairing_capable`, `ble_connect_capable`, `sendspin_capable`,
-`wake_cue_capable`, `follow_up_timeout_capable`, `wake_word_off_capable`, `wake_mic_capable`,
+`wake_cue_capable`, `notification_cues_capable`, `follow_up_timeout_capable`, `wake_word_off_capable`, `wake_mic_capable`,
 `identify_ring_capable`, `volume_cue_capable`, `remote_volume_arc_capable`,
 `response_level_capable`, `stock_sound_capable`, plus direct membership
 checks for the rest. Every
@@ -213,7 +213,7 @@ absent optional fields take prior/default behaviour.
 
 | `type` | Payload | Meaning |
 |--------|---------|---------|
-| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect`, `opus_turns`, `wake_clip` |
+| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `notification_cues`, `ble_connect`, `opus_turns`, `wake_clip` |
 | `refused` | — | Not admitted: link auth refused this device's credentials (a wrong token, or a token it has stopped presenting). Sent before the close; firmware with `pairing` shows the refused ring, which tells the owner to hold the action button to pair. A device also treats a TLS certificate its CA did not sign as refused. Older firmware ignores it |
 | `pending` | `pairing?` | Not admitted: the device is unapproved, or with `pairing:true` its pairing request is recorded and waiting for an admin. Keep redialling within the window; an approval admits the next dial |
 | `leds` | `leds[]`, `listening?` | One LED frame; `listening:true` marks the listening ring so the direction overlay keys off it |
