@@ -919,8 +919,23 @@ func main() {
 		// Drained only here, on this one goroutine, so LinkLoss needs no lock;
 		// the on-connect snapshot above simply leaves the fields unset.
 		var upLoss client.LinkLoss
-		for range ticker.C {
+		// What must not meet a WiFi scan, which takes the radio off its
+		// channel: a turn, anything playing, a shell session (the console,
+		// OTA and asset pushes). The stream of "On the controller" listening
+		// runs all day, so it does not count.
+		var roamer wifi.Roamer
+		linkIdle := func() bool {
+			ssOn, _ := sendspinMusic()
+			return !ssOn &&
+				!dataClient.TurnStreamActive() &&
+				!dataClient.ListenOpen() &&
+				!pcmSpeaker.VoiceArriving() && !replyStillHeard(pcmSpeaker) &&
+				!pcmSpeaker.MusicArriving() && !pcmSpeaker.MusicAudible(0) &&
+				!controlClient.ShellActive()
+		}
+		for now := range ticker.C {
 			st := collectStats()
+			roamer.Tick(now, st.WifiRssi, linkIdle)
 			st.Ble = bleScanner.Stats()
 			st.OwwShadow = shadowStats(dataClient)
 			st.AecRef = canceller.RefSource()

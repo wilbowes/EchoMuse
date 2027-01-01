@@ -1934,6 +1934,23 @@ The plane is chosen **per batch** in `cmd/server.go`, not once at
 registration: the control connection can drop and re-register against a
 different controller without the scanner callback being rebuilt.
 
+### A connected Echo never looked for a better access point (2027-01-01, #1485)
+
+- **Nothing on emOS scanned while the link was up.** Our supplicant (v2.10,
+  FireOS 6 layouts) is built without a `CONFIG_BGSCAN_*` module, Amazon's
+  (v2.3, FireOS 5) has none either, and init reassociates only on lost
+  carrier. A `bgscan=` line in the conf needs the module, so it does nothing.
+- **11C8 (donut, emOS) sat on one access point for 239 h without a roam**, at
+  -66 dBm by its own reading and -81 by the access point's. One `SCAN` moved
+  it in 5 s to -48 dBm, link rate 27 to 351-433 Mbps, 1 ping of 125 lost
+  (0.2 s apart), worst round trip 503 ms. Idle only: a scan during music is
+  unmeasured.
+- **The Echo hears the access point far better than it is heard**, 15 dB here,
+  so a threshold on the Echo's own reading has to sit high: -65, not -75.
+- The firmware asks for the scan (`wifi/roam.go`) and the supplicant decides
+  whether to move, since it already has the margins. In the firmware because
+  that covers both supplicants and knows when the Echo is busy.
+
 ### New WiFi over Bluetooth, for an Echo that lost its own (2026-12-25)
 
 - **The Echo as a peripheral works on the MT6625/27** (15LE, emOS 32-bit, HA's
