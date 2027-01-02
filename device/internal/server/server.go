@@ -45,6 +45,8 @@ type Server struct {
 	// listeningLEDs is true when the controller has set the solid green
 	// listening ring — the only state where direction overlay is shown.
 	listeningLEDs bool
+	// Optional marker RGB for the current listening frame, guarded by baseLEDsMu.
+	directionColor *[3]uint8
 
 	// anim owns the device-rendered ring animation (led_anim messages).
 	anim animator
@@ -422,6 +424,7 @@ func (s *Server) SetDirectionLEDs(angleDeg float64) {
 
 	s.baseLEDsMu.Lock()
 	listening := s.listeningLEDs
+	base, color := s.baseLEDs, s.directionColor
 	s.baseLEDsMu.Unlock()
 	if !listening {
 		return
@@ -432,28 +435,34 @@ func (s *Server) SetDirectionLEDs(angleDeg float64) {
 		return
 	}
 
-	const nLEDs = 12
 	lift := directionLift(angleDeg, board.CurrentLayout().RingLED0)
 
-	s.baseLEDsMu.Lock()
-	base := s.baseLEDs
-	s.baseLEDsMu.Unlock()
-
-	// Scene-agnostic highlight: brighten the base ring colour toward white
-	// rather than painting hardcoded green — the listening ring can be any
-	// colour now (LED scenes), and a green marker on e.g. a crimson ring
-	// read as a glitch.
-	leds := make([]led.Led, nLEDs)
-	for i := range leds {
-		l := base[i]
-		l.ID = i
-		l.R, l.G, l.B = clampAdd(l.R, lift[i]), clampAdd(l.G, lift[i]), clampAdd(l.B, lift[i])
-		leds[i] = l
-	}
+	leds := directionFrame(base, lift, color)
 
 	if err := lc.SetLEDs(leds...); err != nil {
 		log.Printf("SetDirectionLEDs error: %v", err)
 	}
+}
+
+// directionFrame blends the marker into its neighbours using the same angular
+// weights as the original highlight. Without an override the previous additive
+// white highlight is preserved exactly, including the unchanged rest of the ring.
+func directionFrame(base [12]led.Led, lift [12]int, color *[3]uint8) []led.Led {
+	leds := make([]led.Led, len(base))
+	for i, l := range base {
+		l.ID = i
+		weight := lift[i]
+		if color == nil {
+			l.R, l.G, l.B = clampAdd(l.R, weight), clampAdd(l.G, weight), clampAdd(l.B, weight)
+		} else if weight > 0 {
+			blend := func(v, target uint8) uint8 {
+				return uint8((int(v)*(150-weight) + int(target)*weight + 75) / 150)
+			}
+			l.R, l.G, l.B = blend(l.R, color[0]), blend(l.G, color[1]), blend(l.B, color[2])
+		}
+		leds[i] = l
+	}
+	return leds
 }
 
 // clampAdd adds delta to v, clamping to 255.
@@ -482,6 +491,10 @@ func clampAdd(v uint8, delta int) uint8 {
 // the historical heuristic — a 12-LED all-green frame — which only works
 // for the standard scene.
 func (s *Server) SetLEDs(leds []led.Led, listeningHint *bool) {
+	s.setLEDsWithDirection(leds, listeningHint, nil)
+}
+
+func (s *Server) setLEDsWithDirection(leds []led.Led, listeningHint *bool, direction *[3]uint8) {
 	s.LEDModeSystem()
 	var listeningRing bool
 	if listeningHint != nil {
@@ -504,6 +517,11 @@ func (s *Server) SetLEDs(leds []led.Led, listeningHint *bool) {
 		}
 	}
 	s.listeningLEDs = listeningRing
+	s.directionColor = nil
+	if listeningRing && direction != nil {
+		color := *direction
+		s.directionColor = &color
+	}
 	s.baseLEDsMu.Unlock()
 	if s.flashActive() || suppressPaint(s.volume.DisplayActive(), s.mute.IsMuted(), s.LinkDown()) {
 		return
