@@ -56,8 +56,18 @@ var Donut = &Board{
 	Hardware:     donutHardware,
 }
 
+// Rook is the Echo Spot 1st gen (2017): an MT8163 like biscuit, with a round
+// 480x480 screen where the ring would be. Its id was read off 02ET (FireOS
+// 5.5.6.9, 2026-12-20) and matches 05EU's in #991. No Tuning: emOS keeps the
+// kernel's own thermal and CPU defaults on it.
+var Rook = &Board{
+	ID:           "rook",
+	DeviceTypeID: "A10A33FOX2NUBK",
+	Hardware:     rookHardware,
+}
+
 // Known is every board the firmware can identify.
-var Known = []*Board{Biscuit, Radar, Donut}
+var Known = []*Board{Biscuit, Radar, Donut, Rook}
 
 // Detect returns the board beneath root, or nil when none matches. root is ""
 // on a device and a fixture directory in tests.

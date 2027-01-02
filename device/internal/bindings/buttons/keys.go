@@ -27,10 +27,12 @@ type keyEvent struct {
 // holding the other must not end the first.
 type keyState struct {
 	downAt map[buttons.ClickType]time.Time
+	// codes rewrites a code before anything else reads it (board.KeyCodes).
+	codes map[uint16]uint16
 }
 
-func newKeyState() *keyState {
-	return &keyState{downAt: map[buttons.ClickType]time.Time{}}
+func newKeyState(codes map[uint16]uint16) *keyState {
+	return &keyState{downAt: map[buttons.ClickType]time.Time{}, codes: codes}
 }
 
 // handle returns the press or release an event makes, false for none: an
@@ -39,6 +41,9 @@ func newKeyState() *keyState {
 // (7s), and the Dot 3's gpio-keys autorepeats, so a repeat read as a release
 // would end every hold within a second.
 func (k *keyState) handle(code uint16, value int32, now time.Time) (keyEvent, bool) {
+	if to, ok := k.codes[code]; ok {
+		code = to
+	}
 	c := buttons.ClickType(code)
 	if code == 0 {
 		return keyEvent{}, false
