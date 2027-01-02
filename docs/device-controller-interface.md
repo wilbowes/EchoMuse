@@ -118,6 +118,7 @@ below (`capabilities()` in `control.go`):
 | `oww_local_only` | always | Can listen **privately**: score its own wake word and send nothing until it fires. Whether it is doing so is `listen_state` — see [listening.md](listening.md) |
 | `aec_hw_ref` | always | Can take the AEC far-end reference from a playback loopback in the mic capture itself, and falls back to the software tap at the ALSA write when the board has none |
 | `output_chain` | always | Can run the speaker output chain (EQ → bass guard → limiter) itself, at the ALSA write, from the config keys `eqBands`, `eqLoudness`, `limiter*`, `bassGuard*`. Runs it only when the controller's `ack` carries `output_chain` too, which is the controller saying it has stopped processing: either half alone keeps the old path, so audio is never shaped twice |
+| `notification_cues` | always on supporting firmware | Custom short local notification PCM clips; the controller also announces this feature in its ack. Older pairings retain the stock wake cue. |
 | `wake_cue` | always | Can generate its own wake sound, at `wakeSoundLevel`, independent of volume. Plays it when `wakeSound` is on and a wake has WON: on `listen_ack` for a private-listening session, or on `play_cue` otherwise — never at the crossing, so a ceded wake is silent |
 | `volume_cue` | always | Can generate a `volumeButtonSound` preview at the newly selected level after a physical-button change, or repeat it for another Volume Up press at maximum; only while voice and music are idle |
 | `wake_mic` | always | Reads `wakeMic` (0 = the centre microphone, 1 to 6 = perimeter MK1 to MK6) and listens for the wake word on that microphone. For a unit whose centre microphone has failed (#705). Without it the controller shows the setting disabled. |
@@ -169,7 +170,7 @@ The controller reads capabilities via `@property` gates on the `Device` class
 `mic_capable`, `button_hold_capable`, `oww_shadow_capable`,
 `oww_trigger_capable`, `oww_local_capable`, `aec_hw_ref_capable`,
 `pairing_capable`, `ble_connect_capable`, `sendspin_capable`,
-`wake_cue_capable`, `follow_up_timeout_capable`, `wake_word_off_capable`, `wake_mic_capable`,
+`wake_cue_capable`, `notification_cues_capable`, `follow_up_timeout_capable`, `wake_word_off_capable`, `wake_mic_capable`,
 `identify_ring_capable`, `volume_cue_capable`, `remote_volume_arc_capable`,
 `response_level_capable`, `stock_sound_capable`, plus direct membership
 checks for the rest. Every
@@ -212,7 +213,7 @@ absent optional fields take prior/default behaviour.
 
 | `type` | Payload | Meaning |
 |--------|---------|---------|
-| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `ble_connect`, `opus_turns`, `wake_clip` |
+| `ack` | `device_id`, `features[]`, `time_ms` | Registration accepted. `time_ms` is the controller's wall clock in ms; the device steps its clock to it only when it is 30s or more out (`clock.StepThreshold`). `features` is the CONTROLLER's capability list — the mirror of the device's own, and read the same way: a feature that is absent is one the controller cannot do. Absent entirely on controllers before 2.23.0. Current: `ble_adverts_data`, `listen_session`, `output_chain`, `notification_cues`, `ble_connect`, `opus_turns`, `wake_clip` |
 | `refused` | — | Not admitted: link auth refused this device's credentials (a wrong token, or a token it has stopped presenting). Sent before the close; firmware with `pairing` shows the refused ring, which tells the owner to hold the action button to pair. A device also treats a TLS certificate its CA did not sign as refused. Older firmware ignores it |
 | `pending` | `pairing?` | Not admitted: the device is unapproved, or with `pairing:true` its pairing request is recorded and waiting for an admin. Keep redialling within the window; an approval admits the next dial |
 | `leds` | `leds[]`, `listening?` | One LED frame; `listening:true` marks the listening ring so the direction overlay keys off it |
@@ -229,7 +230,7 @@ absent optional fields take prior/default behaviour.
 | `wifi_change` / `wifi_commit` | `ssid`, `ssid_hex?`, `psk` / — | Switch WiFi with auto-rollback; commit finalises |
 | `shell_open` / `shell_close` | `pty?` | Ask the device to dial `/shell` (`pty:true` = interactive) / close it |
 | `identify` | — | Take the whole ring for 30s so a person can find this Echo; sent only if `identify_ring`. No payload and no duration: the device owns the 30s, and a second `identify` while one runs extends it. Overrides mute, the volume arc, the link pulse and every turn animation, which keep their state underneath and get the ring back afterwards |
-| `play_cue` | `cue` | Play a cue the device generates itself. Only `"wake"` today, sent when `wakeSound` is on and a wake outside a private-listening session has won arbitration; unknown names are ignored |
+| `play_cue` | `cue` | Play a locally mixed cue. `"wake"` retains existing arbitration and `wakeSound` behavior. With `notification_cues`, `"processing"`, `"completion"`, `"error"` play configured clips, and `"stop_processing"` cancels only the processing cue. Unknown names are ignored |
 | `music_flush` / `speaker_flush` | — | Flush the music / voice buffer (barge-in uses `speaker_flush`) |
 | `sendspin_token_request` | — | Ask for the Sendspin pairing token, for the dashboard to show on an admin's request; answered with `sendspin_token` |
 | `ping` | `id?` | RTT probe. With an `id` the device answers `pong` with the same `id` and its `mono` clock; without one, a bare `pong` |

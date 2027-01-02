@@ -35,10 +35,10 @@ assert.ok(existsSync(BABEL),
 const Babel = createRequire(import.meta.url)(BABEL);
 
 const KNOWN = new Set(`
-  AbortController Array Audio Blob Boolean DataView Date DecompressionStream
-  Error FormData Int32Array JSON Map Math Number Object Promise React ReactDOM
+  AbortController Array Audio AudioContext Blob Boolean DataView Date DecompressionStream
+  Error FormData Int32Array JSON Map Math Number Object OfflineAudioContext Promise React ReactDOM
   RegExp ResizeObserver Response Set String TextDecoder TextEncoder URL
-  URLSearchParams Uint8Array WebSocket alert btoa clearInterval clearTimeout
+  URLSearchParams Uint8Array WebSocket alert atob btoa clearInterval clearTimeout
   confirm console crypto document encodeURIComponent fetch localStorage
   location navigator parseInt setInterval setTimeout undefined unescape window
 `.split(/\s+/).filter(Boolean));

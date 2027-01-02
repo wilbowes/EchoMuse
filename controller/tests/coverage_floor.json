@@ -51,6 +51,7 @@
  "em_listen.py": 95.0,
  "em_loglevel.py": 97.0,
  "em_mbc.py": 99.0,
+ "em_notification_cues.py": 97.0,
  "em_ns.py": 58.0,
  "em_oidc.py": 91.0,
  "em_opus.py": 90.0,

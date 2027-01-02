@@ -1129,3 +1129,14 @@ it still asks GitHub when you press it.
   file is your decision. They deliberately exclude speech, transcripts,
   network names and account names — see
   [support-bundle.md](support-bundle.md).
+
+## Notification sounds
+
+The Notification sounds section supports fleet defaults and per-device overrides. Upload a WAV up to three seconds long (2 MB input); the browser converts it to mono 16 kHz PCM16. Clips are saved in the controller configuration and sent to supporting devices over their existing control connection. The preview plays in the browser. No recording, wake model, or media player configuration is changed.
+
+- **Wake:** custom clip replaces the built-in wake tone. Enable Wake sound in the Wake word section. Removing the clip restores the stock tone.
+- **Processing:** plays once, after speech ends, if the turn is still processing after the configurable delay (750 ms default). Pending/playing processing is cancelled when the reply begins or the turn ends.
+- **Completion:** a recognized request reached the end of the intent with no speech response or pipeline error. This is confirmation of the pipeline outcome, not verification of a physical device action.
+- **Error:** pipeline failures including cloud authentication errors; empty speech, duplicate wakes, and cancelled turns stay quiet.
+
+The last three cues are silent without an uploaded clip, and have independent enable switches. Custom volume is independent of the music volume; the stock wake tone retains its own level. Use short non-speech cues to avoid self-triggering. Old firmware ignores the new configuration and device-specific controls are disabled when it is connected. Remove a clip to clear it. Uploaded cues form part of config backups; use only sounds you wish to keep in the controller's configuration.

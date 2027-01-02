@@ -22,9 +22,10 @@ import (
 // if it lands on loud audio.
 
 type cueState struct {
-	mu  sync.Mutex
-	buf []float64 // remaining samples, S16 units
-	pos int
+	mu   sync.Mutex
+	buf  []float64 // remaining samples, S16 units
+	pos  int
+	name string // only named notification cues may be selectively cancelled
 
 	// scratch holds the summed period. The mixer may hand back the SHARED
 	// silencePeriod, which must never be written to.
@@ -37,10 +38,25 @@ type cueState struct {
 // what is happening RIGHT NOW, so two overlapping ones are never wanted and
 // the newer is always the true one.
 func (p *PcmSpeaker) PlayCue(samples []float64) {
+	p.PlayNamedCue("", samples)
+}
+
+// PlayNamedCue uses the same mixer, but allows a processing cue to be
+// cancelled without cutting a newer wake, completion, or volume cue.
+func (p *PcmSpeaker) PlayNamedCue(name string, samples []float64) {
 	p.cue.mu.Lock()
 	defer p.cue.mu.Unlock()
+	p.cue.name = name
 	p.cue.buf = samples
 	p.cue.pos = 0
+}
+
+func (p *PcmSpeaker) StopNamedCue(name string) {
+	p.cue.mu.Lock()
+	defer p.cue.mu.Unlock()
+	if name != "" && p.cue.name == name {
+		p.cue.name, p.cue.buf, p.cue.pos = "", nil, 0
+	}
 }
 
 // mixCue sums any in-flight cue into a copy of one period and returns it, or
@@ -81,7 +97,7 @@ func (p *PcmSpeaker) mixCue(out []byte) []byte {
 	p.cue.pos += n
 
 	if p.cue.pos >= len(p.cue.buf) {
-		p.cue.buf, p.cue.pos = nil, 0
+		p.cue.name, p.cue.buf, p.cue.pos = "", nil, 0
 	}
 	return buf
 }

@@ -682,6 +682,18 @@ func main() {
 	// the canceller. AEC/BLE read the merged post-Apply snapshot rather than
 	// the (partial) message so unmentioned fields keep their values.
 	controlClient.OnConfigApplied(func(msg config.ConfigMessage) {
+		if controlClient.HasFeature(client.FeatureNotificationCues) {
+			notificationCues.Set("wake", msg.NotificationWake)
+			notificationCues.Set("processing", msg.NotificationProcessing)
+			notificationCues.Set("completion", msg.NotificationCompletion)
+			notificationCues.Set("error", msg.NotificationError)
+			notificationCues.SetEnabled("processing", msg.NotificationProcessingEnabled)
+			notificationCues.SetEnabled("completion", msg.NotificationCompletionEnabled)
+			notificationCues.SetEnabled("error", msg.NotificationErrorEnabled)
+			notificationCues.SetVolume(msg.NotificationVolume)
+		} else {
+			notificationCues.Clear()
+		}
 		applyHardwareConfig(msg)
 		s.SetRemoteVolumeArc(config.Get().RemoteVolumeArcEnabled())
 		pcmSpeaker.SetResponseGainDB(config.Get().ResponseGainDB())
@@ -709,11 +721,18 @@ func main() {
 	// session; the controller sends it only once the wake has won
 	// arbitration. A session's wake sound plays on its listen_ack instead.
 	controlClient.OnPlayCue(func(name string) {
-		if name != "wake" {
+		switch name {
+		case "wake":
+			playWakeCue(pcmSpeaker)
+		case "processing", "completion", "error":
+			if samples, ok := notificationCues.Get(name); ok && len(samples) > 0 {
+				pcmSpeaker.PlayNamedCue(name, samples)
+			}
+		case "stop_processing":
+			pcmSpeaker.StopNamedCue("processing")
+		default:
 			log.Printf("[cue] unknown cue %q — ignored", name)
-			return
 		}
-		playWakeCue(pcmSpeaker)
 	})
 
 	// Identify (#860): the dashboard asks which Echo this is, and the device
@@ -1573,11 +1592,20 @@ var wakeCues = func() map[string][]float64 {
 	return m
 }()
 
-// playWakeCue plays the wake sound at its configured level, if it is on.
+var notificationCues cue.CustomBank
+
+// playWakeCue plays a custom sound if set, otherwise the stock tone.
+// Both paths obey the existing wake sound switch.
 // Anything unrecognised plays medium.
 func playWakeCue(spk *speaker.PcmSpeaker) {
 	on, level := config.Get().WakeSoundSetting()
 	if !on || spk == nil {
+		return
+	}
+	if samples, ok := notificationCues.Get("wake"); ok {
+		if len(samples) > 0 {
+			spk.PlayNamedCue("wake", samples)
+		}
 		return
 	}
 	c, ok := wakeCues[level]

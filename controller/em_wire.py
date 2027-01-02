@@ -132,7 +132,7 @@ BLE_ADVERTS_TYPE   = 0x06
 #
 # "wake_clip": this controller stores wake clips (em_wake_clip). An Echo set
 # to send them does so only when it sees this.
-CONTROLLER_FEATURES = ["ble_adverts_data", "listen_session", "output_chain",
+CONTROLLER_FEATURES = ["ble_adverts_data", "listen_session", "output_chain", "notification_cues",
                        "ble_connect", "opus_turns", "wake_clip"]
 BLE_GATT_TYPE      = em_ble_gatt.FRAME_BLE_GATT
 SPEAKER_FRAME_TYPE = 0x02
