@@ -1425,7 +1425,7 @@ func capabilities() []string {
 	// "wake_clip": this firmware can send the ~2 s of audio before each of its
 	// own wakes, when wakeClipUpload is on for this Echo (wakeclip.go). Whether
 	// it IS on is listen_state's wakeClips.
-	caps := []string{"speaker", "leds", "led_anim", "buttons", "wake_word_2",
+	caps := []string{"speaker", "leds", "led_anim", "led_direction_color", "buttons", "wake_word_2",
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",

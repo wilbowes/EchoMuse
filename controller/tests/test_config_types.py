@@ -26,6 +26,8 @@ UNLISTED = {
     "consoleTimeoutMin",    # pointer on the wire; validate_console_timeout
     "controllerEndpoints",  # fleet-only, validated by em_endpoints
     "ledScene", "ledListenColor", "ledThinkColor",  # em_scenes falls back
+    "ledDirectionColor", "ledResponseColor", "ledCompletionColor",
+    "ledErrorColor", "ledNoSpeechColor",  # em_scenes validates optional colours
     "meterAttack", "meterDecay", "meterFloor",       # em_scenes falls back
     "meterGamma", "meterRef", "meterCurve",
 }

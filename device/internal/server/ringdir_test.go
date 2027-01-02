@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/wilbowes/EchoMuse/pkg/board"
+	"github.com/wilbowes/EchoMuse/pkg/led"
 )
 
 // The three LEDs read off the clock face on C95 (2026-12-24).
@@ -78,5 +79,59 @@ func TestAVoiceOnTheHourLightsBothSides(t *testing.T) {
 				t.Errorf("%s, %v degrees: lit %v degrees either side", id, hour, at)
 			}
 		}
+	}
+}
+
+func TestDirectionColorPreservesGeometryAndLegacy(t *testing.T) {
+	var base [12]led.Led
+	for i := range base {
+		base[i] = led.Led{ID: i, R: 20, G: 50, B: 200}
+	}
+	lift := directionLift(0, 0)
+	color := [3]uint8{255, 150, 0}
+	frame := directionFrame(base, lift, &color)
+	if frame[0].R != 255 || frame[0].G != 150 || frame[0].B != 0 {
+		t.Fatalf("center = %+v", frame[0])
+	}
+	if frame[1].R != 114 || frame[1].G != 90 || frame[1].B != 120 || frame[11] != (led.Led{ID: 11, R: 114, G: 90, B: 120}) {
+		t.Fatalf("neighbor blend = %+v %+v", frame[1], frame[11])
+	}
+	if frame[3] != base[3] {
+		t.Fatalf("off-marker LED changed: %+v", frame[3])
+	}
+	legacy := directionFrame(base, lift, nil)
+	if legacy[0] != (led.Led{ID: 0, R: 170, G: 200, B: 255}) {
+		t.Fatalf("legacy center = %+v", legacy[0])
+	}
+}
+
+func TestDirectionColorFollowsListeningAnimation(t *testing.T) {
+	ring := &recordingRing{}
+	s := testServer(ring)
+	color := [3]uint8{255, 150, 0}
+	colors := make([][3]uint8, 12)
+	for i := range colors {
+		colors[i] = [3]uint8{20, 50, 200}
+	}
+	s.StartProvisional(AnimSpec{Pattern: "solid", Colors: colors, Listening: true, DirectionColor: &color})
+	s.baseLEDsMu.Lock()
+	got := s.directionColor
+	s.baseLEDsMu.Unlock()
+	if got == nil || *got != color {
+		t.Fatal("provisional listening lost its direction colour")
+	}
+	s.StartAnim(AnimSpec{Pattern: "solid", Colors: colors, Listening: true})
+	s.baseLEDsMu.Lock()
+	got = s.directionColor
+	s.baseLEDsMu.Unlock()
+	if got != nil {
+		t.Fatal("legacy listening inherited a previous custom direction colour")
+	}
+	s.StartAnim(AnimSpec{Pattern: "solid", Colors: colors, Listening: false, DirectionColor: &color})
+	s.baseLEDsMu.Lock()
+	got = s.directionColor
+	s.baseLEDsMu.Unlock()
+	if got != nil {
+		t.Fatal("non-listening animation retained a direction colour")
 	}
 }

@@ -303,6 +303,7 @@ def merge_device(row, boot: dict | None = None) -> dict:
             "ambient_light" in (getattr(live, "capabilities", []) or []) if live else False,
         "board": em_state.boards.get(device_id, ""),  # which mics to offer
         "sshCapable": "ssh" in (getattr(live, "capabilities", []) or []) if live else False,
+        "ledDirectionColorCapable": "led_direction_color" in (getattr(live, "capabilities", []) or []) if live else False,
         "wakeWord2Capable": "wake_word_2" in (getattr(live, "capabilities", []) or []) if live else False,
         # WiFi change state (survives the reconnect a change causes)
         "wifi":             wifi_state(device_id),

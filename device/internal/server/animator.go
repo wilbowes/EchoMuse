@@ -35,6 +35,9 @@ type AnimSpec struct {
 	// Listening marks solid frames as the listening ring so the
 	// beamformer direction overlay engages (same flag as set_leds).
 	Listening bool `json:"listening"`
+	// Optional RGB target for the listening direction marker. Nil keeps
+	// the historical highlight toward white.
+	DirectionColor *[3]uint8 `json:"directionColor,omitempty"`
 	// TTLSec auto-clears the ring if no newer spec arrives — protects
 	// against a controller that died mid-turn. 0 → no TTL.
 	TTLSec int `json:"ttlSec"`
@@ -161,12 +164,16 @@ func (s *Server) ClearProvisional() {
 // paintIfCurrent paints one frame of animation gen, or reports false if
 // something has replaced it.
 func (s *Server) paintIfCurrent(gen int, frame []led.Led, listening *bool) bool {
+	return s.paintIfCurrentWithDirection(gen, frame, listening, nil)
+}
+
+func (s *Server) paintIfCurrentWithDirection(gen int, frame []led.Led, listening *bool, direction *[3]uint8) bool {
 	s.anim.mu.Lock()
 	defer s.anim.mu.Unlock()
 	if gen != s.anim.gen {
 		return false
 	}
-	s.SetLEDs(frame, listening)
+	s.setLEDsWithDirection(frame, listening, direction)
 	return true
 }
 
@@ -187,7 +194,7 @@ func (s *Server) startAnim(spec AnimSpec, provisional bool) {
 	case "off":
 		s.paintIfCurrent(gen, blackFrame(), boolPtr(false))
 	case "solid":
-		s.paintIfCurrent(gen, paletteFrame(spec.Colors), boolPtr(spec.Listening))
+		s.paintIfCurrentWithDirection(gen, paletteFrame(spec.Colors), boolPtr(spec.Listening), spec.DirectionColor)
 		if spec.TTLSec > 0 {
 			go s.animExpiry(gen, time.Duration(spec.TTLSec)*time.Second)
 		}

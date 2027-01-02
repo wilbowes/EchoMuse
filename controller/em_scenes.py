@@ -1,17 +1,19 @@
 """
 LED ring scenes — palettes for the controller-rendered ring states.
 
-A scene decides what "listening" (solid ring) and "thinking" (spinner)
-look like. The controller renders every animation frame and the device
-just paints it, so scenes are entirely controller-side; device-local
-displays keep fixed colours on purpose — the mute ring stays red in every
-scene (it's a privacy indicator, not decoration) and the volume arc stays
-cyan.
+A scene defines the listening, thinking, and outcome animations sent to
+the device, which renders them locally. The custom scene can also select
+a beam-direction marker colour; other device-local displays keep fixed
+colours on purpose — the mute ring stays red in every scene (it is a
+privacy indicator, not decoration) and the volume arc stays cyan.
 
 Config keys (global or per-device, pushed live like any other config):
   ledScene        — "standard" | "airy" | "malevolent" | "pride" | "custom"
   ledListenColor  — "#RRGGBB", custom scene only
   ledThinkColor   — "#RRGGBB", custom scene only
+  ledDirectionColor, ledResponseColor, ledCompletionColor, ledErrorColor,
+  ledNoSpeechColor — optional "#RRGGBB" overrides in the custom scene;
+                    empty or invalid values retain the original scene colours
   ledFestive      — true: the idle ring is a slow, dim red/green chase
                     (FESTIVE_ANIM) instead of dark
 
@@ -19,6 +21,8 @@ resolve(config) returns everything em_controller's LED helpers need:
   listening   — ready-to-send list of 12 {id,r,g,b} dicts
   spin_frame  — fn(pos) -> list of 12 {id,r,g,b} dicts for spinner frame N
 """
+
+import re
 
 import em_turnclock
 
@@ -103,6 +107,13 @@ def _hex_to_rgb(value, default: tuple) -> tuple:
         return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
     except (ValueError, TypeError):
         return default
+
+
+def _optional_rgb(value) -> list[int] | None:
+    """Only a complete RGB hex value overrides the scene; black is valid."""
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return None
+    return [int(value[i:i + 2], 16) for i in (1, 3, 5)]
 
 
 def _leds(palette: list) -> list:
@@ -229,6 +240,16 @@ def resolve(config: dict) -> dict:
         "listening": True,
         "ttlSec":    em_turnclock.LISTENING_TTL,
     }
+    # A custom direction colour rides with the listening animation, including
+    # the provisional wake animation. Older firmware ignores this extra field.
+    direction = _optional_rgb(config.get("ledDirectionColor")) if name == "custom" else None
+    if direction is not None:
+        listening_anim["directionColor"] = direction
+
+    def override_palette(key, fallback):
+        rgb = _optional_rgb(config.get(key)) if name == "custom" else None
+        return [rgb] if rgb is not None else fallback
+
     # Playback: the ring throbs with the live speaker level (device-side
     # RMS at the ALSA write). Solid scenes throb the spinner head colour;
     # pride throbs the whole rainbow.
@@ -236,7 +257,7 @@ def resolve(config: dict) -> dict:
                      else [preset["spin_head"]])
     meter_anim = {
         "pattern": "meter",
-        "colors":  [list(c) for c in meter_palette],
+        "colors":  override_palette("ledResponseColor", [list(c) for c in meter_palette]),
         # Placeholder — the caller overrides this per playback with
         # meter_ttl(audio_seconds). A long TTS must never self-clear its own
         # ring mid-response, which a fixed TTL would eventually do.
@@ -260,12 +281,12 @@ def resolve(config: dict) -> dict:
         "meter_anim":     meter_anim,
         # One slow throb — "I was listening and heard nothing."
         "nospeech_anim":  {
-            "pattern": "pulse", "colors": outcome_colors,
+            "pattern": "pulse", "colors": override_palette("ledNoSpeechColor", outcome_colors),
             "periodMs": 900, "ttlSec": 1,
         },
         # Fast agitated blinks — "something went wrong."
         "error_anim":     {
-            "pattern": "pulse", "colors": outcome_colors,
+            "pattern": "pulse", "colors": override_palette("ledErrorColor", outcome_colors),
             "periodMs": 220, "ttlSec": 1,
         },
         # A steady hold — "heard you, nothing more to do."
@@ -318,7 +339,7 @@ def resolve(config: dict) -> dict:
         # and read as cut off. Scene colour, like the other turn-end cues
         # (Wil, 2026-10-24); a fixed green clashed with every other scene.
         "done_anim":      {
-            "pattern": "solid", "colors": outcome_colors,
+            "pattern": "solid", "colors": override_palette("ledCompletionColor", outcome_colors),
             "ttlSec": 1,
         },
     }

@@ -2655,6 +2655,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 wakeCueCapable={!device.connected || !!device.wakeCueCapable}
                 followUpTimeoutCapable={!device.connected || !!device.followUpTimeoutCapable}
                 wakeWord2Capable={!device.connected || !!device.wakeWord2Capable}
+                ledDirectionColorCapable={!device.connected || !!device.ledDirectionColorCapable}
                 volumeCueCapable={!device.connected || !!device.volumeCueCapable}
                 remoteVolumeArcCapable={!device.connected || !!device.remoteVolumeArcCapable}
                 responseLevelCapable={!device.connected || !!device.responseLevelCapable}
@@ -10172,7 +10173,7 @@ const CONFIG_SECTIONS = {
   "playback": ["eqBands", "eqLoudness", "duckDb", "responseLevel", "limiterEnabled", "limiterThreshold", "limiterRelease", "bassGuardEnabled", "bassGuardDb", "streamReply", "volumeButtonSound"],
   "wakeword": ["owwModel", "owwThreshold", "owwModel2", "owwThreshold2", "owwSpeexNs", "bargeInEnabled", "bargeInThreshold", "wakeArbitrationMs", "owwOnDevice", "wakeSound", "wakeSoundLevel", "followUpTimeoutS", "wakeClipCapture", "wakeClipMinScore", "wakeClipKeep"],
   "microphones": ["adcMicpga", "adcDigitalGain", "micGainDb", "beamformingEnabled", "beamAngle", "wakeMic", "aecEnabled", "aecDelayMs", "aecTailMs", "aecRefSource", "nsAsr", "saveUtterances"],
-  "ring": ["ledScene", "ledListenColor", "ledThinkColor", "ledFestive", "remoteVolumeArc", "meterAttack", "meterDecay", "meterFloor", "meterGamma", "meterRef", "meterCurve"],
+  "ring": ["ledScene", "ledListenColor", "ledThinkColor", "ledDirectionColor", "ledResponseColor", "ledCompletionColor", "ledErrorColor", "ledNoSpeechColor", "ledFestive", "remoteVolumeArc", "meterAttack", "meterDecay", "meterFloor", "meterGamma", "meterRef", "meterCurve"],
   "advanced": ["agcEnabled", "vadThreshold", "vadSpeechMs", "vadSilenceMs", "buttonSingleTapEvent", "buttonMultiTapMs", "consolePassword", "consoleTimeoutMin", "controllerEndpoints"],
   "bluetooth": ["bleProxyEnabled", "bleProxyConnections"],
   "sendspin": ["sendspinEnabled", "sendspinUnpaired"]
@@ -10409,6 +10410,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             hwEchoRef = false, hwRefCapable = true,
                             emosFleet = true, wakeCueCapable = true, followUpTimeoutCapable = true,
                             wakeWord2Capable = true,
+                            ledDirectionColorCapable = true,
                             volumeCueCapable = true,
                             remoteVolumeArcCapable = true,
                             responseLevelCapable = true,
@@ -11099,6 +11101,27 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                   <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>spinner while processing</div>
                 </div>
               </div>
+              {[
+                ['ledDirectionColor', 'Beam direction', ledDirectionColorCapable ? 'direction marker while listening; unset brightens toward white' : 'needs newer firmware on this Echo', '#ffffff', !ledDirectionColorCapable],
+                ['ledResponseColor', 'Responding', 'audio-level ring during spoken replies', config.ledThinkColor ?? '#00c800', false],
+                ['ledCompletionColor', 'Completion', 'steady cue when a turn completes silently', config.ledThinkColor ?? '#00c800', false],
+                ['ledErrorColor', 'Error', 'fast pulse on a voice pipeline failure', config.ledThinkColor ?? '#00c800', false],
+                ['ledNoSpeechColor', 'No speech', 'slow pulse when no speech was detected', config.ledThinkColor ?? '#00c800', false],
+              ].map(([key, label, help, fallback, unsupported]) => {
+                const hasOverride = /^#[0-9a-f]{6}$/i.test(config[key] || '');
+                return <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', marginBottom: 'var(--space-5)' }}>
+                  <input type="color" aria-label={label + ' color'} value={hasOverride ? config[key] : fallback}
+                    disabled={disabled || unsupported} onChange={e => set(key, e.target.value)}
+                    style={{ width: 36, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'none', cursor: 'pointer' }}/>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontFamily: "var(--font-sans)", fontSize: 'var(--fs-base)', fontWeight: 600 }}>{label}</div>
+                    <div style={{ fontFamily: mono, fontSize: 'var(--fs-xs)', color: 'var(--muted)' }}>{help}</div>
+                  </div>
+                  {hasOverride
+                    ? <Pill small disabled={disabled || unsupported} onClick={() => set(key, '')}>Use default</Pill>
+                    : <Pill small disabled={disabled || unsupported} onClick={() => set(key, fallback)}>Customize</Pill>}
+                </div>;
+              })}
             </div>
           )}
         </div>

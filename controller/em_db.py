@@ -308,6 +308,11 @@ DEFAULT_DEVICE_CONFIG = {
     "ledScene":         "standard",
     "ledListenColor":   "#00b400",
     "ledThinkColor":    "#00c800",
+    "ledDirectionColor": "",  # empty inherits the selected scene
+    "ledResponseColor": "",  # empty inherits the selected scene
+    "ledCompletionColor": "",  # empty inherits the selected scene
+    "ledErrorColor": "",  # empty inherits the selected scene
+    "ledNoSpeechColor": "",  # empty inherits the selected scene
     "ledFestive":       False,
     # Opt-in accessibility feedback for volume changes made from HA, the
     # dashboard, automations, or another remote source. Physical buttons show

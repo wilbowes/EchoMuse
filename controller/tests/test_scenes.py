@@ -203,3 +203,39 @@ def test_the_listening_ring_outlasts_the_open_microphone():
     for name in ("standard", "airy", "malevolent", "pride", "custom"):
         ttl = em_scenes.resolve({"ledScene": name})["listening_anim"]["ttlSec"]
         assert ttl > longest, name
+
+def test_optional_event_colours_are_independent():
+    cfg = {"ledScene": "custom", "ledListenColor": "#2050ff",
+           "ledThinkColor": "#a000ff", "ledDirectionColor": "#ff9500",
+           "ledResponseColor": "#00cc60", "ledCompletionColor": "#00ff00",
+           "ledErrorColor": "#ff007f", "ledNoSpeechColor": "#123456"}
+    scene = em_scenes.resolve(cfg)
+    assert scene["listening_anim"]["directionColor"] == [255, 149, 0]
+    assert scene["meter_anim"]["colors"] == [[0, 204, 96]]
+    assert scene["done_anim"]["colors"] == [[0, 255, 0]]
+    assert scene["error_anim"]["colors"] == [[255, 0, 127]]
+    assert scene["nospeech_anim"]["colors"] == [[18, 52, 86]]
+    assert scene["spin_anim"]["colors"][0] == [160, 0, 255]
+    original = em_scenes.resolve({"ledScene": "custom", "ledListenColor": "#2050ff",
+                                  "ledThinkColor": "#a000ff"})
+    for key in ("no_ha_anim", "ack_anim", "spin_anim"):
+        assert scene[key] == original[key]
+
+
+def test_optional_colours_default_and_reset_and_invalid():
+    for scene_name in ("standard", "airy", "malevolent", "pride", "custom"):
+        old = em_scenes.resolve({"ledScene": scene_name})
+        assert "directionColor" not in old["listening_anim"]
+        for val in ("", None, "#-11234", "#12345", True):
+            cfg = {"ledScene": scene_name,
+                   "ledDirectionColor": val, "ledResponseColor": val,
+                   "ledCompletionColor": val, "ledErrorColor": val, "ledNoSpeechColor": val}
+            new = em_scenes.resolve(cfg)
+            for key in ("listening_anim", "meter_anim", "done_anim", "error_anim", "nospeech_anim"):
+                assert new[key] == old[key]
+        if scene_name != "custom":
+            new = em_scenes.resolve({"ledScene": scene_name, "ledDirectionColor": "#123456",
+                                     "ledResponseColor": "#123456"})
+            assert new["listening_anim"] == old["listening_anim"]
+            assert new["meter_anim"] == old["meter_anim"]
+    assert em_scenes.resolve({"ledScene": "custom", "ledResponseColor": "#000000"})["meter_anim"]["colors"] == [[0, 0, 0]]
