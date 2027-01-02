@@ -25,7 +25,9 @@ import (
 	"github.com/wilbowes/EchoMuse/internal/clock"
 	"github.com/wilbowes/EchoMuse/internal/config"
 	"github.com/wilbowes/EchoMuse/internal/discovery"
+	"github.com/wilbowes/EchoMuse/internal/listen"
 	"github.com/wilbowes/EchoMuse/internal/platform"
+	"github.com/wilbowes/EchoMuse/internal/relay"
 	"github.com/wilbowes/EchoMuse/pkg/board"
 	"github.com/wilbowes/EchoMuse/pkg/buttons"
 	"github.com/wilbowes/EchoMuse/pkg/led"
@@ -157,7 +159,8 @@ type ControlClient struct {
 	listenCallback        ListenCallback
 
 	conn    *websocket.Conn
-	connTLS bool // conn is over wss; guarded by connMu
+	connTLS bool         // conn is over wss; guarded by connMu
+	lastRx  atomic.Int64 // UnixNano of the last thing heard on /control
 	connMu  sync.Mutex
 
 	// features is what the CONTROLLER announced on the ack. Guarded by its
@@ -173,8 +176,15 @@ type ControlClient struct {
 	// controller on the same plane. lastServer keeps the discovered
 	// controller info (incl. TLS port) for the mDNS-skipping fast path.
 	serverBaseURL string
-	lastServer    *discovery.ServerInfo
-	serverAddrMu  sync.RWMutex
+	// registeredWith is the server of the last connect that registered.
+	registeredWith *discovery.ServerInfo
+	lastServer     *discovery.ServerInfo
+	// Run's goroutine only. savedFailed: the saved home answered but did not
+	// take us, so the next round leaves it out. wasAway: the last connection
+	// was through the relay.
+	savedFailed  bool
+	wasAway      bool
+	serverAddrMu sync.RWMutex
 
 	// shellCancel cancels a running shell session when shell_close is received.
 	shellCancel context.CancelFunc
@@ -182,6 +192,7 @@ type ControlClient struct {
 	// shellsLive counts running shell sessions — the dashboard console and
 	// the controller's programmatic ones (OTA, asset pushes) alike.
 	shellsLive atomic.Int32
+	wentHome   atomic.Int64 // UnixNano of the last time we left the relay for home
 
 	// pair is the pairing window opened by a held action button (pairing.go).
 	pair *pairState
@@ -313,7 +324,7 @@ const (
 //
 // Applied per attempt, not per pass, so the wall-clock time to tour the
 // whole list scales with how many endpoints are configured — a pass at the
-// 60s tier costs roughly (len(endpoints)+1)*60s, not a flat 60s. Chosen
+// 20s tier costs roughly (len(endpoints)+1)*20s, not a flat 20s. Chosen
 // deliberately over a per-pass wait: it keeps individual dials evenly
 // spaced regardless of backoff tier, and a static list is expected to stay
 // short (the design's own examples show two or three entries), where the
@@ -323,8 +334,7 @@ var staticBackoff = []time.Duration{
 	5 * time.Second,
 	5 * time.Second,
 	10 * time.Second,
-	20 * time.Second,
-	60 * time.Second,
+	20 * time.Second, // held here: at 60 s a returning controller waited 93 s more (D132)
 }
 
 func staticRetryDelay(passNum int) time.Duration {
@@ -439,6 +449,7 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 
 		var err error
 		var healthy bool
+		home := server
 		if server != nil {
 			dataCtx, cancelData := context.WithCancel(ctx)
 			go func() {
@@ -456,6 +467,27 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 			// than special-casing "nothing to try." healthy stays false: no
 			// connection was even attempted.
 			err = dialErr
+		}
+
+		// Home did not answer this round, so try the relay once before the
+		// next one. Home is always first, and a controller that answered but
+		// refused or held this Echo is not gone round.
+		// One with another certificate is not home, whatever address it has.
+		if err != nil && !healthy && (!errors.Is(err, errRefused) || errors.Is(err, errNotOurs)) && err != errPending &&
+			ctx.Err() == nil && !c.Pairing() && !c.reached(home) && relayReady() &&
+			(c.wasAway || !c.homeAnswers(false)) { // a controller back from a restart is home
+			log.Printf("[relay] home not found (%v) — trying the relay", err)
+			relayCtx, cancelRelay := context.WithCancel(ctx)
+			go data.Run(relayCtx)
+			homeErr := err
+			healthy, err = c.connect(ctx, viaRelay, data)
+			cancelRelay()
+			c.wasAway = c.reached(viaRelay)
+			if !c.wasAway {
+				// What the ring says is about home, never about the relay.
+				log.Printf("[relay] not connected: %v", err)
+				err = homeErr
+			}
 		}
 
 		wasHeld := held
@@ -548,8 +580,151 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 	}
 }
 
-// Seams for the discovery tests.
+// errNotOurs is a TLS answer from something without our controller's
+// certificate: a hotel network answering for home's address, or a controller
+// whose CA was replaced.
+var errNotOurs = errors.New("not our controller's certificate")
+
+// viaRelay stands for the relay where connect takes a controller.
+var viaRelay = &discovery.ServerInfo{Host: "relay", Addr: "relay"}
+
+// reached reports whether the last connect to server registered with it, so a
+// connection that dropped young is retried at home first.
+func (c *ControlClient) reached(server *discovery.ServerInfo) bool {
+	c.serverAddrMu.RLock()
+	defer c.serverAddrMu.RUnlock()
+	return server != nil && c.registeredWith == server
+}
+
+// trialMark is there while new firmware is on trial: written by the controller
+// as it switches slots, removed by it once this Echo is back (start_server.sh).
+// A var for the tests.
+var trialMark = "/data/local/etc/echomuse/firmware.trial"
+
+func firmwareOnTrial() bool {
+	_, err := os.Stat(trialMark)
+	return err == nil
+}
+
+// homeCheckEvery is how often an Echo on the relay looks for home. A var for
+// the tests.
+var homeCheckEvery = 3 * time.Minute
+
+// watchForHome ends a relay connection once home answers again, so an Echo
+// that never left, and went round only because its controller restarted, does
+// not stay on it. Home has to prove itself with our controller's certificate,
+// and nobody may be using the Echo. The redial tries home first.
+func (c *ControlClient) watchForHome(done <-chan struct{}, data *DataClient, conn *websocket.Conn) {
+	// Back here soon after leaving means home answered and did not take us.
+	every := homeCheckEvery
+	if time.Since(time.Unix(0, c.wentHome.Load())) < 5*homeCheckEvery {
+		every *= 10
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	idle := func() bool { return data.Quiet() && !c.ShellActive() } // an update runs over a shell
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if idle() && c.homeAnswers(true) && idle() {
+				c.wentHome.Store(time.Now().UnixNano())
+				log.Printf("[relay] home answers — going back")
+				conn.Close()
+				return
+			}
+		}
+	}
+}
+
+// homeAnswers reports whether our controller answers, with its certificate, at
+// an address we know. With browse, mDNS is asked too when none of them does:
+// home's address can change while we are away.
+func (c *ControlClient) homeAnswers(browse bool) bool {
+	creds := loadLinkCreds()
+	if creds.tlsConf == nil {
+		return false
+	}
+	isHome := func(s *discovery.ServerInfo) bool {
+		if s == nil || s.TLSPort == 0 {
+			return false
+		}
+		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: creds.tlsConf}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(s.TLSPort)))
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}
+	var at []*discovery.ServerInfo
+	if static, err := discovery.ConfiguredEndpoints(); err == nil && static != nil {
+		at = append(at, static.Endpoints...)
+	}
+	last, saved := c.lastKnownServer(), discovery.LoadHome(homePath)
+	if last != nil {
+		at = append(at, last)
+	}
+	if saved != nil && (last == nil || *saved != *last) {
+		at = append(at, saved)
+	}
+	for _, s := range at {
+		if isHome(s) {
+			return true
+		}
+	}
+	if !browse {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s, err := browseOnce(ctx)
+	return err == nil && isHome(s)
+}
+
+// onRelayConfig stores or removes the relay settings and answers with this
+// Echo's public key. Only over the pinned-CA link.
+func (c *ControlClient) onRelayConfig(raw json.RawMessage) {
+	c.connMu.Lock()
+	secure := c.connTLS
+	c.connMu.Unlock()
+	if !secure {
+		log.Printf("[relay] settings ignored: this link is not TLS")
+		return
+	}
+	var msg struct {
+		Enabled bool `json:"enabled"`
+		relay.Config
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return
+	}
+	if !msg.Enabled {
+		if err := relay.Save(relay.ConfigPath, nil); err != nil {
+			log.Printf("[relay] could not switch off: %v", err)
+		}
+		return
+	}
+	key, err := relay.PublicKey(relay.KeyPath)
+	if err == nil {
+		err = relay.Save(relay.ConfigPath, &msg.Config)
+	}
+	if err != nil {
+		log.Printf("[relay] could not store settings: %v", err)
+		return
+	}
+	if err := c.writeJSON(map[string]string{"type": "relay_key", "key": key}); err != nil {
+		log.Printf("[relay] could not send our key: %v", err)
+	}
+}
+
+// Seams for the tests. homePath keeps the controller this Echo last registered
+// with over TLS, so a restart at home does not depend on one mDNS round.
 var (
+	homePath   = discovery.HomePath
 	browseOnce = discovery.FindServerOnce
 	reachable  = probeTCP
 )
@@ -572,6 +747,16 @@ var (
 // connect() re-decides ws vs wss every dial.
 func (c *ControlClient) findController(ctx context.Context) (*discovery.ServerInfo, error) {
 	server := c.lastKnownServer()
+	saved := false
+	// Only with a CA, which proves whoever answers there, and never while
+	// pairing, which may be with another controller.
+	if server == nil && loadLinkCreds().tlsConf != nil && !c.Pairing() {
+		if c.savedFailed {
+			c.savedFailed = false
+		} else if server = discovery.LoadHome(homePath); server != nil {
+			saved = true
+		}
+	}
 	if server != nil && server.TLSPort == 0 && loadLinkCreds().tlsConf != nil {
 		// CA installed but the cached endpoint predates the controller's TLS
 		// listener (e.g. controller upgraded, or an approval just installed
@@ -585,7 +770,14 @@ func (c *ControlClient) findController(ctx context.Context) (*discovery.ServerIn
 	}
 	if server != nil && reachable(server.Addr, 3*time.Second) {
 		log.Printf("[control] Last-known controller %s reachable — skipping mDNS", server.Addr)
+		c.savedFailed = saved // until it registers
 		return server, nil
+	}
+	if c.wasAway && time.Since(time.Unix(0, c.wentHome.Load())) > time.Minute && relayReady() {
+		// Still away, most likely: back to the relay without a browse. One that
+		// fails clears wasAway, and watchForHome browses once connected. Having
+		// just left because home answered, browse: its address may be new.
+		return nil, fmt.Errorf("home's last address does not answer")
 	}
 	found, err := browseOnce(ctx)
 	if err != nil || found == nil {
@@ -609,6 +801,9 @@ const staticHealthyDuration = 30 * time.Second
 // only at the read loop's exit, the one place a healthy connection can
 // still end up back here.
 func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInfo, data *DataClient) (bool, error) {
+	c.serverAddrMu.Lock()
+	c.registeredWith = nil // about this dial only, or a later failure reads as home
+	c.serverAddrMu.Unlock()
 	var connectedAt time.Time
 
 	// Credentials are re-read on every dial: an approval installs them
@@ -617,6 +812,10 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	creds := loadLinkCreds()
 	pairing := c.Pairing()
 	plan := dialPlan(creds.holdsCA(), creds.tlsPortFor(server.TLSPort), pairing)
+	if server == viaRelay {
+		// Only ever TLS, and never to pair: a plain dial must not leave home.
+		pairing, plan = false, []dialAttempt{{tls: true}}
+	}
 	if len(plan) == 0 {
 		// A CA and no wss to dial: plain would be a downgrade (pairing.go).
 		// Say which cause, as this line is what a support bundle shows.
@@ -635,8 +834,14 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		if a.tls {
 			baseURL = "wss://" + net.JoinHostPort(server.Host, strconv.Itoa(server.TLSPort))
 		}
+		if server == viaRelay {
+			baseURL = relay.BaseURL
+		}
 		log.Printf("[control] Connecting to %s", baseURL)
-		dialer := creds.dialer()
+		dialer, derr := creds.dialerFor(baseURL)
+		if derr != nil {
+			return false, derr
+		}
 		conn, _, err = dialer.DialContext(ctx, baseURL+"/control", creds.headerFor(baseURL))
 		if err == nil {
 			attempt = a
@@ -648,7 +853,7 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	}
 	if err != nil {
 		if refusedByTLS(err) {
-			return false, fmt.Errorf("%w: %v", errRefused, err)
+			return false, fmt.Errorf("%w: %w: %v", errRefused, errNotOurs, err)
 		}
 		return false, err
 	}
@@ -658,7 +863,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	// server for the reconnect fast path.
 	c.serverAddrMu.Lock()
 	c.serverBaseURL = baseURL
-	c.lastServer = server
+	if server != viaRelay { // home is what the next search should start from
+		c.lastServer = server
+	}
 	c.serverAddrMu.Unlock()
 
 	reg := map[string]interface{}{
@@ -725,6 +932,11 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	if r := platform.BootReason(""); r != "" {
 		reg["boot_reason"] = r
 	}
+	// This firmware is on trial (start_server.sh): the controller has to say
+	// it is reachable or the old slot comes back. Older controllers ignore it.
+	if firmwareOnTrial() {
+		reg["firmware_trial"] = true
+	}
 	if e := platform.ReadEmmc(""); e != nil {
 		reg["emmc"] = e
 	}
@@ -783,7 +995,18 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	}
 
 	log.Printf("[control] Registered as %s (version %s)", c.deviceID, Version)
+	c.serverAddrMu.Lock()
+	c.registeredWith = server
+	c.serverAddrMu.Unlock()
 	c.pair.linked(attempt.tls)
+	if server != viaRelay {
+		c.savedFailed, c.wasAway = false, false
+		if attempt.tls && server.TLSPort != 0 {
+			if err := discovery.SaveHome(homePath, server); err != nil {
+				log.Printf("[control] could not keep the controller's address: %v", err)
+			}
+		}
+	}
 
 	// Handshake complete — now safe to publish conn for concurrent use.
 	// done is closed when this connection exits, stopping the pong ticker.
@@ -813,7 +1036,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	// Both error paths close the conn: a returning ticker goroutine that left
 	// the conn open left the read loop wedged forever on a dead TCP path.
 	conn.SetReadDeadline(time.Now().Add(wsPongWait))
+	c.lastRx.Store(time.Now().UnixNano())
 	conn.SetPongHandler(func(string) error {
+		c.lastRx.Store(time.Now().UnixNano())
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 		return nil
 	})
@@ -840,11 +1065,16 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 		}
 	}()
 
+	if server == viaRelay {
+		go c.watchForHome(done, data, conn)
+	}
+
 	for {
 		var raw json.RawMessage
 		if err := conn.ReadJSON(&raw); err != nil {
 			return time.Since(connectedAt) >= staticHealthyDuration, err
 		}
+		c.lastRx.Store(time.Now().UnixNano())
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 
 		var peek struct {
@@ -981,6 +1211,9 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 					log.Printf("[control] config report: %v", err)
 				}
 			}
+
+		case "relay_config":
+			c.onRelayConfig(raw)
 
 		case "shell_open":
 			// Controller is requesting a shell session.
@@ -1191,8 +1424,11 @@ func (c *ControlClient) runShellSession(ctx context.Context, baseURL string, pty
 	log.Printf("[shell] Connecting to controller: %s", shellURL)
 
 	creds := loadLinkCreds()
-	dialer := creds.dialer()
-	conn, _, err := dialer.DialContext(ctx, shellURL, creds.headerFor(baseURL))
+	dialer, err := creds.dialerFor(baseURL)
+	var conn *websocket.Conn
+	if err == nil {
+		conn, _, err = dialer.DialContext(ctx, shellURL, creds.headerFor(baseURL))
+	}
 	if err != nil {
 		log.Printf("[shell] Failed to connect to controller: %v", err)
 		if master != nil {
@@ -1422,6 +1658,9 @@ func capabilities() []string {
 	// oww_wake (#112). Without it the dashboard offers no second word (unless
 	// the controller scores the wake word) and says the firmware needs updating.
 	//
+	// "voice_opus": this firmware decodes voice replies sent as Opus packets
+	// (frameTypeVoiceOpus). Without it the controller sends them raw.
+	//
 	// "wake_clip": this firmware can send the ~2 s of audio before each of its
 	// own wakes, when wakeClipUpload is on for this Echo (wakeclip.go). Whether
 	// it IS on is listen_state's wakeClips.
@@ -1429,7 +1668,7 @@ func capabilities() []string {
 		"oww_shadow", "oww_trigger", "button_hold", "audio_mix",
 		"aec_hw_ref", "oww_local_only", "output_chain", "wake_cue", "volume_cue", "remote_volume_arc",
 		"response_level", "wake_mic", "pairing", "no_speech_timeout_s",
-		"wake_word_off", "sendspin", "identify_ring", "playback_start", "wake_clip", "ble_connect"}
+		"wake_word_off", "sendspin", "identify_ring", "playback_start", "wake_clip", "voice_opus", "music_opus", "relay", "ble_connect"}
 	if MicUnavailable() == "" {
 		caps = append(caps, "mic")
 	}
@@ -1673,8 +1912,33 @@ func (c *ControlClient) SendListenState(state, reason string, wakeClips bool) er
 	return c.writeJSON(msg)
 }
 
+// linkProbeWait is how long a suspect link has to answer a ping.
+const linkProbeWait = 5 * time.Second
+
+// probeLink asks a link that has just gone quiet to prove it is alive, and
+// lets the read loop fail if it does not. Without it a link that dies with no
+// close looks normal for up to wsPongWait: the Echo hears its wake word,
+// gives up after 3 s and says nothing (D131). It asks first, since a
+// controller that merely stalled is a healthy link. Any answer puts the
+// ordinary deadline back.
+func (c *ControlClient) probeLink() {
+	c.connMu.Lock()
+	conn := c.conn
+	c.connMu.Unlock()
+	if conn == nil {
+		return
+	}
+	log.Printf("[control] wake not answered and nothing heard since — checking the link")
+	conn.SetReadDeadline(time.Now().Add(linkProbeWait))
+	_ = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(linkProbeWait))
+}
+
 // SendListenEnd reports a session the device closed without being told to.
 func (c *ControlClient) SendListenEnd(session uint32, reason string) {
+	if reason == string(listen.ReasonAckTimeout) &&
+		time.Since(time.Unix(0, c.lastRx.Load())) >= listen.DefaultAckTimeout {
+		c.probeLink()
+	}
 	_ = c.writeJSON(map[string]interface{}{
 		"type":    "listen_end",
 		"session": session,

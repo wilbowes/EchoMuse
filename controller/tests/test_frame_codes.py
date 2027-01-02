@@ -31,7 +31,7 @@ UPSTREAM = {
 }
 # Sent to the Echo only, where the numbers are a separate set.
 DOWNSTREAM = {"frameTypeSpeaker", "frameTypeEOS", "frameTypeMusic",
-              "frameTypeMusicEOS"}
+              "frameTypeMusicEOS", "frameTypeVoiceOpus", "frameTypeMusicOpus"}
 
 
 def _firmware():

@@ -16,6 +16,7 @@ import em_console_pw
 import em_esphome
 import em_leds
 import em_oww_metadata
+import em_link_gate
 import em_oww_sync
 import em_scenes
 import em_shadow
@@ -121,6 +122,9 @@ async def apply_live_config(device_id: str, live, effective: dict) -> None:
             # carry into the new one.
             live.wake_capture.reset()
         live.oww_on_device = new_oww_on_device
+        # docs/relay-security.md rule 13. The gate refuses its redial.
+        if effective["owwOnDevice"] != "on" and em_link_gate.is_relayed(live.control_ws):
+            em_link_gate.cut_relayed(live.device_id)
     if "eqBands" in effective:
         live.eq_bands = effective["eqBands"]
     if "eqLoudness" in effective:

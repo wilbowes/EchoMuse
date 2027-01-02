@@ -73,6 +73,8 @@ def test_an_update_lands_in_the_slot_the_echo_is_not_running(scenario, tmp_path)
             assert not (bin_dir / "server_b.part").exists()
             await wait_for(lambda: _ota_log(ctl, echo.device_id, "Update confirmed"), 15,
                            "the controller to record the update as confirmed")
+            assert not (root / "data/local/etc/echomuse/firmware.trial").exists(), \
+                "left on trial, the Echo would go back to its old firmware"
         finally:
             await echo.close()
 

@@ -2670,6 +2670,7 @@ function Detail({ device, token, onClose, onApprove, isAdmin, globalConfig, onDe
                 blePanel={device.connected && device.bleConnectCapable
                   ? <BleProxyKey deviceId={device.device_id} status={device.bleProxy} isAdmin={isAdmin}/>
                   : null}
+                relayPanel={<RelaySwitch device={device} isAdmin={isAdmin}/>}
                 wakeClipPanel={<WakeClipSwitch deviceId={device.device_id}
                   capable={!device.connected || !!device.wakeClipCapable}
                   on={!!(device.config || {}).wakeClipUpload} isAdmin={isAdmin}/>}
@@ -10416,7 +10417,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                             wakeMicCapable = true, board = '', wakeClipPanel = null,
                             sendspinCapable = true, sendspinPanel = null,
                             bleConnectCapable = true, blePanel = null,
-                            sshPanel = null, overrides = null,
+                            sshPanel = null, relayPanel = null, overrides = null,
                             androidBluetooth = true }) {
   // androidBluetooth defaults TRUE: the warning it shows is about something
   // that cannot be undone, so only an Echo known to run emOS goes without it.
@@ -11149,6 +11150,8 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
         desc="Settings for requests you start with the button. Two things here are wider: the action button setting decides whether a tap starts a request at all, and the USB console, SSH and controller address are not about requests. Nothing here changes requests that start with the wake word."
         scope={scopeEl('advanced')} dim={secStyle('advanced')}
         after={<>
+          {relayPanel && subHeader('Away from home')}
+          {relayPanel}
           {subHeader('SSH')}
           {/* Per Echo, never fleet: the fleet view says where it lives. */}
           {sshPanel || <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-sm)', color: 'var(--muted)' }}>
@@ -11590,6 +11593,142 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
+// RelaySetup: the owner's own relay, which joins an Echo away from home to
+// this controller (docs/relay-security.md). The access code is shown once,
+// when it is made, and never read back.
+const RELAY_DEPLOY_URL = 'https://cloud.digitalocean.com/apps/new?repo=https://github.com/wilbowes/EchoMuse/tree/main';
+
+function RelaySetup() {
+  const [st, setSt] = useState(null);
+  const [code, setCode] = useState('');
+  const [host, setHost] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  // Set up is shown when there is no relay, and otherwise only on request: a
+  // relay that drops for a minute must not invite its owner to replace the code.
+  const [again, setAgain] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    const load = () => API.get('/api/relay')
+      .then(r => { if (live) { setSt(r); } })
+      .catch(e => { if (live) setError(e.error || 'Could not load'); });
+    load();
+    const t = setInterval(load, 5000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+
+  const run = async (what, fn) => {
+    setBusy(what); setError('');
+    try { await fn(); } catch (e) { setError(e.error || 'That did not work'); }
+    setBusy('');
+  };
+  const makeCode = () => run('code', async () => {
+    const r = await API.post('/api/relay/code', {});
+    setCode(r.code); setSt(await API.get('/api/relay'));
+  });
+  const connect = () => run('connect', async () => {
+    const r = await API.post('/api/relay', { host });
+    setSt(r); setAgain(true); if (r.connected) { setHost(''); setCode(''); setAgain(false); }
+  });
+  const remove = () => run('remove', async () => {
+    setSt(await API.del('/api/relay')); setCode(''); setHost(''); setAgain(false);
+  });
+
+  const mono = { fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', color: 'var(--text2)', lineHeight: 1.6 };
+  const small = { ...mono, fontSize: 'var(--fs-sm)', color: 'var(--muted)' };
+  const input = { ...mono, width: '100%', boxSizing: 'border-box', color: 'var(--text)', border: '1px solid var(--field-line)' };
+  return (
+    <div className="em-panel em-panel--stacked">
+      <div className="em-label" style={{ marginBottom: 'var(--space-7)' }}>Away from home</div>
+      <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
+        <div style={small}>
+          Your own relay lets an Echo on another network reach this controller. It sees
+          network addresses, times and how much is sent. It cannot hear anything.
+        </div>
+        {st && st.host && (
+          <>
+            <div style={mono}>{st.host}</div>
+            <div style={{ ...mono, color: st.connected ? 'var(--ok)' : 'var(--warn)' }}>
+              {st.connected ? `Connected${st.version ? ` · version ${st.version}` : ''}` : (st.error || 'Connecting…')}
+            </div>
+          </>
+        )}
+        {st && st.connected && st.outdated && (
+          <div style={{ ...mono, color: 'var(--warn)' }}>
+            Your relay is out of date. It faces the internet, so update it: at DigitalOcean,
+            open the app and select Force rebuild and deploy.
+          </div>
+        )}
+        {st && (!st.host || (again && !st.connected)) && (
+          <>
+            <div style={mono}>1. Make an access code. It keeps strangers off your relay.</div>
+            {code
+              ? <>
+                  <input readOnly aria-label="Access code" value={code} className="em-inset" style={input}
+                    onFocus={e => e.target.select()}/>
+                  <div style={small}>Copy it now. It is not shown again.</div>
+                </>
+              : <div><Pill small disabled={!!busy} onClick={makeCode}>
+                  {st.codeSet ? 'Make a new code' : 'Make a code'}</Pill></div>}
+            <div style={mono}>
+              2. <a href={RELAY_DEPLOY_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>Deploy to DigitalOcean</a> and
+              paste the code in as RELAY_ACCESS_CODE. DigitalOcean charges you for it.
+            </div>
+            <div style={mono}>3. Paste the address it gives you.</div>
+            <input type="text" autoComplete="off" spellCheck="false" aria-label="Relay address"
+              placeholder="echomuse-relay-xxxxx.ondigitalocean.app" value={host}
+              onChange={e => setHost(e.target.value)} className="em-inset" style={input}/>
+            <div><Pill small accent disabled={!!busy || !host.trim() || !st.codeSet} onClick={connect}>
+              {busy === 'connect' ? 'Connecting…' : 'Connect'}</Pill></div>
+          </>
+        )}
+        {st && st.host && (
+          <>
+            <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap' }}>
+              {!st.connected && !again && <Pill small onClick={() => setAgain(true)}>Set it up again</Pill>}
+              <Pill small disabled={!!busy} onClick={remove}>Stop using this relay</Pill>
+            </div>
+            <div style={small}>
+              Echoes that are away will be cut off until they are home. To stop the charge,
+              delete the app at DigitalOcean too.
+            </div>
+          </>
+        )}
+        {error && <div style={{ ...mono, color: 'var(--error)' }}>{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+// RelaySwitch: whether ONE Echo may connect from away. Saved at once; the
+// controller refuses with the reason (em_relay_service.set_enabled).
+function RelaySwitch({ device, isAdmin }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [on, setOn] = useState(!!device.relayEnabled);
+  useEffect(() => { setOn(!!device.relayEnabled); }, [device.relayEnabled]);
+  const change = async v => {
+    setBusy(true); setError('');
+    try {
+      await API.post(`/api/devices/${device.device_id}/relay`, { enabled: v });
+      setOn(v);
+    } catch (e) { setError(e.error || 'Could not save'); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', color: 'var(--text2)', display: 'grid', gap: 'var(--space-3)' }}>
+      <Toggle label="Use away from home" value={on} onChange={change}
+        disabled={!isAdmin || busy || (!on && !device.relayCapable)}
+        sub={!on && device.connected && !device.relayCapable
+          ? 'needs newer firmware'
+          : 'lets this Echo connect through your relay when it is not at home. At home it makes no difference. Saves at once'}/>
+      {device.relayed && <div>Connected from away now</div>}
+      {error && <div style={{ color: 'var(--error)' }}>{error}</div>}
+    </div>
+  );
+}
+
 function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, isAdmin,
                         emosFleet = true, devices = [] }) {
   const overrides = fleetOverrides(devices);
@@ -11858,6 +11997,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                         sub="How long a dashboard sign-in lasts. Existing sessions keep the expiry they were issued with."
                         onChange={v => setSysVal('session_expiry_days', v)}/>
                     </div>
+
+                    <RelaySetup/>
 
                     <div className="em-panel em-panel--stacked">
                       <div className="em-label" style={{ marginBottom:'var(--space-7)' }}>Release source</div>

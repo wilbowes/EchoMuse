@@ -844,7 +844,12 @@ func toStereo(data []byte) []byte {
 // consumed a slot (rate-limiting to playback speed), or returns an error if
 // that loop has died — preventing an infinite block on a dead consumer.
 func (p *PcmSpeaker) PumpPeriod(data []byte) error {
-	_, err := p.voice.pump(toStereo(data), len(data))
+	return p.PumpDecoded(data, len(data))
+}
+
+// PumpDecoded is PumpPeriod for a period decoded from wireBytes of Opus.
+func (p *PcmSpeaker) PumpDecoded(data []byte, wireBytes int) error {
+	_, err := p.voice.pump(toStereo(data), wireBytes)
 	return err
 }
 
@@ -854,6 +859,12 @@ func (p *PcmSpeaker) PumpPeriod(data []byte) error {
 // can duck it rather than stopping it.
 func (p *PcmSpeaker) PumpMusic(data []byte) error {
 	_, err := p.music.pump(toStereo(data), len(data))
+	return err
+}
+
+// PumpMusicDecoded is PumpMusic for a period that arrived compressed.
+func (p *PcmSpeaker) PumpMusicDecoded(data []byte, wireBytes int) error {
+	_, err := p.music.pump(toStereo(data), wireBytes)
 	return err
 }
 

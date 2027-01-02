@@ -173,8 +173,9 @@ A backup `<db>.pre-v<N>.bak` is taken first, **N being the version left** (v32 �
    and still records the wake and plays the cue (`record_dropped_wake`);
    `em_arbiter` knows nothing of it.
 2. **Voice turn**: drain → `voice_lock` → mic to HA → TTS → EQ → guard →
-   limiter → `0x02` paced `VOICE_LEAD_S` 4.0s ahead, streamed, never
-   accumulated. **TTS is requested as WAV and passed through with no
+   limiter → `0x02` (or `0x09` Opus, `em_opus_reply`, only to an Echo announcing
+   `voice_opus` and `output_chain`) paced `VOICE_LEAD_S` 4.0s ahead,
+   streamed, never accumulated. **TTS is requested as WAV and passed through with no
    decoder** (`em_wav`); else ffmpeg `-threads 1`. `contextlib.aclosing` at
    every level. Retry only before the first PCM.
 3. **Media playback** (`em_player`): ffmpeg → same plane, `LEAD_S` 4.0s.
@@ -279,6 +280,8 @@ name → new module/name). Modules covered in a section above are not repeated.
 | `em_shadow.py` | Device crossings vs controller detections |
 | `em_listen.py` | `resolve` — the only source for privacy statements; `SessionRouter` |
 | `em_opus.py` | Turn audio sent as Opus (`0x09`) back to the raw frame it stands for, at the socket |
+| `em_opus_reply.py` | Replies out as Opus (`0x09`), or raw where the Echo or this machine cannot |
+| `em_relay.py`, `em_relay_service.py`, `em_routes_relay.py` | Connecting from away through the owner's relay: protocol, running it, its setup (`docs/relay-security.md`) |
 | `em_config_sections.py` | Section scoping, `STATE_KEYS`, `FLEET_KEYS` |
 | `em_recordings.py` | Utterance WAVs; ownership-checked `resolve` |
 | `em_turnclock.py` | **No-speech measured from the first real audio frame**, not turn start; `FIRST_AUDIO_GRACE` |
@@ -370,7 +373,8 @@ Each check below stands between a bad transfer and a device crash-looping
 onto nothing.**
 
 A/B slots: `/data/local/bin/server` → `server_a`/`server_b`;
-`start_server.sh` flips after 3 fast exits (<15s). Pushed over `/shell`. The
+`start_server.sh` flips after 3 fast exits (<15s), or when a trial runs out
+(below). Pushed over `/shell`. The
 supervisor logs to `/data/local/etc/echomuse/supervisor.log`
 (`em_api.SUPERVISOR_LOG`), collected on the next connect. emOS kernel crashes:
 `em_crashlog` reads `last_kmsg.prev`; clean only on `reboot: Restarting
@@ -378,8 +382,17 @@ system`/`Power down`; marker after a complete read; SSIDs dropped.
 
 - **Updates are serialised controller-wide** (`em_ota.queue`, both entry
   points, plus `em_oww_sync.sync`): fetch inside the lock, release in a
-  `finally`, failures do not stop the queue, `MAX_HOLD_S` 300s, `update_queued`
+  `finally`, failures do not stop the queue, `MAX_HOLD_S` a deadlock cap, `update_queued`
   reported apart.
+- **New firmware is on trial until the Echo is back on it**
+  (`em_firmware_trial`): the mark is on flash before the symlink moves, and is
+  removed over the shell after it registers; 10 min or 3 starts without that
+  and the Echo goes back by itself. Every slot switch goes through
+  `switch_cmd`, rollbacks included. An update is confirmed only once the mark
+  is known to be gone. The script runs from its old copy until the Echo
+  restarts, so an Echo's first update after this has no trial.
+- **Files go in acknowledged pieces** (`em_shell._send_chunks`): never queue
+  more than one in front of the keepalive ping (D144).
 - **The shell lock is released only by its owner** (`em_shell.owners`).
 - **Probe the destination directory first** — a backstop, not a gate.
 - **Android-only payloads gate on `Device.android_userspace`** (False only on

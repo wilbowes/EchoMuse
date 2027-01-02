@@ -52,6 +52,7 @@ from urllib.parse import urlsplit
 import em_eq
 import em_limiter
 import em_mbc
+import em_opus_reply
 import em_tasks
 import em_wire
 
@@ -728,6 +729,7 @@ class MediaSession:
         # Resolved once per feed rather than per chunk: the device cannot
         # gain or lose the capability mid-stream, and this runs ~23×/s.
         frame_type, eos_type = _frame_types(device)
+        out = em_opus_reply.MusicOut(frame_type, device.music_opus_capable)
 
         # Built once for the whole feed and then UPDATED in place, never
         # rebuilt: both processors carry filter and gain state, so a new
@@ -892,8 +894,8 @@ class MediaSession:
                     chunk = e.partial
                     if chunk:
                         chunk = chunk + bytes(SPEAKER_BYTES - len(chunk))
-                        await device.send_data(
-                            bytes([frame_type]) + eq.process(chunk))
+                        for f in out.push(eq.process(chunk)):
+                            await device.send_data(f)
                         sent += SPEAKER_BYTES
                     break
                 # Pacing. Read per chunk, not captured once: a voice turn
@@ -904,8 +906,8 @@ class MediaSession:
                 ahead = sent / BYTES_PER_SEC - (loop.time() - seg_start)
                 if ahead > lead:
                     await asyncio.sleep(ahead - lead)
-                await device.send_data(
-                    bytes([frame_type]) + eq.process(chunk))
+                for f in out.push(eq.process(chunk)):
+                    await device.send_data(f)
                 if t_first_send is None:
                     t_first_send = loop.time()
                     # The chain, as deltas from the play command. Without this
@@ -924,7 +926,8 @@ class MediaSession:
 
             # Natural end of media: close the stream and wait out the
             # device buffer before reporting idle.
-            await device.send_data(bytes([eos_type]))
+            for f in out.finish() + [bytes([eos_type])]:
+                await device.send_data(f)
             eos_sent = True
             remaining = (sent / BYTES_PER_SEC
                          - (loop.time() - seg_start) + DRAIN_FUDGE_S)

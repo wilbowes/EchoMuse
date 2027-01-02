@@ -92,6 +92,29 @@ def decide(
     return Verdict(True)
 
 
+def decide_relayed(
+    *,
+    presented: Optional[str],
+    expected: Optional[str],
+    confirmed: bool,
+    enabled: bool,
+) -> Verdict:
+    """
+    Whether to admit a connection that came through the relay
+    (docs/relay-security.md rule 2). Separate from decide() because none of
+    its leniency belongs here: anyone on the internet can attempt this, so the
+    Echo must be switched on for it, must already have proved its token at
+    home, and must present it now.
+    """
+    if not enabled:
+        return Verdict(False, "not allowed to connect from away")
+    if not (expected and confirmed):
+        return Verdict(False, "has not proved its link token at home")
+    if not presented or not hmac.compare_digest(presented.encode(), expected.encode()):
+        return Verdict(False, "no valid token over the relay")
+    return Verdict(True)
+
+
 def _ip(addr: Optional[str]):
     """An address as an ip_address, with IPv4-mapped IPv6 unwrapped; None if unparseable."""
     try:

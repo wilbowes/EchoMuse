@@ -77,6 +77,7 @@ message (`device/internal/client/control.go`):
   "kernel_release": "<uname -r, e.g. 3.18.19+>",
   "boot_id": "<the kernel's /proc/sys/kernel/random/boot_id>",
   "boot_reason": "<androidboot.bootreason, e.g. power_key, wdt_by_pass_pwk>",
+  "firmware_trial": true,  // only while new firmware is on trial
   "emmc": { "rev": 7, "preEol": 1, "lifeA": 1, "lifeB": 2,
             "name": "FJ25AB", "date": "08/2017", "manfid": "0x000015" }
 }
@@ -87,6 +88,11 @@ informational: the controller stores and displays them, gates Android-only
 payloads on `base_os`, and names the Echo's model in Home Assistant from
 `board` (`em_boards`; absent or `unknown` shows the Dot 2's). The kernel pair is omitted if `uname` fails. A device
 for a new board should send all of them.
+
+`firmware_trial` is there while `/data/local/etc/echomuse/firmware.trial` is:
+the controller writes that file as it switches firmware slots, and must remove
+it over `/shell` within ten minutes of the Echo's start or the Echo goes back to
+the old slot (`em_firmware_trial`, `start_server.sh`).
 
 `boot_id`, `boot_reason` and `emmc` are boot-time health, each omitted when it
 cannot be read. The controller keeps one row per `boot_id` (a device
@@ -127,6 +133,9 @@ below (`capabilities()` in `control.go`):
 | `identify_ring` | always | Handles `identify` (#860) by taking the whole ring for 30s, above turns, replies, the mute ring and the volume arc, whatever the Echo is doing and whether or not it is muted. The mute button's own LED is a separate GPIO and keeps showing mute. No fallback: the controller offers Identify only to firmware that announces this |
 | `playback_start` | always | Sends `playback_started` when a voice stream's first period reaches its ALSA write, so the controller raises the meter ring at the moment sound begins instead of estimating it from the prime window. Without it the controller keeps the estimate, which errs early by up to that window |
 | `wake_clip` | always | Can send the audio before each of its own wakes (`0x0B` on `/data`) while listening privately, when `wakeClipUpload` is on for it and the controller announced `wake_clip`. Whether it is doing so is `wakeClips` on `listen_state` |
+| `relay` | always | Can reach its controller through a relay when home does not answer. Home comes first: its last address is kept in `home.json` across restarts (TLS links only), and is checked again just before the relay is tried. Takes `relay_config` and answers with `relay_key`, both only on a TLS link at home. See [relay-security.md](relay-security.md) |
+| `voice_opus` | always | Decodes voice replies sent as Opus packets (`0x09` on `/data`), about a twelfth of the data of raw `0x02` audio. The controller uses it only for a device that also runs the `output_chain`, and falls back to `0x02` when it has no encoder. Music (`0x04`) stays raw |
+| `music_opus` | always | Decodes music sent as Opus packets (`0x0A` on `/data`), a sixth of the data of raw `0x04` audio. Used only for a device that also runs the output chain |
 | `ambient_light` | only if the sensor is actually readable (`als.Present()`) | Reports light readings |
 | `thermal` | only if the kernel exposes a thermal zone | `cpuTempC` and `maxTempC` on the `stats` report become CPU Temperature and Hottest Zone Temperature in Home Assistant, diagnostic sensors disabled by default; a reading it could not take is `null` |
 | `ssh` | only if the image carries `/sbin/tinysshd` (emOS) | The config keys `sshEnabled` and `sshAuthorizedKeys` (Ed25519 only) are written for emOS's init, which runs SSH itself so it works when the firmware does not. The `stats` report carries `ssh`: `{listening, hostKey}`, read from the kernel's socket table and the host key, never from the setting; `null` without the capability |
@@ -204,6 +213,7 @@ absent optional fields take prior/default behaviour.
 | `sendspin_status` | `status` (`sendspin.Status`), or null when the player stopped | The Sendspin player's state as it changes: `state` (`listening`, `connected`, `playing`, `busy` while Home Assistant holds the music plane, `error`), `server`, `paired`, `pairedWith`, `group`, `synced`, `syncErrUs`, `bufferedMs`, player counters. No secrets. The `stats` report carries the same object as `sendspin` |
 | `sendspin_token` | `token`, `clientId`, or `error` | Answer to `sendspin_token_request`. The token (`SP:0…`) carries the device's Sendspin pairing key: the controller hands it to the one waiting request and never logs or stores it |
 | `playback_started` | — | A voice stream's first period has reached the device's ALSA write (only if `playback_start`). The instant playback actually begins, which the controller uses to raise the meter ring instead of estimating it from the prime window; one per playback, in the order the streams were started |
+| `relay_key` | `key` | This Echo's relay public key (base64, 32 bytes), in answer to an enabling `relay_config`. The controller takes it only at home, over TLS, from a connection that presented the Echo's token |
 | `playback_stats` | `periods`, `underruns`, `stats`, `barge?` | One completed speaker stream (a response or announcement), sent once it has drained. `stats` is the delivery margin (`minDepth`, `primeWaitMs`, `recvSpanMs`, `maxGapMs`, `bytesRecv`, from `speaker.StreamStats`); `periods`/`underruns` are also sent flat for controllers that predate `stats`. `barge` is the on-device scorer's `{peak, bar, frames}` over the stream when it scored one |
 | `log` | `level`, `message` | A device log line for the dashboard and support bundles. The controller persists and pushes it |
 | `pong` | `id`, `mono` when answering a `ping` that carried an `id` | Keepalive reply. `id` echoes the ping's; `mono` is the device's monotonic clock in ms (any fixed origin), which the controller maps onto its own to date `capturedMono`. Unsolicited keepalive pongs carry neither |
@@ -228,6 +238,7 @@ absent optional fields take prior/default behaviour.
 | `wifi_scan` | — | Scan for networks; answered with `wifi_scan_result` |
 | `wifi_change` / `wifi_commit` | `ssid`, `ssid_hex?`, `psk` / — | Switch WiFi with auto-rollback; commit finalises |
 | `shell_open` / `shell_close` | `pty?` | Ask the device to dial `/shell` (`pty:true` = interactive) / close it |
+| `relay_config` | `enabled`, `host?`, `home?` | Store or remove the relay settings (only if `relay`). Sent on every connection at home and when the switch changes; ignored by the Echo on a link that is not TLS |
 | `identify` | — | Take the whole ring for 30s so a person can find this Echo; sent only if `identify_ring`. No payload and no duration: the device owns the 30s, and a second `identify` while one runs extends it. Overrides mute, the volume arc, the link pulse and every turn animation, which keep their state underneath and get the ring back afterwards |
 | `play_cue` | `cue` | Play a cue the device generates itself. Only `"wake"` today, sent when `wakeSound` is on and a wake outside a private-listening session has won arbitration; unknown names are ignored |
 | `music_flush` / `speaker_flush` | — | Flush the music / voice buffer (barge-in uses `speaker_flush`) |
@@ -257,6 +268,8 @@ board implementer must not read a single global table.
 | `0x03` | speaker EOS | End of voice stream |
 | `0x04` | music | Music PCM chunk on its own plane — **only if `audio_mix`** |
 | `0x05` | music EOS | End of music stream — **only if `audio_mix`** |
+| `0x09` | voice opus | One Opus packet (RFC 6716) of a voice response, 48 kHz mono, in place of `0x02`; the stream still ends with `0x03` and its decoder state ends with it — **only if `voice_opus`** |
+| `0x0A` | music opus | One Opus packet of music, 48 kHz mono, in place of `0x04`; the stream still ends with `0x05` — **only if `music_opus`** |
 | `0x08` | ble gatt | One JSON request of the Bluetooth connection bridge — **only if the device announced `ble_connect`** |
 
 **Device → Controller (capture)**

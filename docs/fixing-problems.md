@@ -329,9 +329,10 @@ restore, so the warning above still applies.
 ### If an update goes wrong
 
 - If you see the message **⚠ Device reconnected on … — auto-rolled
-  back**, the new firmware didn't start, and the Echo went back to the
-  old version by itself. The Echo is working. Report the version that
-  failed by following [Get help with a problem](#get-help-with-a-problem).
+  back**, the new firmware didn't start or couldn't reach the controller,
+  and the Echo went back to the old version by itself. The Echo is working.
+  Report the version that failed by following
+  [Get help with a problem](#get-help-with-a-problem).
 - If you see the message **Timed out — check device logs**, the update
   may still have worked. To find out:
   1. Open the **Logs** tab and read the newest lines marked
@@ -341,7 +342,7 @@ restore, so the warning above still applies.
   3. If you see a line starting **Device auto-rolled back to**, the Echo
      went back to the old version and is working.
   4. If you see a line ending **…has not reconnected since the restart**,
-     the Echo isn't back yet. Leave it plugged in for ten minutes, then
+     the Echo isn't back yet. Leave it plugged in for fifteen minutes, then
      check the Status tab. If the Echo still shows as **Offline**,
      [get help](#get-help-with-a-problem).
 - If the Echo works worse after an update, roll back to the previous

@@ -43,6 +43,8 @@ async def issue_credentials(device_id: str) -> None:
     live = em_state.devices.get(device_id)
     if live is None or em_state.tls_dir is None:
         return
+    if em_state.is_relayed(live.control_ws):
+        return   # docs/relay-security.md rule 1: credentials only at home
     try:
         await em_events.push_log(device_id, "info", "controller",
                               "Pairing: installing link credentials")

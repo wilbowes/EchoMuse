@@ -48,6 +48,7 @@ Device WebSocket protocol:
 
   /data — Server → Device:
     <binary> [0x02][PCM mono S16_LE 48kHz — 4096 bytes per period]
+    <binary> [0x09][Opus packet, 48kHz mono]   (only if voice_opus)
     <binary> [0x03] end of audio stream
 
   /shell — bidirectional raw binary (demand-opened by device on
@@ -76,6 +77,7 @@ import em_events
 import em_credentials
 import em_process_stats
 import em_reconcile
+import em_relay_service
 from version import VERSION as CONTROLLER_VERSION
 import em_releases
 import em_state
@@ -268,6 +270,8 @@ def get_device(device_id: str) -> em_device.Device | None:
 
 
 async def _on_pair_request(device: em_device.Device, msg: dict) -> None:
+    if em_link_gate.is_relayed(device.control_ws):
+        return   # pairing hands out credentials, so only at home
     device_id = device.device_id
     # The owner held the action button on a connected
     # device; an admin issues credentials with Approve.
@@ -294,6 +298,7 @@ CONTROL_HANDLERS = {
     "log":              em_control_handlers.on_log,
     "pair_request":     _on_pair_request,
     "pong":             em_control_handlers.on_pong,
+    "relay_key":        em_relay_service.on_relay_key,
 }
 
 
@@ -302,7 +307,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
     Handle a /control WebSocket connection from a device.
     """
     device = None
-    remote = ws.remote_address
+    remote = em_link_gate.peer(ws)
 
     try:
         raw = await asyncio.wait_for(ws.recv(), timeout=10.0)
@@ -317,7 +322,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
 
         device_id    = msg["device_id"]
         # Sent by firmware whose owner held the action button (em_pairing).
-        pairing      = bool(msg.get("pairing"))
+        pairing      = bool(msg.get("pairing")) and not em_link_gate.is_relayed(ws)
         loop         = asyncio.get_event_loop()
 
         if pairing and em_pairing.approved(device_id):
@@ -432,6 +437,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         # the dashboard shows them without a query. Absent on older firmware.
         device.boot_reason = msg.get("boot_reason") or None
         device.boot_id = msg["boot_id"] if isinstance(msg.get("boot_id"), str) and msg["boot_id"] else None
+        device.firmware_trial = msg.get("firmware_trial") is True  # em_firmware_trial
         if device.boot_id:
             em_dbwriter.submit(db.record_boot, device_id, device.boot_id,
                                msg.get("version"), device.boot_reason)
@@ -448,7 +454,8 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
             device.turn_history.extend(past_turns)
         except Exception as e:
             log.warning(f"[{device_id}] Turn history hydration failed: {e}")
-        em_state.devices[device_id] = device
+        if not await em_link_gate.register(device, ws):
+            return await ws.close()
 
         log.info(
             f"[control] Device connected: {device_id} v={version} "
@@ -540,9 +547,9 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         device.oww_on_device = new_oww_on_device
         # Wake word assets, start script and debloat, reconciled against what
         # the device actually has — see em_reconcile.on_connect for why the
-        # arrival is the trigger. Background: shell round trips and possibly a
-        # multi-megabyte push, none of which the handshake should wait on.
+        # arrival is the trigger. Background: none of it is worth a wait here.
         em_tasks.spawn(em_reconcile.on_connect(device_id, device))
+        em_tasks.spawn(em_relay_service.tell(device))
         # An Echo without its own output chain is filtered here, which needs
         # scipy (em_eq._signal): import it in a worker thread now, so the
         # first stream does not stall the event loop on a ~2 s import.
@@ -881,7 +888,8 @@ async def _release_device_services(device) -> None:
 
 async def _route(ws: WebSocketServerProtocol, secure: bool):
     path = ws.request.path if hasattr(ws, "request") else getattr(ws, "path", "/")
-    em_tcp.tune(ws.transport.get_extra_info("socket"))
+    if not em_link_gate.is_relayed(ws):   # that socket is a local pipe
+        em_tcp.tune(ws.transport.get_extra_info("socket"))
 
     if path == "/control":
         await handle_control(ws, secure)
@@ -1068,6 +1076,10 @@ async def main():
                     max_size=10 * 1024 * 1024,
                 ))
                 log.info(f"Device-link TLS (wss) listening on {SERVER_HOST}:{SERVER_TLS_PORT}")
+                try:   # the relay must never take the home link down with it
+                    await em_relay_service.start(_route, tls_ctx, tls_dir)
+                except Exception as e:
+                    log.exception(f"Relay setup failed - connecting from away is off: {e}")
             if em_link_gate.REQUIRE_DEVICE_TLS:
                 log.info("REQUIRE_DEVICE_TLS=1 — plain/tokenless device connections will be rejected")
 
@@ -1080,6 +1092,7 @@ async def main():
             await _until_stopped()
 
     finally:
+        await em_relay_service.stop()
         await em_ble_proxy.stop_ble_proxy_servers()
         await esphome.stop_esphome_servers()
         release_task.cancel()

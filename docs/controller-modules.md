@@ -34,6 +34,7 @@ em_controller as `_on_pair_request`.
 | `em_releases` | Firmware, controller and emOS release feeds, and the release cache. |
 | `em_payloads` | Files kept in step on every device (start script, debloat pair, controller address list). |
 | `em_ota` | Firmware updates and the fleet-wide transfer queue. |
+| `em_firmware_trial` | New firmware goes back by itself unless the Echo comes back on it. |
 | `em_oww_sync` | Installing on-device wake word assets. |
 | `em_emos_ota` | The emOS update and its release assets. |
 | `em_reconcile` | What a device has installed, brought in line when it connects. |

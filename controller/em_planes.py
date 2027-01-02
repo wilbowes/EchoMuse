@@ -79,7 +79,7 @@ def _on_wake_clip(device, raw: bytes) -> None:
 
 async def handle_data(ws: WebSocketServerProtocol, secure: bool = False):
     device = None
-    remote = ws.remote_address
+    remote = em_link_gate.peer(ws)
     # Initialised here, not in the handler below: the finally block reports
     # it on EVERY exit path, including the ones that never raise
     # ConnectionClosed at all.

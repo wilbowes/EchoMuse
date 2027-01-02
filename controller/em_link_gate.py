@@ -17,6 +17,8 @@ import em_db as db
 import em_device_view
 import em_device
 import em_linkauth
+import em_state
+from em_state import claim_relayed, cut_relayed, is_relayed, mark_relayed  # noqa: F401  (part of this gate)
 
 log = logging.getLogger("echomuse")
 
@@ -26,6 +28,31 @@ log = logging.getLogger("echomuse")
 # a plain, tokenless connection is the legacy default and must keep
 # working during the rollout.
 REQUIRE_DEVICE_TLS = os.environ.get("REQUIRE_DEVICE_TLS", "0") == "1"
+
+
+def peer(ws) -> tuple:
+    """remote_address, or a stand-in for a relayed connection, which has none."""
+    return ("relay", 0) if is_relayed(ws) else ws.remote_address
+
+
+# What a relayed connection may send before it has passed the gate, and after.
+# Anyone running the relay can open one without a token.
+UNPROVED_MAX = 64 * 1024
+PROVED_MAX = 10 * 1024 * 1024
+
+
+async def _relay_auth_ok(presented: str | None, device_id: str, plane: str) -> bool:
+    loop = asyncio.get_running_loop()
+    expected, confirmed = await loop.run_in_executor(
+        None, db.get_device_link_auth, device_id)
+    enabled = (await loop.run_in_executor(None, db.relay_enabled, device_id)
+               and await loop.run_in_executor(None, db.relay_listening_ok, device_id))
+    verdict = em_linkauth.decide_relayed(
+        presented=presented, expected=expected, confirmed=confirmed, enabled=enabled)
+    if not verdict.ok:
+        # Not noted on the device's row: that would let a stranger write there.
+        log.warning(f"[{plane}] relayed connection refused: {verdict.reason}")
+    return verdict.ok
 
 
 async def link_auth_ok(
@@ -70,6 +97,13 @@ async def link_auth_ok(
     except AttributeError:
         pass
 
+    if is_relayed(ws):
+        claim_relayed(ws, device_id)
+        if not await _relay_auth_ok(presented, device_id, plane):
+            return False
+        ws.protocol.max_message_size = PROVED_MAX
+        return True
+
     loop = asyncio.get_event_loop()
     expected, confirmed = await loop.run_in_executor(
         None, db.get_device_link_auth, device_id)
@@ -107,6 +141,34 @@ async def link_auth_ok(
     return True
 
 
+async def register(device: "em_device.Device", ws) -> bool:
+    """
+    Make this the Echo's live connection. A relayed one is put to the gate
+    again once it is in place: between the first check and here the switch or
+    Listening may have changed, and until it is registered nothing that acts on
+    such a change can see it. Refused, it gives way to the connection it
+    replaced, which may be the same Echo at home.
+    """
+    device_id = device.device_id
+    before = em_state.devices.get(device_id)
+    # Two relayed at once: the second must not remember the first, which is
+    # about to be refused too, but the connection at home both of them displaced.
+    if before is not None and is_relayed(before.control_ws):
+        before = getattr(before, "displaced", None)
+    if is_relayed(ws):
+        device.displaced = before
+    em_state.devices[device_id] = device
+    if not is_relayed(ws) or await link_auth_ok(ws, device_id, True, "control"):
+        device.displaced = None
+        return True
+    # A replaced connection that has since closed is left out: this one's own
+    # disconnect then releases the services, as it would for any Echo.
+    if (before is not None and em_state.devices.get(device_id) is device
+            and getattr(before.control_ws, "close_code", None) is None):
+        em_state.devices[device_id] = before
+    return False
+
+
 async def presented_its_token(ws, device_id: str) -> bool:
     """Whether this connection's X-EM-Token is the device's stored token."""
     try:
@@ -127,6 +189,8 @@ def _peer_ip(ws) -> str | None:
 
 def not_from_control(device: "em_device.Device", ws, secure: bool) -> str | None:
     """Why a /data or /shell connection is not the device's own, or None."""
+    if is_relayed(ws) != is_relayed(device.control_ws):
+        return "not on the same side of the relay as the control plane"
     return em_linkauth.follows_control(
         control_peer=_peer_ip(device.control_ws),
         control_secure=bool(getattr(device, "secure", False)),

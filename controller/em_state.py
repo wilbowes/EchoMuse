@@ -118,3 +118,35 @@ link = {"ip": "", "port": 8767, "tls_port": 0}
 
 def set_link_ports(ip: str, port: int, tls_port: int) -> None:
     link.update(ip=ip or "", port=port, tls_port=tls_port)
+
+
+# Connections that arrived on the relay's private listener, and the Echo each
+# claims to be (None until it says). Known by where they arrived
+# (docs/relay-security.md rule 3), never by an address or a header. Weak, so a
+# closed connection leaves by itself and a stranger cannot grow it.
+_relayed: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def mark_relayed(ws) -> None:
+    _relayed.setdefault(ws, None)
+
+
+def is_relayed(ws) -> bool:
+    return ws in _relayed
+
+
+def claim_relayed(ws, device_id: str) -> None:
+    """Record which Echo a relayed connection says it is. Before its checks
+    are read, so cut_relayed cannot miss one that is still being admitted."""
+    _relayed[ws] = device_id
+
+
+def cut_relayed(device_id: str) -> int:
+    """Drop every relayed connection of this Echo, all planes, old ones
+    included. abort() and not close(): a hostile far end can stall a close."""
+    n = 0
+    for ws, claimed in list(_relayed.items()):
+        if claimed == device_id:
+            ws.transport.abort()
+            n += 1
+    return n

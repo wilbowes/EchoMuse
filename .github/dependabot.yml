@@ -178,3 +178,15 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # ── Relay Go module ─────────────────────────────────────────────────────
+  # The one part of the project that faces the internet.
+  - package-ecosystem: gomod
+    directory: /relay
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      go-dependencies:
+        patterns: ["*"]

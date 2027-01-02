@@ -34,6 +34,14 @@ def test_tune_sets_thin_linear_timeouts(accepted):
     assert got == 1
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux socket option")
+def test_tune_gives_up_on_a_dead_link_no_later_than_the_ping_would(accepted):
+    import em_wire
+    em_tcp.tune(accepted)
+    got = accepted.getsockopt(socket.IPPROTO_TCP, em_tcp.TCP_USER_TIMEOUT)
+    assert 0 < got <= em_wire.WS_PING_TIMEOUT_S * 1000
+
+
 def test_tune_never_raises():
     # An untuned link is the old behaviour, not a broken one: a missing
     # socket or a closed one must not fail the connection.

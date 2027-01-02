@@ -16,6 +16,7 @@ import time
 
 import em_db as db
 import em_events
+import em_firmware_trial
 import em_oww_assets
 import em_payloads
 import em_releases
@@ -49,11 +50,19 @@ in_progress: set[str] = set()
 # rest of a fleet update behind it.
 queue = asyncio.Lock()
 
-# Longest one device may hold the OTA queue. A real update is a ~10MB transfer,
-# a reboot and a 90s reconnect watch, so this is a deadlock cap rather than a
-# performance budget: it exists because serialising made one wedged device able
-# to block the whole fleet's updates until the controller restarted.
-MAX_HOLD_S = 300.0
+# How long to watch for the restarted Echo before saying it is late, and then
+# for the rest of its trial, a restart into the old firmware included.
+RECONNECT_S = 90
+GIVE_UP_S = em_firmware_trial.TRIAL_S + 120
+
+# Longest one device may hold the OTA queue: a deadlock cap, not a performance
+# budget. It exists because serialising made one wedged device able to block
+# the whole fleet's updates until the controller restarted. A link that stops
+# is caught in a minute (em_shell.CHUNK_STALL_S); this is for one that crawls.
+# Half an hour carries the 20MB of an update at 90 kbit/s; 300s needed 650,
+# which an Echo away from home may not have (D133).
+MAX_HOLD_S = (1800.0 + RECONNECT_S + GIVE_UP_S
+              + em_firmware_trial.SETTLE_S)
 
 # Devices waiting on `queue`. Reported separately from
 # `update_in_progress` so the dashboard says "queued" rather than claiming
@@ -170,15 +179,8 @@ async def run_update(device_id: str, release: dict,
     in_progress.add(device_id)
     try:
         # Bounded, because serialising turned a device-local stall into a
-        # fleet-wide one. Every `recv` in the transfer is wait_for-bounded but
-        # `await ws.send(line)` in the base64 loop is not: a device that stops
-        # reading applies backpressure and can hang there. Before the lock that
-        # stalled one device; now it would hold the queue and NOTHING could be
-        # updated until the controller restarted.
-        #
-        # Generous on purpose — a real update is a ~10MB transfer plus a reboot
-        # and a 90s reconnect watch, so this is a deadlock cap, not a
-        # performance budget. A device that trips it has failed anyway.
+        # fleet-wide one: a device hung here would hold the queue and NOTHING
+        # could be updated until the controller restarted.
         await asyncio.wait_for(
             _run_update_locked(device_id, release, binary_override),
             timeout=MAX_HOLD_S,
@@ -309,8 +311,10 @@ async def _run_update_locked(device_id: str, release: dict,
         # never an awk field index — busybox wraps a long filesystem name onto
         # its own line, so $4 is the percentage on these devices.
         need_mb  = (len(binary) * 2) // 1048576 + 8   # binary + .part + slack
+        # A .part left by a transfer that was cut off is counted as used space.
         free_out = await em_shell.run(
-            live, 'echo "FREE $(busybox df -m /data | busybox tail -1)"')
+            live, f'rm -f /data/local/bin/{inactive_slot}.part; '
+                  'echo "FREE $(busybox df -m /data | busybox tail -1)"')
         free_mb = None
         for line in (free_out or "").splitlines():
             if line.startswith("FREE"):
@@ -351,15 +355,10 @@ async def _run_update_locked(device_id: str, release: dict,
         # Atomic symlink flip + service restart
         await em_events.push_log(device_id, "info", "controller",
                               f"Flipping symlink → {inactive_slot} and restarting")
-        await em_shell.run(live,
-            f"ln -sf {inactive_slot} /data/local/bin/server && "
-            f"kill $PPID"
-        )
+        await em_shell.run(live, em_firmware_trial.switch_cmd(inactive_slot))
         # Shell dies when the server process is killed — FLIP_OK will never arrive.
-        # _monitor_reconnect below detects whether the restart succeeded.
-
-        # Wait for device to come back
-        confirmed = await _monitor_reconnect(device_id, version, previous_version=current_ver, timeout=90)
+        # _came_back below detects whether the restart succeeded.
+        confirmed = await _came_back(device_id, version, current_ver)
 
         if confirmed:
             errors.pop(device_id, None)
@@ -378,8 +377,7 @@ async def _run_update_locked(device_id: str, release: dict,
 
             if outcome == "not_back":
                 errors[device_id] = (
-                    "did not reconnect within 90s of the restart — "
-                    f"last reported {running}"
+                    f"has not reconnected since the restart — last reported {running}"
                 )
                 supervisor_log_wanted.add(device_id)
                 await em_events.push_log(device_id, "warn", "controller",
@@ -397,12 +395,14 @@ async def _run_update_locked(device_id: str, release: dict,
                     None, db.set_firmware_previous, device_id, None
                 )
                 errors[device_id] = (
-                    f"auto-rolled back to {running} — new binary failed to start"
+                    f"auto-rolled back to {running} — the new firmware did not "
+                    f"start, or could not reach the controller"
                 )
                 supervisor_log_wanted.add(device_id)
                 await em_events.push_log(device_id, "warn", "controller",
                     f"Device auto-rolled back to {running} "
-                    f"— new binary failed {3} start attempts")
+                    f"— the new firmware did not start, or could not reach "
+                    f"the controller")
                 await em_events.push({
                     "type":      "device_auto_rolled_back",
                     "device_id": device_id,
@@ -433,7 +433,8 @@ def failed_update_outcome(connected: bool, running: str | None,
     What an update that was not confirmed within the watch actually did.
 
     "rolled_back" needs the device BACK and on its old version: that is
-    start_server.sh giving up on the new binary after three fast exits. The
+    start_server.sh giving up on the new binary, after three fast exits or at
+    the end of its trial. The
     stored version cannot say it alone, because it only changes when a device
     registers, so a device that never came back still holds the old one; read
     without `connected`, every Echo that died on its update was reported as
@@ -489,20 +490,15 @@ async def run_rollback(device_id: str, target_version: str) -> None:
         await em_events.push_log(device_id, "info", "controller",
                               f"Flipping {active_slot} → {inactive_slot}")
 
-        await em_shell.run(live,
-            f"ln -sf {inactive_slot} /data/local/bin/server && "
-            f"kill $PPID"
-        )
-        # Shell dies when the server process is killed — ROLLBACK_OK will never arrive.
-
         loop = asyncio.get_event_loop()
         row_pre = await loop.run_in_executor(None, db.get_device, device_id)
         current_fw = row_pre["firmware_ver"] if row_pre else None
-        confirmed = await _monitor_reconnect(
-            device_id, target_version,
-            previous_version=current_fw,
-            timeout=90,
-        )
+
+        # On trial too: firmware too old to know about the relay would leave an
+        # Echo away from home with no way back.
+        await em_shell.run(live, em_firmware_trial.switch_cmd(inactive_slot))
+        # Shell dies when the server process is killed — ROLLBACK_OK will never arrive.
+        confirmed = await _came_back(device_id, target_version, current_fw)
 
         if confirmed:
             errors.pop(device_id, None)
@@ -518,7 +514,7 @@ async def run_rollback(device_id: str, target_version: str) -> None:
             })
         else:
             await _update_failed(device_id,
-                                 "Rollback did not reconnect within 90s")
+                                 "Rollback did not reconnect")
 
     except Exception as e:
         log.exception(f"[api] Rollback error for {device_id}: {e}")
@@ -527,14 +523,43 @@ async def run_rollback(device_id: str, target_version: str) -> None:
         in_progress.discard(device_id)
 
 
+async def confirm_on_connect(live, device_id: str) -> None:
+    """End a trial whose update is no longer being watched: the controller
+    restarted, or the Echo took longer to come back than the watch."""
+    if getattr(live, "firmware_trial", False) and device_id not in in_progress:
+        if await em_firmware_trial.end(device_id):
+            errors.pop(device_id, None)
+            await em_events.push_log(device_id, "info", "controller",
+                                     "✓ Firmware update confirmed")
+
+
+async def _came_back(device_id: str, version: str, previous: str | None) -> bool:
+    """Whether the Echo came back on the firmware it was switched to, and was
+    told to keep it."""
+    back = await _monitor_reconnect(device_id, version, previous_version=previous,
+                                    timeout=RECONNECT_S)
+    if not back and device_id not in em_state.devices:
+        await em_events.push_log(
+            device_id, "warn", "controller",
+            f"Not back after {RECONNECT_S}s. If it cannot reach the controller "
+            f"it returns to {previous} by itself, within about "
+            f"{GIVE_UP_S // 60} minutes")
+        back = await _monitor_reconnect(device_id, version, previous_version=previous,
+                                        timeout=GIVE_UP_S, settle=0, either=True)
+    return back and await em_firmware_trial.end(device_id)
+
+
 async def _monitor_reconnect(
     device_id: str,
     expected_version: str,
     previous_version: str | None = None,
     timeout: int = 90,
+    settle: float = 8,
+    either: bool = False,
 ) -> bool:
     """
     Poll until the device reconnects on a new version, or timeout elapses.
+    `either` also stops, unsuccessfully, when it is back on the old one.
 
     Accepts success if the device reports expected_version exactly (GitHub
     releases where the tag matches the binary's embedded version), OR any
@@ -544,7 +569,8 @@ async def _monitor_reconnect(
     """
     loop     = asyncio.get_event_loop()
     deadline = time.monotonic() + timeout
-    await asyncio.sleep(8)  # give device time to stop and restart
+    old      = 0
+    await asyncio.sleep(settle)  # give device time to stop and restart
 
     while time.monotonic() < deadline:
         if device_id in em_state.devices:
@@ -555,6 +581,13 @@ async def _monitor_reconnect(
                     return True
                 if previous_version is not None and running != previous_version:
                     return True
+                # Twice running: a registering Echo is connected a moment
+                # before its new version is stored.
+                old += 1
+                if either and old > 1:
+                    return False
+        else:
+            old = 0
         await asyncio.sleep(2)
 
     return False

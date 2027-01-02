@@ -85,6 +85,13 @@ const (
 	// against a controller announcing opus_turns; the always-on wake stream
 	// is never encoded, because the controller scores it.
 	frameTypeOpus = byte(0x09)
+	// frameTypeVoiceOpus is one Opus packet of a voice reply (48 kHz mono),
+	// in place of frameTypeSpeaker. Sent only to a device announcing
+	// "voice_opus"; the stream still ends with frameTypeEOS.
+	frameTypeVoiceOpus = byte(0x09)
+	// frameTypeMusicOpus is the same for frameTypeMusic, sent to a device
+	// announcing "music_opus".
+	frameTypeMusicOpus = byte(0x0A)
 	// frameTypeWakeClip is one frame of a wake clip (wakeclip.go):
 	// [0x0B][session u32 BE][seq u16 BE][flags][PCM]. Sent only to a
 	// controller announcing FeatureWakeClip, with wakeClipUpload on.
@@ -201,6 +208,8 @@ const (
 )
 
 type DataClient struct {
+	lastAudio atomic.Int64 // UnixNano of the last sound the controller sent
+
 	deviceID string
 	mic      mic.Subscribable
 	spk      speaker.Speaker
@@ -744,6 +753,15 @@ func (d *DataClient) routeWakeFrame(state string, chunk []byte, at time.Time,
 
 // ListenOpen reports whether a private-listening session is streaming the
 // user's words to the controller.
+// quietFor is long enough for anything already sent here to have been heard:
+// music is fed up to about 5 s ahead.
+const quietFor = 30 * time.Second
+
+// Quiet reports whether nobody is talking to this Echo or listening to it.
+func (d *DataClient) Quiet() bool {
+	return !d.ListenOpen() && !d.advertsYieldToTurn() && time.Since(time.Unix(0, d.lastAudio.Load())) >= quietFor
+}
+
 func (d *DataClient) ListenOpen() bool {
 	_, open := d.listenGate.IsOpen()
 	return open
@@ -1078,7 +1096,10 @@ func (d *DataClient) Run(ctx context.Context) error {
 // same listener. Credentials are re-read per dial (see tlscreds.go).
 func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 	creds := loadLinkCreds()
-	dialer := creds.dialer()
+	dialer, err := creds.dialerFor(baseURL)
+	if err != nil {
+		return err
+	}
 	conn, _, err := dialer.DialContext(ctx, baseURL+"/data", creds.headerFor(baseURL))
 	if err != nil {
 		return err
@@ -1201,6 +1222,14 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		}
 	}()
 
+	var voice, music *voiceOpus
+	if d.spk != nil {
+		voice = newVoiceOpus(d.spk.PumpDecoded)
+		defer voice.close()
+		music = newVoiceOpus(d.spk.PumpMusicDecoded)
+		defer music.close()
+	}
+
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
@@ -1210,6 +1239,9 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 		if msgType != websocket.BinaryMessage || len(data) == 0 {
 			continue
 		}
+		if data[0] != frameTypeBleGatt {
+			d.lastAudio.Store(time.Now().UnixNano())
+		}
 		switch data[0] {
 		case frameTypeSpeaker:
 			if len(data) > 1 && d.spk != nil {
@@ -1217,9 +1249,18 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 					log.Printf("[data] PumpPeriod error: %v", err)
 				}
 			}
+		case frameTypeVoiceOpus:
+			if voice != nil {
+				if err := voice.packet(data[1:]); err != nil {
+					log.Printf("[data] reply audio error: %v", err)
+				}
+			}
 		case frameTypeEOS:
 			log.Println("[data] Speaker: end of stream")
 			if d.spk != nil {
+				if err := voice.end(); err != nil {
+					log.Printf("[data] reply audio error: %v", err)
+				}
 				d.spk.EndStream()
 			}
 		case frameTypeMusic:
@@ -1228,9 +1269,18 @@ func (d *DataClient) connect(ctx context.Context, baseURL string) error {
 					log.Printf("[data] PumpMusic error: %v", err)
 				}
 			}
+		case frameTypeMusicOpus:
+			if music != nil {
+				if err := music.packet(data[1:]); err != nil {
+					log.Printf("[data] music error: %v", err)
+				}
+			}
 		case frameTypeMusicEOS:
 			log.Println("[data] Music: end of stream")
 			if d.spk != nil {
+				if err := music.end(); err != nil {
+					log.Printf("[data] music error: %v", err)
+				}
 				d.spk.EndMusicStream()
 			}
 		case frameTypeBleGatt:

@@ -1,0 +1,27 @@
+# "Deploy to DigitalOcean" for the relay (relay/, docs/relay-security.md).
+# RELAY_ACCESS_CODE comes from the owner's dashboard; an empty value here is
+# what makes the form ask for it.
+spec:
+  name: echomuse-relay
+  services:
+    - name: relay
+      git:
+        repo_clone_url: https://github.com/wilbowes/EchoMuse.git
+        branch: main
+      source_dir: relay
+      dockerfile_path: relay/Dockerfile
+      http_port: 8080
+      instance_count: 1   # both ends of a connection must meet in one process
+      instance_size_slug: apps-s-1vcpu-0.5gb
+      health_check:
+        http_path: /healthz
+      envs:
+        - key: RELAY_HOST
+          value: ${APP_DOMAIN}
+        - key: RELAY_BEHIND_TLS_PROXY
+          value: "1"
+        - key: RELAY_ADDR_HEADER
+          value: do-connecting-ip
+        - key: RELAY_ACCESS_CODE
+          type: SECRET
+          value: ""

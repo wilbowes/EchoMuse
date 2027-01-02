@@ -51,6 +51,7 @@ import em_routes_config
 import em_routes_devices
 import em_routes_events
 import em_routes_link
+import em_routes_relay
 import em_routes_oww
 import em_routes_provision
 import em_routes_shell
@@ -123,6 +124,7 @@ async def create_app() -> web.Application:
     # Provisioning
     em_routes_provision.register(app)
     em_routes_link.register(app)
+    em_routes_relay.register(app)
 
     # Live events WebSocket
     em_routes_events.register(app)

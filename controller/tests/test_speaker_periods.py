@@ -16,14 +16,18 @@ The numbers come from the importable half of the chain (em_wire, em_eq,
 em_limiter) and the ordering is pinned against the source.
 """
 
-import re
+import asyncio
 
 import numpy as np
+import pytest
 
 import _sources
+import em_device
 import em_eq
 import em_limiter
+import em_opus_reply
 import em_wire
+from test_voice_opus import make_device
 
 SPEAKER_BYTES = em_wire.SPEAKER_BYTES
 
@@ -81,7 +85,7 @@ def test_the_flush_is_drained_before_the_remainder_is_padded():
     """
     body = _stream_body()
     flush = body.index("stream_eq.flush()")
-    pad = body.index("bytes(em_wire.SPEAKER_BYTES - len(")
+    pad = body.index("em_opus_reply.last_units(")
     between = body[flush:pad]
     assert "drain_whole_periods()" in between, (
         "the limiter tail must be drained into whole periods before the "
@@ -91,15 +95,38 @@ def test_the_flush_is_drained_before_the_remainder_is_padded():
 
 def test_the_pad_can_never_be_negative_by_construction():
     """
-    The padded value must be the remainder AFTER the drain, so it is < one
-    period by construction. Padding `len(chunk)` where chunk already includes
-    an undrained tail is what went negative.
+    em_opus_reply.last_units pads whatever it is given up to whole units, so no
+    remainder length can make the pad negative, and none of it is lost.
     """
-    body = _stream_body()
-    pad_line = re.search(r"bytes\(em_wire\.SPEAKER_BYTES - len\((\w+)\)\)", body)
-    assert pad_line, "the final pad has moved — re-pin this test"
-    padded = pad_line.group(1)
-    assert padded == "pending", (
-        f"the pad is measured against `{padded}`; it must be `pending`, which "
-        "the drain above has just reduced below one period"
-    )
+    fr = em_opus_reply.RawFramer()
+    for length in (0, 1, SPEAKER_BYTES - 1, SPEAKER_BYTES, SPEAKER_BYTES + 478):
+        audio = b"\x01" * length
+        units = em_opus_reply.last_units(audio, fr)
+        assert all(len(u) == SPEAKER_BYTES for u in units)
+        assert b"".join(units).rstrip(b"\0") == audio
+
+
+@pytest.mark.parametrize("codec", ["pcm", "opus"])
+def test_a_tail_that_spills_past_a_period_still_ends_the_reply(codec):
+    """#331 itself, run: the remainder is one sample short of a unit when the
+    limiter's tail arrives."""
+    if codec == "opus" and em_opus_reply._load() is None:
+        pytest.skip("no libopus.so.0 here")   # test_voice_opus fails for this in CI
+    caps = ["output_chain"] + (["voice_opus"] if codec == "opus" else [])
+    dev = make_device(caps)
+    unit = em_opus_reply.framer(codec == "opus").unit
+    tail = b"\x02" * _tail_bytes()
+
+    class Chain:
+        def process(self, pcm):
+            return pcm
+
+        def flush(self):
+            return tail
+
+    async def source():
+        yield bytes(3 * unit - 2)
+
+    asyncio.run(em_device.Device.stream_speaker_chunks(dev, source(), Chain()))
+    assert dev.sent[-1] == bytes([em_wire.SPEAKER_EOS_TYPE])
+    assert len(dev.sent) == 5, "three whole units, the spilled tail, and the end"
