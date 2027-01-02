@@ -6,5 +6,3 @@
 1	internal/bluetooth/gatt.go	S1016
 1	internal/sendspin/noise.go	U1000
 1	internal/sendspin/timefilter.go	U1000
-1	pkg/buttons/button.go	U1000
-2	pkg/buttons/button_test.go	U1000

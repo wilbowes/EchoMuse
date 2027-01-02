@@ -153,19 +153,6 @@ func TestSubscriptionCancelCancelsARealContext(t *testing.T) {
 	}
 }
 
-func contains(haystack, needle string) bool {
-	return len(haystack) >= len(needle) && indexOf(haystack, needle) >= 0
-}
-
-func indexOf(haystack, needle string) int {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return i
-		}
-	}
-	return -1
-}
-
 // The field names are camelCase and the controller parses them BY NAME. A
 // snake_case rename unmarshals to zero values rather than erroring, so the
 // click would arrive as clickType 0 — which String() renders as "unknown", and
@@ -184,11 +171,5 @@ func TestFieldNamesAreCamelCase(t *testing.T) {
 			t.Errorf("%s missing from %s — the controller reads these by name "+
 				"and a rename unmarshals to a zero value rather than failing", want, out)
 		}
-	}
-	// The button's own type field is nested and also camelCase-free (single
-	// word), but the internal name must never leak — it is unexported for a
-	// reason and the controller has no use for it.
-	if strings.Contains(string(out), "internalName") {
-		t.Errorf("the unexported internal name leaked onto the wire: %s", out)
 	}
 }
