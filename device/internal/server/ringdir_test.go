@@ -105,7 +105,6 @@ func TestDirectionColorPreservesGeometryAndLegacy(t *testing.T) {
 	}
 }
 
- 
 func TestDirectionColorFollowsListeningAnimation(t *testing.T) {
 	ring := &recordingRing{}
 	s := testServer(ring)
