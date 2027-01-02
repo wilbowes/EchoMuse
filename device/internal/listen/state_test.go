@@ -7,7 +7,7 @@ import "testing"
 func TestResolveWithoutAMicIsDegradedInEveryMode(t *testing.T) {
 	for _, onDevice := range []bool{false, true} {
 		for _, sess := range []bool{false, true} {
-			got, reason := Resolve("no mics", onDevice, sess, true, "")
+			got, reason := Resolve("no mics", onDevice, onDevice, sess, true, "")
 			if got != StateDegraded || reason != "no mics" {
 				t.Errorf("onDevice=%v sessions=%v: %s %q", onDevice, sess, got, reason)
 			}
@@ -28,12 +28,23 @@ func TestResolve(t *testing.T) {
 		{"no scorer is degraded, not streaming", true, true, false, StateDegraded},
 	}
 	for _, c := range cases {
-		got, reason := Resolve("", c.onDevice, c.sess, c.scorer, "")
+		got, reason := Resolve("", true, c.onDevice, c.sess, c.scorer, "")
 		if got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 		if got == StateDegraded && reason == "" {
 			t.Errorf("%s: degraded with no reason", c.name)
+		}
+	}
+}
+
+// Until the first config push nothing says how to listen, so no combination of
+// the rest may stream or claim to be listening privately.
+func TestResolveBeforeTheFirstConfigIsWaiting(t *testing.T) {
+	for i := 0; i < 8; i++ {
+		got, reason := Resolve("", false, i&1 != 0, i&2 != 0, i&4 != 0, "")
+		if got != StateWaiting || reason == "" {
+			t.Errorf("onDevice=%v sessions=%v scorer=%v: %s %q", i&1 != 0, i&2 != 0, i&4 != 0, got, reason)
 		}
 	}
 }

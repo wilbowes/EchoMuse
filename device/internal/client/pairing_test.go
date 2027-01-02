@@ -256,3 +256,19 @@ func writeFile(t *testing.T, path, s string) {
 		t.Fatal(err)
 	}
 }
+
+// An Echo held on the wrong network asks to pair and for new WiFi. Back on the
+// encrypted link it is paired, and must not go on asking.
+func TestTheWindowClosesOnceTheEncryptedLinkIsUp(t *testing.T) {
+	now := time.Now()
+	p := newPairState()
+	p.open(now, "a")
+	p.linked(false)
+	if !p.active(now, "a") {
+		t.Fatal("closed over plain, where pairing is still needed")
+	}
+	p.linked(true)
+	if p.active(now, "a") || p.keepAsking(now, "a") {
+		t.Fatal("still asking to pair on the encrypted link")
+	}
+}

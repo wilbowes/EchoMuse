@@ -1,5 +1,71 @@
 # Changelog
 
+## 2027.1.0-ea.1 (Early Access)
+
+**An Echo that has lost its WiFi can be given a new network from the Home Assistant app on your phone, or from Chrome.** Hold the action button for 7 s, and it offers setup over Bluetooth for 10 minutes; one more short press lets the phone in. It needs an Echo running emOS, with both updates below: the Echo's **Updates** tab shows an emOS panel if it does. The steps are in [Fixing problems](https://github.com/wilbowes/EchoMuse/blob/main/docs/fixing-problems.md#give-an-echo-new-wifi-from-your-phone).
+
+**The Echo still has to reach your controller.** In a house without your Home Assistant it joins the WiFi, but it can't answer you.
+
+**Version numbers now follow the calendar:** 2027.1.0 is January 2027's release, for the controller, the firmware and emOS alike. It comes after 2.29. The numbers aren't tied to Home Assistant's: 2027.1.0 doesn't need Home Assistant 2027.1. The three parts can also differ, because each one only changes number when it has changed.
+
+**Update in this order:** the controller, then the firmware (v2027.1.0-ea.1), then emOS (emos-v2027.1.0-ea.1). The controller offers both on each Echo's **Updates** tab. Keep the Echo powered while emOS updates, and don't unplug it for up to 15 minutes: [read this first](https://github.com/wilbowes/EchoMuse/blob/main/docs/fixing-problems.md#update-an-echo-and-recover-if-it-goes-wrong).
+
+**No database changes since 2.29.0.** You can go back to the 2.29.0 controller without restoring anything.
+
+### New
+
+- **WiFi setup over Bluetooth**, using the open Improv Wi-Fi standard. It starts only when you hold the button on an Echo that can't reach its controller, and the password is only accepted over an encrypted link (#1476).
+- **Save wake clips**, off by default and set on one Echo at a time. An Echo that listens for its own wake word can also send the 2 seconds before each wake, so you can play back a false one in Activity. The clip is sent after your command, never ahead of it, and muting discards it (#1466).
+- **How long the Echo waits for you to answer** when Home Assistant asks a question: 1 to 15 seconds, still 5 unless you change it (#1425).
+
+### Improved
+
+- **An Echo sends no audio until it has its settings.** For about a second after starting it could send some to your controller, if the controller asked, even when set to listen privately. Now it sends nothing until it's told how to listen (#1477).
+- **Whispered requests get through more often**: about 8 in 10 on our test Echo, up from 2 in 10 (#1445).
+- **The ring points at the person speaking**, not at the microphone in use, on the Echo Dot 2nd gen, Echo Dot 3rd gen and Echo 2nd gen (#1451, #1467, #1475).
+- **Your request uses about a tenth of the WiFi it did**: 22 kbps instead of 256 (#1449).
+- **"Stop" and pause act on music straight away**, even while the Echo is talking. They used to wait for the conversation to end (#1474).
+- **Pressing the action button during an announcement stops it** (#1464).
+- **An Echo left alone no longer writes to its flash every 30 seconds.** This affected 64-bit emOS and FireOS 5. The flash we checked showed no wear from it (#1469).
+- **Pickup has an Auto preset**, which is what the default always did. Front and Rear used the microphones at the sides, and now use the front and rear ones. If you chose either before, pick it again to get the right one (#1432).
+
+### Fixed
+
+- **An announcement during a ringing timer** played over the ring, and the ring then went silent for 8 to 11 seconds. They now take turns, and the timer's light stays on and steady until you stop it (#373).
+- **A WiFi change from the dashboard to a network without the controller never came back** on emOS. The Echo now returns to its old network after about 2 minutes and says why (#1476).
+- **A long announcement could make the controller drop a healthy Echo** (#1453).
+- Saying the wake word and then nothing no longer keeps the Echo listening to an empty room (#1448).
+- The green ring could stay lit for up to 27 seconds after the microphone had closed (#1440).
+- Cancelling a reply could make the next one end early, so the Echo listened while it was still talking (#1450, #1462).
+- The speaker could lock up after 12 hours of audio with no silent moment (#1463).
+- A wake word model uploaded again under the same name is used straight away, without a restart (#1455). A second word installed while an Echo reconnects is too (#1461).
+- A wake word model in use as an Echo's second word can no longer be deleted (#1468).
+- A saved wake sample now holds all the audio that set the wake word off. It used to stop just short of it (#1383).
+- With wake word detection on the controller, two Echoes starting together could stop one listening for a second (#1441).
+- The setup wizard no longer trusts a stock boot copy that was cut short, and hides Cancel while the boot partition is written, because it never stopped the write (#1433). It no longer calls two red lights a failed boot: on earlier emOS versions that was an Echo waiting for WiFi (#1431). With this emOS the ring empties while it waits, then pulses orange.
+
+### Removed
+
+- **Three app options that did nothing**: Wake word model, Wake word sensitivity and Device approval policy. Set them in the dashboard, as before (#1434).
+
+### Not tested yet
+
+- **WiFi setup over Bluetooth on an Echo Dot 3rd gen, from an Android phone, or in a browser other than Chrome on macOS.** If you try one, tell us how it went. Until you know it works on yours, make sure you could set the Echo up again over USB before you rely on this away from home.
+
+### Known issues
+
+- **On FireOS 5 (no emOS panel on the Echo's Updates tab), the Echo can drop off WiFi for about half a minute, or reboot by itself, within a few minutes of EchoMuse starting or after a button press.** This is not new. Echoes running emOS are not affected.
+- On FireOS 5, a wrong WiFi password entered in the dashboard takes 45 seconds to be reported. The Echo goes back to its old network by itself.
+- One-word commands said quietly, such as "stop", can still be missed (#1327).
+- Two wake words that sound alike can be confused: the Echo wakes once, but the Activity tab may name the other word.
+- A command spoken straight on from the wake word can still lose its first word now and then (#987, #1070).
+
+### Thanks
+
+For code: @mvanhorn (#1425), @costajohnt (#1450), @Seyamalam (#1383), and @DaSonOfPoseidon (#1410, #1411, #1419) for the code checks behind this release.
+
+For reports that led to a change: @Padde86 (#1293), @KaiPschm (#1400), @love2cad (#1424), @Elijaht-dev (#1444), @midiland (#1375), @ModulesUnraveled (#373) and @xster2 (#1327).
+
 ## 2.29.0-ea.5 (Early Access)
 
 **The SSH switch on an Echo's Config tab works without setting Advanced to Device first.** Nothing else changes from ea.4. Firmware stays at v2.21.0-ea.4 and emOS at emos-v0.12.

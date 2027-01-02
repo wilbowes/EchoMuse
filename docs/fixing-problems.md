@@ -41,6 +41,7 @@ Words used on this page:
 | Make one Echo quieter, or its replies louder | [Make one Echo quieter or louder](#make-one-echo-quieter-or-louder) |
 | Update it, or undo an update | [Update an Echo](#update-an-echo-and-recover-if-it-goes-wrong) |
 | Move it to a different WiFi network | [Move an Echo to a new WiFi network](#move-an-echo-to-a-new-wifi-network) |
+| Get it back online after its WiFi changed | [New WiFi from your phone](#give-an-echo-new-wifi-from-your-phone) |
 | Replace my router or mesh | [Replacing your router](#replacing-your-router-or-mesh) |
 | Fix an amber or red Link tile | [Fix a weak or lossy WiFi link](#fix-a-weak-or-lossy-wifi-link) |
 | Stop it listening overnight | [Quiet hours](#quiet-hours-stop-an-echo-listening-overnight) |
@@ -361,10 +362,148 @@ restore, so the warning above still applies.
 
 ---
 
+## Give an Echo new WiFi from your phone
+
+Use this when an Echo can't reach its old WiFi: you moved house, replaced the
+router, or changed the network's name or password. You stand next to the
+Echo and send it the new network over Bluetooth. The Echo keeps its name,
+its settings and its pairing with the controller.
+
+If the Echo is still online, [move it from the
+dashboard](#move-an-echo-to-a-new-wifi-network) instead.
+
+> [!IMPORTANT]
+> **Joining the WiFi is only half of it.** The Echo also has to reach your
+> controller, which runs with Home Assistant. If Home Assistant stays in
+> another house, the Echo joins the WiFi there but can't answer you. Don't
+> open the controller's ports to the internet to get round this.
+
+**You need:**
+
+- **An Echo running emOS**, our own small system, that has been set up
+  before. A new Echo needs the [Quick Start](quickstart.md).
+- **Firmware v2027.1.0 and emOS v2027.1.0, or later.** The Early Access
+  versions ending in `-ea.1` count too. With an older emOS, an Echo that has
+  been unplugged can't offer this, so update it before you move.
+- **The Home Assistant app on your phone**, with Bluetooth on and signed in
+  as an administrator. We've tested it on an iPhone. The app has to be able
+  to open your Home Assistant, so away from home you need the same remote
+  access you normally use. If you don't have any, [use a
+  computer](#use-a-computer-instead-of-a-phone), which doesn't need it.
+- **A network that uses WPA2, or WPA2/WPA3 mixed.** An Echo can't join a
+  WPA3-only network, one that asks for a username, or one with a sign-in
+  page, like a hotel's.
+
+> [!IMPORTANT]
+> **Type the WiFi name exactly as it's set up, including capitals.**
+> `HomeWifi` and `homewifi` are different networks, and the Echo won't guess
+> which one you meant.
+
+1. **Wait for the slow orange pulse.** It means the Echo can't reach the
+   controller. After you plug an Echo in, it can take a little over two
+   minutes to appear, and the blue ring empties while you wait.
+2. **Start WiFi setup.** Hold the action button, the one with the dot, for
+   seven seconds.
+
+   **You should see** a white flash, then a slow blue pulse. The Echo now
+   offers setup for ten minutes. Hold the button again if you need longer.
+3. **Find the Echo in the app.** Stand within a metre or two of it. In the
+   Home Assistant app, open **Settings → Devices & services**. Select **Add**
+   on the card named **EchoMuse** and four characters, which are the end of
+   the Echo's serial number.
+
+   You may see a second card for the same Echo that shows only an address.
+   Leave that one alone.
+4. **Enter the new network's name and password.**
+5. **Let your phone in.** When the app asks you to authorise it, press the
+   action button once. The lights beside it pulse to show you where.
+
+   **You should see** two blue lights running round the ring.
+6. **Pair when your phone asks.** Pairing encrypts the connection, so
+   somebody listening nearby can't read your password. Your phone doesn't keep the Echo in its
+   Bluetooth list.
+
+   **You should see** the app say that the Echo is connected. The ring goes
+   dark once the Echo has found the controller, usually within half a
+   minute.
+
+### Use a computer instead of a phone
+
+You can do the same from a browser, with no Home Assistant app. We've tested
+Chrome on a Mac. Firefox and Safari can't do it.
+
+1. Close the Home Assistant app on your phone. The Echo talks to one phone or
+   computer at a time.
+2. Hold the action button for seven seconds, until the ring pulses slow blue.
+3. In Chrome, open [improv-wifi.com](https://www.improv-wifi.com/) and select
+   the button under **Improv via BLE**. The page belongs to the setup standard
+   the Echo uses, and your browser talks to the Echo directly.
+4. Pick **EchoMuse** and the four characters from the list.
+5. Press the action button once when the page asks you to authorise it.
+6. Enter the new network's name and password. If your computer asks to pair,
+   accept.
+
+   **You should see** the ring go dark once the Echo has found the
+   controller, usually within half a minute.
+
+**Identify** on that page makes the Echo's ring pulse violet for 30 seconds, so
+you can tell which one you've picked.
+
+### If it doesn't work
+
+#### The app says it was unable to connect
+
+The Echo couldn't join, so it has gone back to the settings it had. The app
+shows the same message whatever the cause:
+
+1. Check the network's name first, including its capitals.
+2. Then check the password.
+3. If you're sure both are right, send them again. The first try after a
+   wrong password can fail even when the password is right.
+
+Close the message with the **X** in the corner before you try again. On an
+iPhone, the button on the message itself can leave the app stuck on
+**Connected**. Then select **Add** on the card again, and press the action
+button again when asked.
+
+#### The app says it worked, but the ring pulses orange
+
+The Echo is on the network, but the controller isn't reachable from there.
+This happens on a guest network, for example. Hold the action button for
+seven seconds and send it the network Home Assistant is on. Until you do, the
+Echo keeps the network you gave it. If Home Assistant is in another house, the
+Echo can't work from here. If the Echo has
+to stay on a separate network, it needs a
+[controller address](quickstart.md#stage-3--tell-the-echo-where-the-controller-is-only-if-it-cant-find-it).
+
+#### The Echo doesn't appear in the app
+
+- Check that the ring is pulsing blue. If it's orange, hold the action
+  button again.
+- Close the app completely and open it again. Check that your phone allows
+  it to use Bluetooth.
+- Look for an older name. An iPhone can keep showing the first name it saw.
+- Move closer, and make sure nobody else is setting up the same Echo. It
+  talks to one phone at a time.
+
+#### Holding the button doesn't turn the ring blue
+
+- **The ring is dark.** The Echo has its controller, so there's nothing to
+  fix. Change its WiFi [from the
+  dashboard](#move-an-echo-to-a-new-wifi-network).
+- **Orange lights take turns, or the ring pulses white.** The Echo's WiFi
+  works, and it needs [pairing or
+  approval](ring-and-buttons.md#orange-lights-taking-turns).
+- **The ring flashes white and goes back to orange.** The Echo's firmware is
+  too old for this. The way back is the setup wizard over USB, described
+  [below](#replacing-your-router-or-mesh).
+
+---
+
 ## Move an Echo to a new WiFi network
 
-Use this section when only the Echo is moving and the old network is
-staying. If you're replacing your router, see the [next section](#replacing-your-router-or-mesh).
+Use this section when the Echo is online now and can also pick up the new
+network from where it stands. If you're replacing your router, see the [next section](#replacing-your-router-or-mesh).
 
 The new network must use WPA2, or WPA2/WPA3 mixed, for its security. An
 Echo can't join a WPA3-only network.
@@ -384,8 +523,10 @@ That works in either of two cases:
 > itself. If the old network is already gone, the Echo has nowhere to go
 > back to and can't reach the controller.
 >
-> Getting it back then means running the full setup wizard again over
-> USB, from step 1, with the Echo in TWRP. TWRP is the recovery mode used
+> You can then [give it new WiFi from your
+> phone](#give-an-echo-new-wifi-from-your-phone). If the Echo's software is
+> too old for that, getting it back means running the full setup wizard
+> again over USB, from step 1, with the Echo in TWRP. TWRP is the recovery mode used
 > during setup. The wizard is the cure, but it carries the same risk as an
 > emOS update: it writes the boot partition again, and if the boot
 > partition is damaged, the Echo can't start. Keep the Echo powered while
@@ -501,7 +642,9 @@ the Echoes a controller address as described above.
 >   addresses is reachable.
 >
 > Switching the old router back on, with Home Assistant reachable from
-> it, brings the Echo back. If the old router is gone, the only way back
+> it, brings the Echo back. If the old router is gone, [give the Echo new
+> WiFi from your phone](#give-an-echo-new-wifi-from-your-phone). If its
+> software is too old for that, the only way back
 > is the full setup wizard over USB, from step 1, with the Echo in TWRP.
 > TWRP is the recovery mode used during setup. That run writes the boot
 > partition again ([Quick Start Stage 5, step
@@ -595,7 +738,9 @@ Echo is doing right now.
 - With the option **On this Echo**, which is the default, the line reads
   **Now: listening privately**. Nothing leaves the Echo until it hears
   its wake word. Then it sends what you say, until you stop speaking. A
-  false wake sends a few seconds you didn't mean to send.
+  false wake sends a few seconds you didn't mean to send. If the Echo's
+  **Save wake clips** switch is on, it also sends the 2 seconds before
+  each wake, and the **Now:** line says so.
 - With the option **On the controller**, the line reads **Now: streaming
   continuously**. The Echo sends its microphone to the controller all
   the time, on your network.
@@ -608,10 +753,16 @@ Whether that stays in your home or goes to a cloud service depends on how
 you set up your Home Assistant voice assistant. EchoMuse doesn't decide
 it.
 
-The controller keeps recordings only if the **Save utterances** setting
-is turned on. It's in the **03 Microphones** section, under **▸
-Advanced**. The setting is off by default. When it's on, the controller
-keeps the recordings of the last ten turns.
+The controller keeps recordings only if one of these is turned on. All
+three are off by default:
+
+- **Save utterances** keeps the last ten requests from each Echo. It's in
+  the **03 Microphones** section, under **▸ Advanced**.
+- **Save wake clips** keeps the 2 seconds before each wake. It's set on one
+  Echo at a time, for an Echo that listens for its own wake word.
+- **Save wake-word samples** keeps short clips around each wake. It works
+  when the controller listens for the wake word.
+
 [listening.md](listening.md) has the full rules.
 
 ---

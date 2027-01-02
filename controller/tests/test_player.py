@@ -1362,3 +1362,80 @@ def test_a_slow_read_while_well_ahead_is_not_a_stall(caplog):
             "a read that leaves the feed ahead of real time is not a stall"
     asyncio.run(main())
     em_player.SOURCE_STALL_MS = 500.0
+
+
+# ── D142: stop and pause during a ducked turn ────────────────────────────────
+
+
+def _ducked_turn(command, mix=True):
+    """Music playing, a turn takes the speaker, the user's command arrives.
+    Returns the session, the device, and the states HA was told, all read while
+    the turn is STILL running."""
+    told = []
+
+    async def notify(device_id, _state):
+        told.append(em_player.reported_state(device_id))   # as push_media_state does
+
+    async def run():
+        device = FakeDevice()
+        device.audio_mix_capable = mix
+        s = StubSession("office", periods=200, endless=True)
+        em_player._sessions["office"] = s
+        em_player._get_device = lambda _id: device
+        em_player._notify_state = notify
+        await s.play("http://ma/flow.mp3")
+        await asyncio.sleep(0.01)
+        await em_player.interrupt("office")
+        told.clear()
+        await command()
+        mid = (s.state, em_player.reported_state("office"), list(told),
+               [m["type"] for m in device.control_msgs])
+        await em_player.resume_interrupted("office")
+        end = s.state
+        await s.stop()
+        return mid, end
+    return asyncio.run(run())
+
+
+def test_stop_during_a_ducked_turn_stops_the_music_at_once():
+    (state, reported, told, wire), end = _ducked_turn(lambda: em_player.stop("office"))
+    assert state == reported == IDLE and told == [IDLE]
+    assert "music_flush" in wire and "speaker_flush" not in wire, "the reply must play on"
+    assert end == IDLE
+
+
+def test_pause_during_a_ducked_turn_pauses_the_music_at_once():
+    (state, reported, told, wire), end = _ducked_turn(lambda: em_player.pause("office"))
+    assert state == reported == PAUSED and told == [PAUSED]
+    assert "music_flush" in wire and "speaker_flush" not in wire
+    assert end == PAUSED, "the turn's end must not bring it back"
+
+
+def test_stop_replaces_a_play_still_waiting_for_the_turn():
+    async def both():
+        await em_player.play("office", "http://ma/other.mp3")
+        await em_player.stop("office")
+    (state, reported, told, _), end = _ducked_turn(both)
+    assert (state, reported, end) == (IDLE, IDLE, IDLE) and told[-1] == IDLE
+
+
+def test_home_assistant_is_told_what_a_deferred_command_will_do():
+    """An Echo with one plane still defers. HA must see the intent, not the
+    state the command is about to change."""
+    (_, reported, told, _), end = _ducked_turn(lambda: em_player.stop("office"), mix=False)
+    assert reported == IDLE and told == [IDLE] and end == IDLE
+    (_, reported, told, _), _ = _ducked_turn(
+        lambda: em_player.play("office", "http://ma/other.mp3"), mix=False)
+    assert reported == PLAYING and told == [PLAYING]
+
+
+def test_a_deferred_resume_with_nothing_paused_claims_nothing():
+    async def run():
+        device = FakeDevice()
+        device.audio_mix_capable = True
+        em_player._sessions["office"] = StubSession("office")
+        em_player._get_device = lambda _id: device
+        await em_player.interrupt("office")
+        await em_player.resume("office")
+        return em_player.reported_state("office")
+    assert asyncio.run(run()) == IDLE

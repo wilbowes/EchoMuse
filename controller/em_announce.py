@@ -201,13 +201,20 @@ async def _preannounce_then_play(
     log_name: str = "",
     tail: Optional[Callable[[bytes], bytes]] = None,
 ) -> bool:
-    """The chime, then the message. Returns whether the MESSAGE played."""
+    """
+    The chime and the message as ONE clip. Returns whether it played.
+
+    Played one after the other, each took the speaker for itself, and a
+    ringing timer rang between them (15LE, 2026-12-31). Both are fetched
+    first, so a message that never arrives has no chime announcing it.
+    """
+    chime = b""
     if preannounce_media_id:
         try:
-            await play_media(preannounce_media_id, fetch, play, log_name)
+            chime = await fetch(preannounce_media_id) or b""
         except Exception as e:
             log.warning(f"[{log_name}] Preannounce chime failed: {e}")
-    return await play_media(media_id, fetch, play, log_name, tail)
+    return await play_media(media_id, fetch, play, log_name, tail, lead=chime)
 
 
 async def play_media(
@@ -216,6 +223,7 @@ async def play_media(
     play: Optional[Callable[[bytes], Awaitable[object]]],
     log_name: str = "",
     tail: Optional[Callable[[bytes], bytes]] = None,
+    lead: bytes = b"",
 ) -> bool:
     """
     Fetch and play, with no reply to anyone. True if the audio reached the
@@ -230,6 +238,8 @@ async def play_media(
     A `play` callback returning False means the audio did not reach the
     speaker — cancelled by a mute or a button mid-playback. None (the common
     case) means it has no opinion and is taken as played.
+
+    `lead` is audio already in hand that plays first, in the same stream.
     """
     pcm_bytes = await fetch(media_id)
     if not pcm_bytes:
@@ -249,4 +259,4 @@ async def play_media(
         if len(pcm_bytes) != before:
             log.info(f"[{log_name}] Announce tail set: "
                      f"{len(pcm_bytes) - before:+d} bytes")
-    return await play(pcm_bytes) is not False
+    return await play(lead + pcm_bytes) is not False

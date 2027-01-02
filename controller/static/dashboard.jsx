@@ -4163,7 +4163,7 @@ function _wizardLogClass(msg, type) {
 // can come or go without renumbering the runner and the panels.
 const _EMOS_STEPS = [
   { id: 'connect_android', mode: 'android', label: 'Connect Device',    desc: 'Connect the Echo via USB. It can be booted into Android or already in TWRP. Appears as "AEOBC" or "AEORD" (Android) or "Echo" (TWRP) in the USB picker.' },
-  { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. Everything after this happens there.' },
+  { id: 'connect_twrp',    mode: 'twrp',    label: 'Connect to TWRP',   desc: 'Wait for the device to reach TWRP, then reconnect — it appears as "Echo" in the USB picker. The next few steps happen there.' },
   { id: 'escrow_boot',     mode: 'twrp',    label: 'Escrow Boot Image', desc: 'Read the stock boot partition off the device and keep a copy. This one file is both the build input and your backup if we need to roll back.' },
   { id: 'install_em',      mode: 'twrp',    label: 'Install EchoMuse',  desc: 'Push the server binary, startup script and TLS credentials to /data, which survives the boot-partition write.' },
   { id: 'build_emos',      mode: 'twrp',    label: 'Build emOS',        desc: 'The controller repacks your own escrowed image with the emOS init, reusing your kernel and device trees.' },
@@ -9689,7 +9689,7 @@ function ProvisionWizard({ token, onClose, knownDevices }) {
                 <div className="em-label" style={{ marginBottom: 6 }}>The ring</div>
                 <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 10, color: 'var(--text2)', lineHeight: 1.7 }}>
                   <div><strong>Blue arc growing</strong> — booting.</div>
-                  <div><strong>Two blue segments throbbing at the bottom</strong> — booted, waiting for WiFi (next step). They turn red after two minutes without WiFi. That is normal here: carry on.</div>
+                  <div><strong>Two blue segments throbbing at the bottom</strong> — booted, waiting for WiFi (next step). On emOS before 2027.1.0 they turn red after two minutes. That is normal here: carry on.</div>
                   <div><strong style={{ color: 'var(--ok)' }}>Filling to the top, then white</strong> — on the network. Done.</div>
                   <div><strong style={{ color: 'var(--warn)' }}>Solid amber</strong> — restoring its last good image. Leave it.</div>
                   <div><strong style={{ color: 'var(--warn)' }}>One red segment partway round, not moving</strong> — a boot stage failed. Recoverable, below.</div>
@@ -10349,6 +10349,15 @@ function onDeviceMode(config) {
   return ['off', 'shadow', 'on'].includes(v) ? v : 'off';
 }
 
+// What "On this Echo" means, under the setting. An Echo with wake clips on also
+// sends the 2 seconds before each wake, so the plain claim is not true of it
+// (docs/listening.md). The fleet page has no Echo to ask, so it names the case.
+function privateListeningText(listen) {
+  return 'the Echo listens for the wake word itself, and sends nothing until it hears it — then only what you say, until you stop'
+    + (!listen ? '. An Echo with Save wake clips on also sends the 2 seconds before'
+      : listen.clips ? ', and the 2 seconds before the wake word (wake clips are on)' : '');
+}
+
 // What an Echo is actually doing with its microphone, from its own report
 // (em_listen.resolve via /api/devices `listen`). One line, and it never says
 // private unless the Echo said so: `streams === null` is "not known yet".
@@ -10919,7 +10928,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
                   ? 'needs newer firmware on this Echo — the controller listens for now'
                   : onDeviceMode(config) === 'on'
                     ? (localCapable
-                        ? 'the Echo listens for the wake word itself and sends nothing until it hears it — then only what you say, until you stop'
+                        ? privateListeningText(listen)
                         : "this Echo's firmware still streams all the time in this mode — update it for private listening")
                     : onDeviceMode(config) === 'shadow'
                       ? 'diagnostic: streams all the time, and both the Echo and the controller score it so Activity can compare them'
@@ -11044,7 +11053,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 04 RING */}
       <Stage n="04" title="Ring"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; red always means the mics are off."
+        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change. A solid red ring means the mics are off."
         scope={scopeEl('ring')} dim={secStyle('ring')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
@@ -11955,7 +11964,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
                       {checksOn ? (
                         <NumberField
                           label="How often" unit="hours" value={hours} min={1} max={168}
-                          sub="How long the controller waits between polls. Firmware, emOS and controller releases are all read in one request."
+                          sub="How long the controller waits between polls. Each poll checks for firmware, emOS and controller releases."
                           onChange={h => { lastInterval.current = h * 3600;
                                            setSysVal('update_check_interval', h * 3600); }}/>
                       ) : (
@@ -12035,7 +12044,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
             <div style={{ maxWidth: 640 }}>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
                 Admins approve devices, change config and can open a root shell to any device.
-                Read-only accounts see status only. An account with an HA badge gets its sign-in
+                Read-only accounts can look but not change anything, and they don't see or hear what was said. An account with an HA badge gets its sign-in
                 from Home Assistant; its ROLE is still set here and never overwritten by a login.
                 An account marked SSO signs in through your identity provider and its role follows
                 its group membership there, so it is changed in the provider, not here.

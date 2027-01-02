@@ -7,7 +7,7 @@ the page says when.
 
 ## What you see, and what to do
 
-<img src="images/ring/patterns.svg" width="720" alt="Twelve ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, starting up, joining the WiFi, connected, and can't join the WiFi">
+<img src="images/ring/patterns.svg" width="720" alt="Twelve ring patterns: listening, working on it, speaking, muted, volume, timer, can't connect, needs pairing again, starting up, joining the WiFi, connected, and ready for new WiFi">
 
 In the pictures, circles in the middle mean the lights are pulsing, and an arrow
 shows which way the light is moving.
@@ -30,9 +30,10 @@ ones change.
 | Fast yellow-orange pulse, and an alarm | [A timer is ringing](#an-alarm-and-a-fast-pulse-a-timer) | Tap the action button |
 | Slow orange pulse that doesn't stop | [Can't connect](#slow-orange-it-cant-connect) | Wait ten minutes |
 | Orange lights taking turns | [Needs pairing again](#orange-lights-taking-turns) | Ask whoever set it up |
+| Slow blue pulse, all the way round | [Ready for new WiFi](#blue-after-you-hold-the-button-new-wifi) | Open the Home Assistant app |
+| Two blue lights running round | [Taking new WiFi](#blue-after-you-hold-the-button-new-wifi) | Wait |
 | Blue, moving or filling up | [Starting up](#blue-its-starting-up) | Wait, and don't unplug it |
 | Blue, with the two bottom lights pulsing | [Joining the WiFi](#blue-its-starting-up) | Wait two minutes |
-| Blue, with the two bottom lights red | [Can't join the WiFi](#if-it-gets-stuck) | Check the WiFi |
 | One red light, not moving (rare) | [Didn't start](#if-it-gets-stuck) | Ask whoever set it up |
 | Solid orange, all the way round (rare) | [About to restart](#if-the-ring-turns-solid-orange) | Wait, and don't unplug it |
 | Slow white pulse | [Waiting for approval](#white-or-violet-someone-is-setting-it-up) | Ask whoever set it up |
@@ -122,6 +123,10 @@ If it's still pulsing orange after that, look at your other Echoes:
 > ring is blue, or solid orange all the way round, leave the Echo plugged in and
 > see [Blue: it's starting up](#blue-its-starting-up).
 
+- **Its WiFi has changed.** If you moved house, or changed the network's name
+  or password, [give it new WiFi from your
+  phone](fixing-problems.md#give-an-echo-new-wifi-from-your-phone).
+
 ### Orange lights taking turns
 
 If half the lights fade up while the other half fade down, the Echo needs to be
@@ -151,6 +156,20 @@ as an admin to the EchoMuse dashboard, the web page that manages your Echoes.
   which Echo this is. It stops after 30 seconds. Until then, the ring shows
   nothing else, not even that the Echo is muted.
 
+## Blue after you hold the button: new WiFi
+
+When an Echo can't reach the controller, holding the action button for seven
+seconds makes it ready to take new WiFi from your phone:
+
+- **A slow blue pulse**: it's waiting for a phone. This lasts ten minutes.
+- **The lights beside the action button pulse**: a phone has connected. Press
+  the action button to let it in.
+- **Two blue lights running round**: you've pressed the action button to let
+  your phone in, or the Echo is joining the network.
+
+[New WiFi from your phone](fixing-problems.md#give-an-echo-new-wifi-from-your-phone)
+has the steps.
+
 ## Blue: it's starting up
 
 An Echo usually takes about a minute to start. After you plug it in:
@@ -158,7 +177,8 @@ An Echo usually takes about a minute to start. After you plug it in:
 1. The ring fills with blue, clockwise from the bottom. For the first few seconds
    you may see a light running round a blue ring instead.
 2. The two lights at the bottom pulse while the Echo joins your WiFi. This is
-   usually the longest part.
+   usually the longest part. The rest of the ring empties from the top while
+   it waits, and fills again when the Echo joins.
 3. A burst of light runs up both sides of the ring, flashes white at the top and
    fades out. The Echo has joined your WiFi.
 
@@ -185,13 +205,13 @@ it another few minutes, then tell whoever set it up that an update failed.
 
 ### If it gets stuck
 
-- **The two bottom lights keep pulsing for more than two minutes.** The Echo
+- **The two bottom lights keep pulsing in a full blue ring.** The Echo
   doesn't know your WiFi's details, and waits like this until someone
   [adds them](quickstart.md#step-8-configure-wifi).
-- **The two bottom lights turn red.** The Echo has tried for two minutes and
-  can't join the WiFi. It keeps trying, so check that the WiFi is on. If its
-  name or password has changed, follow
-  [Replacing your router or mesh](fixing-problems.md#replacing-your-router-or-mesh).
+- **The ring empties over two minutes and then pulses orange.** The Echo
+  can't join the WiFi. It keeps trying, so check that the WiFi is on. If the
+  WiFi's name or password has changed,
+  [give the Echo new WiFi from your phone](fixing-problems.md#give-an-echo-new-wifi-from-your-phone).
 - **One light turns red partway round and stops, or a light keeps running round
   a blue ring for more than a minute.** Something on the Echo didn't start. Don't
   keep unplugging it and plugging it back in, because that can make it harder to
@@ -215,8 +235,10 @@ still runs Amazon's FireOS may look different while it starts.
 - **Tap while a timer rings** to stop the alarm.
 - **Hold for about a second** to run a Home Assistant automation. If nobody has
   set one up for the button, nothing happens.
-- **Hold for seven seconds** when the Echo needs pairing. At any other time,
-  this is the same as any other hold.
+- **Hold for seven seconds** when the Echo can't reach the controller. It then
+  asks to be paired, or takes
+  [new WiFi from your phone](fixing-problems.md#give-an-echo-new-wifi-from-your-phone).
+  At any other time, this is the same as any other hold.
 
 A tap can [run an automation too](configuration.md#make-the-tap-an-event-instead),
 but then it no longer starts a request.

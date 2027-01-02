@@ -1055,6 +1055,16 @@ hardware.
 
 ## Ducking: music and voice are separate planes on the device
 
+- **2026-12-30, D142: a stop said or sent during a voice turn waited for the
+  whole conversation.** 15LE: stop at 17:04:04 took effect at 17:04:58, because
+  the assistant kept asking which player was meant and each follow-up held the
+  speaker. The deferral dates from Echoes with one plane, where the music was
+  already paused on the wire. On one that ducks, `music_flush` cannot touch the
+  reply, so stop and pause now act at once; play and resume still wait. Home
+  Assistant had shown `playing` throughout: `push_media_state` sends
+  `reported_state` whatever it is handed, and that ignored `pending`.
+  `reported_state` now answers with what the deferred command will leave.
+
 **A voice turn DUCKS music; it does not pause it** — on firmware announcing
 the `audio_mix` capability. Music rides its own frame types (`0x04`/`0x05`)
 into a second buffer on the device, and the two are mixed at the ALSA write.

@@ -64,7 +64,8 @@ PATTERNS = [
     ("Joining the WiFi", "two bottom lights pulse", leds(BLUE, _0=HEAD, _11=HEAD), "pulse"),
     # anim_finale: pairs light from the bottom up both sides, meet at the top, flash white and fade.
     ("Connected", "a burst up both sides", leds(BLUE, **{f"_{k}": HEAD for k in (0, 1, 2, 3, 8, 9, 10, 11)}), "burst"),
-    ("Can't join the WiFi", "two bottom lights red", leds(BLUE, _0=RED, _11=RED), ""),
+    # cmd/wifisetup.go setupRing: RingWaiting, the pulse; the two lights that go round are RingOpen.
+    ("Ready for new WiFi", "slow blue pulse", leds(BLUE), "pulse"),
 ]
 
 

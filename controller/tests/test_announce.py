@@ -236,11 +236,11 @@ def test_a_long_clip_is_played_to_its_end():
             preannounce_media_id="http://ha/chime.flac",
         )
     )
-    assert finished == [True, True] and replies.calls == [True]
+    assert finished == [True] and replies.calls == [True]
 
 
-def test_a_fetch_that_hangs_after_the_chime_still_times_out():
-    """Playing the chime must not leave the message's fetch without its cap."""
+def test_a_message_that_hangs_after_the_chime_still_times_out():
+    """Having the chime must not leave the message's fetch without its cap."""
     replies = Replies()
 
     async def fetch(url):
@@ -496,7 +496,7 @@ def test_the_message_gets_the_tail_and_the_chime_does_not():
     asyncio.run(em_announce.run(
         "msg", fetch=fetch, play=play, on_finished=lambda ok: None,
         preannounce_media_id="chime", tail=lambda pcm: pcm[:3]))
-    assert played == [b"CHIME---", b"MES"]
+    assert played == [b"CHIME---MES"], "one clip: a timer rang between two (15LE, 2026-12-31)"
 
 
 def test_only_a_message_the_echo_listens_after_is_trimmed():

@@ -60,6 +60,7 @@
 package wifi
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -108,7 +109,6 @@ const (
 	// cycle alone can eat most of it. Reverts re-associate to a known
 	// network well inside 20s, so only first-join pays the longer wait.
 	associateTimeout = 45 * time.Second
-	ipTimeout        = 20 * time.Second
 	// The reconnect gate covers mDNS rediscovery plus the control client's
 	// 5s retry cadence; generous because a false negative reverts a
 	// perfectly good network change.
@@ -160,6 +160,16 @@ var (
 	// is not root and cannot hand a file to AID_WIFI, and the uid it asks for
 	// is the whole assertion.
 	chownFile = os.Chown
+	// ipTimeout covers init noticing that its old DHCP client has no address
+	// any more (four 5 s turns, dropAddr) and a new one getting a lease.
+	ipTimeout = 45 * time.Second
+
+	// The steps of a change that need the hardware, so its decisions can be
+	// tested without it.
+	applyConf   = reloadConf
+	waitAssoc   = waitForAssociation
+	hasIPv4     = func() bool { return currentIPv4() != "" }
+	carrierPath = "/sys/class/net/" + iface + "/carrier"
 )
 
 func onEmOS() bool { return baseOS() == platform.EmOS }
@@ -638,12 +648,16 @@ func associatedTo(ssid []byte) bool {
 // waitForAssociation polls for association to ssid, logging the raw
 // supplicant state every 5s so a timeout in the field says what the
 // framework was doing (SCANNING vs 4WAY_HANDSHAKE vs INTERFACE_DISABLED).
-func waitForAssociation(ssid []byte, timeout time.Duration) bool {
+// It ends early when the supplicant says the passphrase is wrong (refused.go).
+func waitForAssociation(ssid []byte, timeout time.Duration) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	refused := watchRefused(ctx)
 	deadline := time.Now().Add(timeout)
 	lastDiag := time.Now()
 	for time.Now().Before(deadline) {
 		if associatedTo(ssid) {
-			return true
+			return nil
 		}
 		if time.Since(lastDiag) >= 5*time.Second {
 			state := "?"
@@ -656,10 +670,18 @@ func waitForAssociation(ssid []byte, timeout time.Duration) bool {
 			log.Printf("[wifi] waiting for association to %q — wpa_state=%s", SSIDText(ssid), state)
 			lastDiag = time.Now()
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-refused:
+			// It may have got in meanwhile, on the last try.
+			if !associatedTo(ssid) {
+				return fmt.Errorf("%q refused the passphrase %d times: it is probably wrong", SSIDText(ssid), refusals)
+			}
+			return nil
+		case <-time.After(time.Second):
+		}
 	}
 	log.Printf("[wifi] timed out waiting for association to %q (%s)", SSIDText(ssid), timeout)
-	return false
+	return fmt.Errorf("did not associate to %q within %s (wrong passphrase or AP out of range?)", SSIDText(ssid), timeout)
 }
 
 func setResult(r Result) {
@@ -703,14 +725,58 @@ func Commit() {
 // the control WebSocket is currently registered with the controller.
 // The outcome lands in TakeResult either way.
 func Change(ssidBytes []byte, psk string, connected func() bool) {
+	ssid := SSIDText(ssidBytes)
+	if err := change(ssidBytes, psk, connected); err != nil {
+		setResult(Result{OK: false, SSID: ssid, Error: err.Error()})
+		return
+	}
+	// Connected on the new network. Marker + backup stay until the
+	// controller acknowledges with wifi_commit.
+	log.Printf("[wifi] change to %q succeeded — awaiting commit from controller", ssid)
+	setResult(Result{OK: true, SSID: ssid})
+}
+
+// Join is the change someone standing at an Echo with no network asks for
+// (internal/wifisetup). Associating and getting an address is enough: it does
+// not wait for a controller, and what it joined is kept at once. The network
+// it replaces is the one that stopped working, so going back to it because the
+// controller is elsewhere would strand the Echo again. A network that cannot
+// be joined is still rolled back. Runs synchronously; the outcome is the
+// caller's to report, never the controller's.
+func Join(ssidBytes []byte, psk string) error {
+	if err := change(ssidBytes, psk, nil); err != nil {
+		return err
+	}
+	clearMarker()
+	_ = os.Remove(backupPath())
+	log.Printf("[wifi] joined %q and kept it", SSIDText(ssidBytes))
+	return nil
+}
+
+// Online reports whether the Echo is on a network: associated, with an
+// address. The address alone outlives the link it came from.
+func Online() bool {
+	b, err := os.ReadFile(carrierPath) // EINVAL while the interface is down
+	return err == nil && strings.TrimSpace(string(b)) == "1" && hasIPv4()
+}
+
+// Configured reports whether the Echo has ever been given a network.
+func Configured() bool {
+	read, _ := confPaths()
+	b, err := os.ReadFile(read)
+	return err == nil && strings.Contains(string(b), "network={")
+}
+
+// change is the switch itself, rolled back on any failure. connected, when
+// not nil, is a last gate: the controller must be reached too.
+func change(ssidBytes []byte, psk string, connected func() bool) error {
 	// Everything below reports and logs the display name; the bytes are what
 	// the conf and the association gate use.
 	ssid := SSIDText(ssidBytes)
 	mu.Lock()
 	if inFlight {
 		mu.Unlock()
-		setResult(Result{OK: false, SSID: ssid, Error: "another WiFi change is already in progress"})
-		return
+		return fmt.Errorf("another WiFi change is already in progress")
 	}
 	inFlight = true
 	pending = nil
@@ -722,8 +788,7 @@ func Change(ssidBytes []byte, psk string, connected func() bool) {
 	}()
 
 	if err := validate(ssidBytes, psk); err != nil {
-		setResult(Result{OK: false, SSID: ssid, Error: err.Error()})
-		return
+		return err
 	}
 
 	log.Printf("[wifi] change requested → %q", ssid)
@@ -731,61 +796,56 @@ func Change(ssidBytes []byte, psk string, connected func() bool) {
 	readPath, _ := confPaths()
 	old, err := os.ReadFile(readPath)
 	if err != nil {
-		setResult(Result{OK: false, SSID: ssid, Error: fmt.Sprintf("cannot read current config: %v", err)})
-		return
+		return fmt.Errorf("cannot read current config: %v", err)
 	}
 	if err := os.WriteFile(backupPath(), old, 0o600); err != nil {
-		setResult(Result{OK: false, SSID: ssid, Error: fmt.Sprintf("cannot write backup: %v", err)})
-		return
+		return fmt.Errorf("cannot write backup: %v", err)
 	}
 	mk, _ := json.Marshal(marker{NewSSID: ssid, StartedAt: time.Now().Unix()})
 	if err := writeMarker(markerP, mk); err != nil {
-		setResult(Result{OK: false, SSID: ssid, Error: fmt.Sprintf("cannot write pending marker: %v", err)})
-		return
+		return fmt.Errorf("cannot write pending marker: %v", err)
 	}
 
-	revert := func(reason string) {
+	revert := func(reason error) error {
 		log.Printf("[wifi] change to %q failed (%s) — reverting", ssid, reason)
 		// Restore with WiFi down (see reloadConf) — but if the restore
 		// write fails, conf is beyond self-healing: leave the marker so
 		// RecoverIfPending retries on next start.
-		restoreErr := reloadConf(string(old))
+		restoreErr := applyConf(string(old))
 		if restoreErr != nil {
 			log.Printf("[wifi] REVERT FAILED: %v — marker left for recovery on restart", restoreErr)
 		} else {
 			clearMarker()
 			_ = os.Remove(backupPath())
+			dropAddr()
 		}
-		waitFor("re-association after revert", associateTimeout, associated)
-		setResult(Result{OK: false, SSID: ssid, Error: reason})
+		// Not for Join: the old network was already gone, and somebody is
+		// waiting at the Echo for the answer.
+		if connected != nil {
+			waitFor("re-association after revert", associateTimeout, associated)
+		}
+		return reason
 	}
 
-	if err := reloadConf(composeConf(ssidBytes, psk)); err != nil {
-		revert(err.Error())
-		return
+	if err := applyConf(composeConf(ssidBytes, psk)); err != nil {
+		return revert(err)
 	}
+	dropAddr()
 
-	if !waitForAssociation(ssidBytes, associateTimeout) {
-		revert(fmt.Sprintf("did not associate to %q within %s (wrong passphrase or AP out of range?)", ssid, associateTimeout))
-		return
+	if err := waitAssoc(ssidBytes, associateTimeout); err != nil {
+		return revert(err)
 	}
 	log.Printf("[wifi] associated to %q", ssid)
 
-	if !waitFor("IPv4 address", ipTimeout, func() bool { return currentIPv4() != "" }) {
-		revert(fmt.Sprintf("associated to %q but no IP within %s (DHCP problem?)", ssid, ipTimeout))
-		return
+	if !waitFor("IPv4 address", ipTimeout, hasIPv4) {
+		return revert(fmt.Errorf("associated to %q but no IP within %s (DHCP problem?)", ssid, ipTimeout))
 	}
 	log.Printf("[wifi] got IP %s", currentIPv4())
 
-	if !waitFor("controller reconnect", reconnectTimeout, connected) {
-		revert(fmt.Sprintf("joined %q (IP %s) but could not reach the controller within %s — wrong VLAN or isolated network?", ssid, currentIPv4(), reconnectTimeout))
-		return
+	if connected != nil && !waitFor("controller reconnect", reconnectTimeout, connected) {
+		return revert(fmt.Errorf("joined %q (IP %s) but could not reach the controller within %s — wrong VLAN or isolated network?", ssid, currentIPv4(), reconnectTimeout))
 	}
-
-	// Connected on the new network. Marker + backup stay until the
-	// controller acknowledges with wifi_commit.
-	log.Printf("[wifi] change to %q succeeded — awaiting commit from controller", ssid)
-	setResult(Result{OK: true, SSID: ssid})
+	return nil
 }
 
 // readMarker returns the pending-change marker, ours or the legacy one.

@@ -251,6 +251,7 @@ class FakeEcho:
     device_id: str = "G0K0SCEN0001"
     capabilities: list[str] = field(default_factory=lambda: list(ECHO_CAPS))
     control: list[dict] = field(default_factory=list)   # everything the controller sent
+    control_at: list[float] = field(default_factory=list)   # when each arrived
     voice: bytearray = field(default_factory=bytearray)  # 0x02 payloads, in order
     voice_eos: int = 0                                   # 0x03 count
     features: list[str] = field(default_factory=list)
@@ -295,6 +296,7 @@ class FakeEcho:
         async for raw in self._ctl:
             msg = json.loads(raw)
             self.control.append(msg)
+            self.control_at.append(time.monotonic())
             if msg.get("type") == "shell_open" and self.fs_root is not None:
                 self._tasks.append(asyncio.create_task(self._shell_session()))
             if msg.get("type") == "ping":

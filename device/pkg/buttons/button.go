@@ -3,8 +3,7 @@ package buttons
 type ButtonType string
 
 type Button struct {
-	internalName string
-	Type         ButtonType `json:"type"`
+	Type ButtonType `json:"type"`
 }
 
 type ClickType uint16

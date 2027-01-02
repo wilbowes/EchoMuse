@@ -3,6 +3,7 @@ package server
 import (
 	"log"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -114,6 +115,24 @@ type animator struct {
 	// provisional is the generation of the listening ring painted at a wake,
 	// before the controller has answered; 0 when there is none.
 	provisional int
+	// The pulse now showing: its generation, look and when its throb began.
+	pulseGen   int
+	pulseSpec  AnimSpec
+	pulseStart time.Time
+}
+
+// pulseFrom returns when the throb of pulse gen began. The same pulse sent
+// again while it is showing carries on where it was: the controller renews a
+// ringing timer's light at every ring, and starting over each time dropped it
+// to its dimmest part way through a throb (15LE, 2026-12-31). Caller holds mu.
+func (a *animator) pulseFrom(gen int, spec AnimSpec, now time.Time) time.Time {
+	same := a.pulseGen != 0 && a.pulseGen == gen-1 &&
+		a.pulseSpec.PeriodMs == spec.PeriodMs && slices.Equal(a.pulseSpec.Colors, spec.Colors)
+	if !same {
+		a.pulseStart = now
+	}
+	a.pulseGen, a.pulseSpec = gen, spec
+	return a.pulseStart
 }
 
 const defaultAnimPeriod = 80 * time.Millisecond
@@ -158,6 +177,10 @@ func (s *Server) startAnim(spec AnimSpec, provisional bool) {
 	if provisional {
 		s.anim.provisional = gen
 	}
+	var pulseStart time.Time
+	if spec.Pattern == "pulse" {
+		pulseStart = s.anim.pulseFrom(gen, spec, time.Now())
+	}
 	s.anim.mu.Unlock()
 
 	switch spec.Pattern {
@@ -171,7 +194,7 @@ func (s *Server) startAnim(spec AnimSpec, provisional bool) {
 	case "spin", "rotate":
 		go s.runAnim(gen, spec)
 	case "pulse":
-		go s.runPulse(gen, spec)
+		go s.runPulse(gen, spec, pulseStart)
 	case "meter":
 		go s.runMeter(gen, spec)
 	default:
@@ -240,8 +263,9 @@ func (s *Server) getAudioLevel() float64 {
 }
 
 // runPulse throbs the palette sinusoidally between 15% and 100% brightness
-// over PeriodMs (default 2s) until replaced or TTL-expired.
-func (s *Server) runPulse(gen int, spec AnimSpec) {
+// over PeriodMs (default 2s), counted from start, until replaced or
+// TTL-expired.
+func (s *Server) runPulse(gen int, spec AnimSpec, start time.Time) {
 	cycle := 2 * time.Second
 	if spec.PeriodMs > 0 {
 		cycle = time.Duration(spec.PeriodMs) * time.Millisecond
@@ -251,7 +275,6 @@ func (s *Server) runPulse(gen int, spec AnimSpec) {
 		deadline = time.Now().Add(time.Duration(spec.TTLSec) * time.Second)
 	}
 	base := paletteFrame(spec.Colors)
-	start := time.Now()
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	for {

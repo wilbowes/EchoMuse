@@ -76,6 +76,10 @@ func hiddenOrEmpty(b []byte) bool {
 	return true
 }
 
+// Validate is validate for a caller that has a network to check and nothing to
+// write yet.
+func Validate(ssid []byte, psk string) error { return validate(ssid, psk) }
+
 // validate checks a network against what WPA2-Personal allows: an SSID of 1–32
 // bytes, and a passphrase that is empty (an open network), 64 hex digits (a raw
 // PSK), or 8–63 printable ASCII characters. Anything else is refused here,
