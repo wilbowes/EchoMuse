@@ -893,8 +893,8 @@ have worked. See
 
 #### ⚠ … auto-rolled back
 
-The new firmware didn't start. The Echo went back to its old version by
-itself and is working.
+The new firmware didn't start, or couldn't reach the controller within ten
+minutes. The Echo went back to its old version by itself and is working.
 
 #### Device reconnected on X (expected Y)
 

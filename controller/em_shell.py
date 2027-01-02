@@ -223,7 +223,7 @@ _TRANSFER_STAGES = {
     "shell":   "could not open a shell session on the device — no data was sent",
     "decoder": "no base64 decoder found on the device — no data was sent",
     "md5tool": "device has no md5 tool, refusing to send unverified",
-    "send":    "timed out part-way through sending",
+    "send":    "stopped part-way through sending",
     "verify":  "sent, but timed out waiting for md5 verification",
     "corrupt": "arrived corrupt — md5 did not match what was sent",
     "error":   "transfer error",
@@ -250,6 +250,50 @@ def _b64_lines(data: bytes) -> list[str]:
     """
     import base64
     return base64.encodebytes(data).decode("ascii").splitlines(keepends=True)
+
+
+# A file goes in pieces, and each is acknowledged by the Echo before the next
+# is sent. Nothing else here waits for the link: sent whole, 20MB of base64
+# queued in front of the keepalive ping, which then timed out and closed the
+# connection (51 s into an update over the relay, 2026-12-30, D144). One piece
+# is the most that is ever queued, so a transfer runs at whatever the link can
+# carry, with no speed to configure.
+#
+# 2300 lines is 128KB of file, 175KB on the wire: a tenth of a second at home,
+# and a ping behind it still answers in time on a 50 kbit/s link.
+_CHUNK_LINES = 2300
+_DELIM = "__END_B64_42__"   # the '_' is not in the base64 alphabet
+
+# No acknowledgement for this long is a link that has stopped.
+CHUNK_STALL_S = 60.0
+
+
+async def _send_chunks(ws, lines: list[str], decode_cmd: str, landing: str) -> str | None:
+    """Append `lines` to `landing` on the device. Returns what went wrong, or
+    None. The first piece truncates, so a leftover from a failed attempt goes."""
+    total = max(1, -(-len(lines) // _CHUNK_LINES))
+
+    async def one(n: int) -> bool:
+        await ws.send(f"{decode_cmd} << '{_DELIM}' {'>>' if n else '>'} {landing} && "
+                      f"echo CHUNK_{n}_OK || echo CHUNK_{n}_BAD\n")
+        await _send_b64_lines(ws, lines[n * _CHUNK_LINES:(n + 1) * _CHUNK_LINES])
+        await ws.send(f"{_DELIM}\n")
+        buf = ""
+        while f"CHUNK_{n}_OK" not in buf:
+            msg = await ws.recv()
+            buf += msg.decode("utf-8", errors="replace") if isinstance(msg, bytes) else msg
+            if f"CHUNK_{n}_BAD" in buf:
+                log.error(f"[api] Writing {landing} failed on the device: {buf!r}")
+                return False
+        return True
+
+    for n in range(total):
+        try:
+            if not await asyncio.wait_for(one(n), CHUNK_STALL_S):
+                return f"the device could not write part {n + 1} of {total}"
+        except asyncio.TimeoutError:
+            return f"no answer for {CHUNK_STALL_S:.0f}s, at part {n + 1} of {total}"
+    return None
 
 
 async def _send_b64_lines(ws, lines: list[str]) -> None:
@@ -287,8 +331,8 @@ async def stream_file(live, data: bytes, dest: str,
 
     Detects available base64 decoder (busybox base64, python3, python) before
     transferring, since 'base64' is not always in PATH on Android/FireOS.
-    Uses a heredoc so no intermediate .b64 file is needed.
-    The heredoc delimiter contains '_' which is not in the base64 alphabet.
+    Sent as acknowledged heredocs (_send_chunks), so no intermediate .b64
+    file is needed and nothing queues on a slow link.
 
     **md5 decides success, not the shell's exit status.** Bytes land in
     `{dest}.part` and are renamed only once their md5 matches what we sent, so
@@ -303,7 +347,6 @@ async def stream_file(live, data: bytes, dest: str,
     a busybox-less device as a contemplated state. Firmware passes True.
     """
     device_id     = live.device_id
-    DELIM         = "__END_B64_42__"
     DETECT_MARKER = "__DETECT_DONE__"
 
     try:
@@ -422,7 +465,7 @@ async def stream_file(live, data: bytes, dest: str,
         # ── Heredoc transfer ─────────────────────────────────────────────────
         lines = await asyncio.get_running_loop().run_in_executor(None, _b64_lines, data)
         log.info(f"[api] Transferring {len(data):,} bytes to {dest} "
-                 f"({len(lines)} base64 lines via heredoc)")
+                 f"({len(lines)} base64 lines)")
 
         # Bytes land in .part; only a matching md5 promotes them to dest. With
         # no md5 tool there is nothing to promote against, so write straight to
@@ -430,24 +473,14 @@ async def stream_file(live, data: bytes, dest: str,
         # for the payloads where that is not acceptable).
         landing = f"{dest}.part" if md5_cmd else dest
 
-        # Single shell command: decode heredoc → landing, set permissions,
-        # confirm. chmod here rather than after the rename so the mode travels
-        # with the file and dest is never briefly present with the wrong one.
-        await ws.send(
-            f"{decode_cmd} << '{DELIM}' > {landing} && "
-            f"chmod {mode} {landing} && "
-            f"echo TRANSFER_OK\n"
-        )
+        wrong = await _send_chunks(ws, lines, decode_cmd, landing)
+        if wrong:
+            log.error(f"[api] Transfer to {dest} stopped: {wrong}")
+            return _transfer_failed("send", wrong)
 
-        # Each line already ends with \n from encodebytes. The yield is inside
-        # _send_b64_lines: send() does not return to the loop on its own.
-        await _send_b64_lines(ws, lines)
-
-        # Close heredoc; shell now executes the decode pipeline
-        await ws.send(f"{DELIM}\n")
-        log.info("[api] Heredoc sent — waiting for TRANSFER_OK")
-
-        # Wait for confirmation (decode of ~13 MB on ARM takes a few seconds)
+        # chmod here rather than after the rename so the mode travels with the
+        # file and dest is never briefly present with the wrong one.
+        await ws.send(f"chmod {mode} {landing} && echo TRANSFER_OK\n")
         deadline    = time.monotonic() + 120
         transferred = False
         while time.monotonic() < deadline:

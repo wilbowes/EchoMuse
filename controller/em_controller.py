@@ -437,6 +437,7 @@ async def handle_control(ws: WebSocketServerProtocol, secure: bool = False):
         # the dashboard shows them without a query. Absent on older firmware.
         device.boot_reason = msg.get("boot_reason") or None
         device.boot_id = msg["boot_id"] if isinstance(msg.get("boot_id"), str) and msg["boot_id"] else None
+        device.firmware_trial = msg.get("firmware_trial") is True  # em_firmware_trial
         if device.boot_id:
             em_dbwriter.submit(db.record_boot, device_id, device.boot_id,
                                msg.get("version"), device.boot_reason)
@@ -1078,7 +1079,7 @@ async def main():
                 try:   # the relay must never take the home link down with it
                     await em_relay_service.start(_route, tls_ctx, tls_dir)
                 except Exception as e:
-                    log.error(f"Relay setup failed - connecting from away is off: {e}")
+                    log.exception(f"Relay setup failed - connecting from away is off: {e}")
             if em_link_gate.REQUIRE_DEVICE_TLS:
                 log.info("REQUIRE_DEVICE_TLS=1 — plain/tokenless device connections will be rejected")
 

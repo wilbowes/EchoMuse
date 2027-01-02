@@ -77,6 +77,7 @@ message (`device/internal/client/control.go`):
   "kernel_release": "<uname -r, e.g. 3.18.19+>",
   "boot_id": "<the kernel's /proc/sys/kernel/random/boot_id>",
   "boot_reason": "<androidboot.bootreason, e.g. power_key, wdt_by_pass_pwk>",
+  "firmware_trial": true,  // only while new firmware is on trial
   "emmc": { "rev": 7, "preEol": 1, "lifeA": 1, "lifeB": 2,
             "name": "FJ25AB", "date": "08/2017", "manfid": "0x000015" }
 }
@@ -87,6 +88,11 @@ informational: the controller stores and displays them, gates Android-only
 payloads on `base_os`, and names the Echo's model in Home Assistant from
 `board` (`em_boards`; absent or `unknown` shows the Dot 2's). The kernel pair is omitted if `uname` fails. A device
 for a new board should send all of them.
+
+`firmware_trial` is there while `/data/local/etc/echomuse/firmware.trial` is:
+the controller writes that file as it switches firmware slots, and must remove
+it over `/shell` within ten minutes of the Echo's start or the Echo goes back to
+the old slot (`em_firmware_trial`, `start_server.sh`).
 
 `boot_id`, `boot_reason` and `emmc` are boot-time health, each omitted when it
 cannot be read. The controller keeps one row per `boot_id` (a device

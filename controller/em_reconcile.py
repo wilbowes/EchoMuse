@@ -20,6 +20,7 @@ import em_db as db
 import em_dbwriter
 import em_emos_ota
 import em_events
+import em_ota
 import em_oww_assets
 import em_oww_sync
 import em_payloads
@@ -185,6 +186,10 @@ async def on_connect(device_id: str, live) -> None:
 
 async def _on_connect(device_id: str, live) -> bool:
     """on_connect's work. Returns whether the debounced steps ran."""
+    try:   # first, and not debounced: new firmware on trial is on a clock
+        await em_ota.confirm_on_connect(live, device_id)
+    except Exception as e:
+        log.warning(f"[api] [{device_id}] firmware trial check failed ({e})", exc_info=True)
     if not live.android_userspace:
         try:
             await _collect_crash_log(live, device_id)

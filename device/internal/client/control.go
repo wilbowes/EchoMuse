@@ -589,6 +589,16 @@ func (c *ControlClient) reached(server *discovery.ServerInfo) bool {
 	return server != nil && c.registeredWith == server
 }
 
+// trialMark is there while new firmware is on trial: written by the controller
+// as it switches slots, removed by it once this Echo is back (start_server.sh).
+// A var for the tests.
+var trialMark = "/data/local/etc/echomuse/firmware.trial"
+
+func firmwareOnTrial() bool {
+	_, err := os.Stat(trialMark)
+	return err == nil
+}
+
 // homeCheckEvery is how often an Echo on the relay looks for home. A var for
 // the tests.
 var homeCheckEvery = 3 * time.Minute
@@ -882,6 +892,11 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	}
 	if r := platform.BootReason(""); r != "" {
 		reg["boot_reason"] = r
+	}
+	// This firmware is on trial (start_server.sh): the controller has to say
+	// it is reachable or the old slot comes back. Older controllers ignore it.
+	if firmwareOnTrial() {
+		reg["firmware_trial"] = true
 	}
 	if e := platform.ReadEmmc(""); e != nil {
 		reg["emmc"] = e

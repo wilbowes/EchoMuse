@@ -958,7 +958,8 @@ def test_the_firmware_upload_leaves_the_event_loop():
     """
     fn = _sources.def_source("stream_file")
     assert "run_in_executor(None, _b64_lines, data)" in fn
-    assert "_send_b64_lines" in fn
+    assert "_send_chunks" in fn
+    assert "_send_b64_lines" in _sources.def_source("_send_chunks")
     md5 = fn.index("hashlib.md5(data).hexdigest()")
     window = fn[max(0, md5 - 180):md5]
     assert "run_in_executor" in window, (
@@ -974,10 +975,10 @@ def test_a_corrupt_binary_never_reaches_the_symlink_flip():
     """
     src = (CONTROLLER / "em_ota.py").read_text()
     ota = src[src.index("_stream_binary_to_slot(live, binary"):]
-    ota = ota[:ota.index("_monitor_reconnect")]
+    ota = ota[:ota.index("_came_back")]
 
     guard = ota.index("if not ok:")
-    flip  = ota.index("ln -sf")
+    flip  = ota.index("em_firmware_trial.switch_cmd")
     assert guard < flip, (
         "the transfer result must be checked BEFORE the symlink flip"
     )

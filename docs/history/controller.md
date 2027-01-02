@@ -1853,6 +1853,27 @@ it: a tag contains dots, so pathlib reads `server-v2.11.0` as stem
 digest filename that never matches its payload — every read a miss, the cache
 doing nothing, and nothing saying so.
 
+**New firmware is on trial until the Echo comes back on it** (2027-01-02, D144).
+The rollback counted fast exits only, so firmware that ran and could not reach
+its controller stayed for good. At home that is a cable; for an Echo living in
+another house (Wil, 2026-12-30: updates included, nobody there can plug in a
+cable) it is a visit. emOS images had a trial already. The controller confirms
+over the shell rather than the firmware confirming itself, because that also
+proves the next update can be sent, and because a rollback to firmware that
+predates the trial could not confirm itself. Three starts also end it: firmware
+that takes the whole Echo down never lasts the ten minutes. The start script is
+replaced by rename and its running copy is the old one, so the first update
+after an Echo receives this script is not protected until the Echo restarts.
+
+**Files go in acknowledged pieces** (2027-01-02, D144, D133). The first update
+over the relay, from a phone hotspot, sent 15MB as one heredoc: 20MB queued in
+front of the keepalive ping, which timed out 51 s in and closed the link (1011).
+A fixed rate under the relay's 512 KB/s was the first idea and was dropped: a
+slow uplink stalls below any rate chosen, and a home link would be held to it.
+One 128KB piece outstanding follows the link instead. It also gives a stopped
+link a one-minute limit, so the 300 s cap, which needed 650 kbit/s (D133), could
+go up to half an hour.
+
 Device-side payloads the controller distributes (`start_server.sh` via `/api/provision/start_script`; the debloat pair `debloat_packages.txt`/`echomuse-debloat.sh` via `/api/provision/debloat_packages`+`debloat_script`, applied by the wizard's Debloat step — pm hide list + Magisk service.d daemon stops) live canonically in `controller/device_payloads/` and are read from disk per request — never embed copies in Python or `dashboard.jsx`. `device/scripts/start_server.sh` is a symlink into that directory. Every firmware OTA also syncs the device's `/data/local/bin/start_server.sh` against the canonical payload (`em_payloads.sync_start_script` — md5 compare, heredoc push, rename into place; takes effect on next device reboot), so script drift heals fleet-wide without a separate update path.
 
 **All three payloads reconcile when the device CONNECTS** (`em_reconcile.on_connect`, called from the register handler). A device arriving is the one moment we know what it has, and until 2026-09-02 nothing used it: the wake word assets reconciled here but returned early unless the device scored locally and then checked only the selected classifier, while `em_payloads.sync_start_script` and `em_payloads.sync_debloat` ran **only** inside an OTA or from the Maintenance button. So a device already on the latest firmware never received a payload change at all — Office sat without three of the four stock classifiers for a fortnight with every panel calling it healthy. Four rules:

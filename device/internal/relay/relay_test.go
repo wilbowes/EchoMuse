@@ -57,8 +57,10 @@ func TestSaveLoadRemove(t *testing.T) {
 	if c, err := Load(p); err != nil || *c != good {
 		t.Fatal(c, err)
 	}
-	if Save(p, nil) != nil || Save(p, nil) != nil {
-		t.Fatal("remove failed")
+	for range 2 { // the second finds nothing to remove
+		if err := Save(p, nil); err != nil {
+			t.Fatal("remove failed", err)
+		}
 	}
 	if c, _ := Load(p); c != nil {
 		t.Fatal("still there")

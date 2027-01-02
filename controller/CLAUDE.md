@@ -373,7 +373,8 @@ Each check below stands between a bad transfer and a device crash-looping
 onto nothing.**
 
 A/B slots: `/data/local/bin/server` → `server_a`/`server_b`;
-`start_server.sh` flips after 3 fast exits (<15s). Pushed over `/shell`. The
+`start_server.sh` flips after 3 fast exits (<15s), or when a trial runs out
+(below). Pushed over `/shell`. The
 supervisor logs to `/data/local/etc/echomuse/supervisor.log`
 (`em_api.SUPERVISOR_LOG`), collected on the next connect. emOS kernel crashes:
 `em_crashlog` reads `last_kmsg.prev`; clean only on `reboot: Restarting
@@ -381,8 +382,17 @@ system`/`Power down`; marker after a complete read; SSIDs dropped.
 
 - **Updates are serialised controller-wide** (`em_ota.queue`, both entry
   points, plus `em_oww_sync.sync`): fetch inside the lock, release in a
-  `finally`, failures do not stop the queue, `MAX_HOLD_S` 300s, `update_queued`
+  `finally`, failures do not stop the queue, `MAX_HOLD_S` a deadlock cap, `update_queued`
   reported apart.
+- **New firmware is on trial until the Echo is back on it**
+  (`em_firmware_trial`): the mark is on flash before the symlink moves, and is
+  removed over the shell after it registers; 10 min or 3 starts without that
+  and the Echo goes back by itself. Every slot switch goes through
+  `switch_cmd`, rollbacks included. An update is confirmed only once the mark
+  is known to be gone. The script runs from its old copy until the Echo
+  restarts, so an Echo's first update after this has no trial.
+- **Files go in acknowledged pieces** (`em_shell._send_chunks`): never queue
+  more than one in front of the keepalive ping (D144).
 - **The shell lock is released only by its owner** (`em_shell.owners`).
 - **Probe the destination directory first** — a backstop, not a gate.
 - **Android-only payloads gate on `Device.android_userspace`** (False only on

@@ -9,9 +9,19 @@
 # If the server runs for >= MIN_RUNTIME seconds, the attempt counter
 # resets — this was a successful start that crashed later (operational
 # failure, not deployment failure), so we just restart without rollback.
+#
+# A start can also succeed and be useless: firmware that runs for days and
+# cannot reach its controller never exits, so nothing above catches it, and an
+# Echo in another house then needs someone with a cable. So the controller
+# writes $TRIAL, naming the slot, before it switches slots, and removes it once
+# the Echo is back and answers over the shell. Still there after TRIAL_SECS, or
+# after TRIAL_STARTS starts of this script, the old slot is restored.
 
 MAX_ATTEMPTS=3
 MIN_RUNTIME=15   # seconds below which an exit is treated as a failed start
+TRIAL=/data/local/etc/echomuse/firmware.trial   # em_firmware_trial.MARK
+TRIAL_SECS=600                                  # em_firmware_trial.TRIAL_S
+TRIAL_STARTS=3
 
 # ── Wait for echoaudioservice, but only where Android exists ─────────────────
 #
@@ -188,15 +198,130 @@ amp_off() {
 SERVER_PID=0
 trap 'sup_log "term signalled — supervisor exiting"; kill $SERVER_PID $TRIM_PID 2>/dev/null; wait $SERVER_PID 2>/dev/null; amp_off; exit 0' TERM INT
 
+# ── Going back to the other slot ──────────────────────────────────────────────
+flush() { busybox sync 2>/dev/null || sync 2>/dev/null; }
+
+# flip_back <why>: point the symlink at the other slot. Fails, changing
+# nothing, when there is no usable other slot.
+flip_back() {
+    CURRENT=$(readlink /data/local/bin/server 2>/dev/null)
+    case "$CURRENT" in
+        server_a) FALLBACK=server_b ;;
+        server_b) FALLBACK=server_a ;;
+        *)
+            echo "[start_server] Unknown slot '$CURRENT' — cannot auto-rollback" >> /tmp/server.log
+            sup_log "cannot roll back — unknown slot '$CURRENT'"
+            return 1
+            ;;
+    esac
+    # Verify the fallback exists and is executable before committing
+    if [ ! -x "/data/local/bin/$FALLBACK" ]; then
+        echo "[start_server] Fallback slot $FALLBACK missing or not executable — cannot auto-rollback" >> /tmp/server.log
+        sup_log "cannot roll back — fallback $FALLBACK missing"
+        return 1
+    fi
+    echo "[start_server] Auto-rollback: $CURRENT → $FALLBACK $1" >> /tmp/server.log
+    ln -sf "$FALLBACK" /data/local/bin/server
+    rm -f "$TRIAL"
+    flush
+    sup_log "rollback $CURRENT -> $FALLBACK $1"
+}
+
+# ── Firmware on trial ─────────────────────────────────────────────────────────
+uptime_s() {
+    UP=0
+    if [ -r /proc/uptime ]; then
+        read UP _REST < /proc/uptime 2>/dev/null
+        UP=${UP%.*}
+    fi
+}
+
+# on_trial: does the mark name the slot about to run? A mark naming the other
+# slot is left over (the switch never happened, or was undone) and is removed.
+# The clock starts once per slot, so restarts of the server do not extend it;
+# two updates in one run of this script always change slot.
+TRIAL_FOR=""
+on_trial() {
+    if [ ! -f "$TRIAL" ]; then
+        TRIAL_FOR=""
+        return 1
+    fi
+    T_SLOT=""; T_STARTS=""
+    read T_SLOT T_STARTS < "$TRIAL"
+    if [ "$T_SLOT" != "$(readlink /data/local/bin/server 2>/dev/null)" ]; then
+        rm -f "$TRIAL"
+        TRIAL_FOR=""
+        return 1
+    fi
+    if [ "$TRIAL_FOR" != "$T_SLOT" ]; then
+        TRIAL_FOR=$T_SLOT
+        uptime_s
+        TRIAL_END=$(( UP + TRIAL_SECS ))
+        sup_log "trial $T_SLOT — ${TRIAL_SECS}s to reach the controller"
+    fi
+    return 0
+}
+
+# trial_watch <pid> <seconds>: stop a server whose trial runs out. It leaves by
+# itself when the trial is settled or the server has gone, so nothing has to
+# kill it later by a PID that may by then be somebody else's.
+trial_watch() {
+    LEFT=$2
+    while [ "$LEFT" -gt 0 ]; do
+        sleep 5
+        LEFT=$(( LEFT - 5 ))
+        [ -f "$TRIAL" ] || return
+        kill -0 "$1" 2>/dev/null || return
+    done
+    kill "$1" 2>/dev/null
+    LEFT=10
+    while [ "$LEFT" -gt 0 ]; do
+        sleep 1
+        LEFT=$(( LEFT - 1 ))
+        kill -0 "$1" 2>/dev/null || return
+    done
+    kill -9 "$1" 2>/dev/null
+}
+
+# Starts of this script are counted in the mark, because firmware that takes
+# the whole Echo down with it never lasts TRIAL_SECS.
+if on_trial; then
+    case "$T_STARTS" in ''|*[!0-9]*) T_STARTS=0 ;; esac
+    T_STARTS=$(( T_STARTS + 1 ))
+    if [ "$T_STARTS" -gt "$TRIAL_STARTS" ]; then
+        flip_back "after $TRIAL_STARTS starts without reaching the controller" || rm -f "$TRIAL"
+    else
+        echo "$T_SLOT $T_STARTS" > "$TRIAL.tmp" && mv "$TRIAL.tmp" "$TRIAL"
+        flush
+    fi
+fi
+
 # ── Retry loop with auto-rollback ─────────────────────────────────────────────
 attempt=0
 
 while true; do
+    if on_trial; then
+        uptime_s
+        TRIAL_LEFT=$(( TRIAL_END - UP ))
+        # 2s of slack: the watcher counts sleeps and this reads the clock.
+        if [ "$TRIAL_LEFT" -le 2 ]; then
+            flip_back "after ${TRIAL_SECS}s without reaching the controller" || rm -f "$TRIAL"
+            TRIAL_FOR=""
+            TRIAL_LEFT=0
+            attempt=0
+        fi
+    else
+        TRIAL_LEFT=0
+    fi
+
     START_TIME=$(date +%s)
 
     /data/local/bin/server >> /tmp/server.log 2>&1 &
     SERVER_PID=$!
     sup_log "start pid=$SERVER_PID slot=$(readlink /data/local/bin/server 2>/dev/null)"
+    if [ "$TRIAL_LEFT" -gt 0 ]; then
+        trial_watch "$SERVER_PID" "$TRIAL_LEFT" &
+    fi
     wait $SERVER_PID
     EXIT_CODE=$?
 
@@ -227,27 +352,10 @@ while true; do
     fi
 
     # ── Auto-rollback ─────────────────────────────────────────────────────────
-    CURRENT=$(readlink /data/local/bin/server 2>/dev/null)
-    case "$CURRENT" in
-        server_a) FALLBACK=server_b ;;
-        server_b) FALLBACK=server_a ;;
-        *)
-            echo "[start_server] Unknown slot '$CURRENT' — cannot auto-rollback, giving up" >> /tmp/server.log
-            sup_log "giving up — unknown slot '$CURRENT', supervisor exiting"
-            exit 1
-            ;;
-    esac
-
-    # Verify fallback slot exists and is executable before committing
-    if [ ! -x "/data/local/bin/$FALLBACK" ]; then
-        echo "[start_server] Fallback slot $FALLBACK missing or not executable — cannot auto-rollback" >> /tmp/server.log
-        sup_log "giving up — fallback $FALLBACK missing, supervisor exiting"
+    if ! flip_back "after $MAX_ATTEMPTS failed starts"; then
+        sup_log "giving up — supervisor exiting"
         exit 1
     fi
-
-    echo "[start_server] Auto-rollback: $CURRENT → $FALLBACK after $MAX_ATTEMPTS failed starts" >> /tmp/server.log
-    ln -sf "$FALLBACK" /data/local/bin/server
-    sup_log "rollback $CURRENT -> $FALLBACK after $MAX_ATTEMPTS fast exits, supervisor exiting for init to restart it"
 
     # Exit cleanly — Android init will restart the service, now using $FALLBACK
     exit 0
