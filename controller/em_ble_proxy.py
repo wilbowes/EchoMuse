@@ -55,6 +55,7 @@ import asyncio
 import base64
 import errno
 import logging
+import os
 from typing import Awaitable, Callable, Optional
 
 from zeroconf import ServiceInfo
@@ -66,6 +67,7 @@ from esphome.vendor import api_pb2
 
 import em_ble_gatt
 import em_ble_health
+import em_hostip
 import em_tasks
 
 log = logging.getLogger("echomuse.bleproxy")
@@ -367,7 +369,7 @@ def _make_mdns_info(device_id: str, label: str, port: int,
             "project_name": f"EchoMuse.{_device_model(device_id)}",
             "project_version": _project_version(),
         },
-        server=f"{svc_name}.local.",
+        server=em_hostip.mdns_server(os.environ.get("MDNS_HOSTNAME"), f"{svc_name}.local."),
     )
 
 
