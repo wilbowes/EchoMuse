@@ -290,11 +290,13 @@ func TestOutputNeverWrapsOnABoostedPeak(t *testing.T) {
 		in[0], in[1] = byte(v), byte(v>>8)
 		out := p.Process(in, true, false)
 		got := int16(uint16(out[0]) | uint16(out[1])<<8)
-		if got < 0 && amp > 0 {
-			t.Fatalf("positive peak %v became %d — that is an int16 wrap", amp, got)
+		if g := gain(p); amp*g <= 1.01 {
+			t.Fatalf("control: peak %v at gain %.3f does not pass full scale", amp, g)
 		}
-		if got > 32767 || got < -32768 {
-			t.Fatalf("amplitude %v produced out-of-range %d", amp, got)
+		// Exactly full scale, since a wrap can land on a positive value too:
+		// 2.5 * 32767 wraps to 16381, which a sign check lets through.
+		if got != 32767 {
+			t.Fatalf("boosted peak %v became %d, want 32767", amp, got)
 		}
 	}
 }
