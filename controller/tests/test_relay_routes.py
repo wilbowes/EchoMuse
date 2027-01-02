@@ -11,6 +11,7 @@ import pytest
 import websockets
 
 pytest.importorskip("aiohttp")
+from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import make_mocked_request  # noqa: E402
 
 import em_db as db  # noqa: E402
@@ -77,8 +78,8 @@ def test_a_bad_address_is_refused(env, typed):
     call(routes._post_relay_code)
     try:
         status = call(routes._post_relay, {"host": typed})[0]
-    except Exception as e:  # em_http.require_str raises aiohttp's 400
-        status = getattr(e, "status", None)
+    except web.HTTPBadRequest as e:  # em_http.require_str
+        status = e.status
     assert status == 400
     assert not db.get_config(relay.HOST_KEY)
 
