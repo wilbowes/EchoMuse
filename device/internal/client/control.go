@@ -179,7 +179,12 @@ type ControlClient struct {
 	// registeredWith is the server of the last connect that registered.
 	registeredWith *discovery.ServerInfo
 	lastServer     *discovery.ServerInfo
-	serverAddrMu   sync.RWMutex
+	// Run's goroutine only. savedFailed: the saved home answered but did not
+	// take us, so the next round leaves it out. wasAway: the last connection
+	// was through the relay.
+	savedFailed  bool
+	wasAway      bool
+	serverAddrMu sync.RWMutex
 
 	// shellCancel cancels a running shell session when shell_close is received.
 	shellCancel context.CancelFunc
@@ -469,14 +474,16 @@ func (c *ControlClient) Run(ctx context.Context, data *DataClient) error {
 		// refused or held this Echo is not gone round.
 		// One with another certificate is not home, whatever address it has.
 		if err != nil && !healthy && (!errors.Is(err, errRefused) || errors.Is(err, errNotOurs)) && err != errPending &&
-			ctx.Err() == nil && !c.Pairing() && !c.reached(home) && relayReady() {
+			ctx.Err() == nil && !c.Pairing() && !c.reached(home) && relayReady() &&
+			(c.wasAway || !c.homeAnswers(false)) { // a controller back from a restart is home
 			log.Printf("[relay] home not found (%v) — trying the relay", err)
 			relayCtx, cancelRelay := context.WithCancel(ctx)
 			go data.Run(relayCtx)
 			homeErr := err
 			healthy, err = c.connect(ctx, viaRelay, data)
 			cancelRelay()
-			if !c.reached(viaRelay) {
+			c.wasAway = c.reached(viaRelay)
+			if !c.wasAway {
 				// What the ring says is about home, never about the relay.
 				log.Printf("[relay] not connected: %v", err)
 				err = homeErr
@@ -621,7 +628,7 @@ func (c *ControlClient) watchForHome(done <-chan struct{}, data *DataClient, con
 		case <-done:
 			return
 		case <-t.C:
-			if idle() && c.homeAnswers() && idle() {
+			if idle() && c.homeAnswers(true) && idle() {
 				c.wentHome.Store(time.Now().UnixNano())
 				log.Printf("[relay] home answers — going back")
 				conn.Close()
@@ -631,38 +638,51 @@ func (c *ControlClient) watchForHome(done <-chan struct{}, data *DataClient, con
 	}
 }
 
-func (c *ControlClient) homeAnswers() bool {
+// homeAnswers reports whether our controller answers, with its certificate, at
+// an address we know. With browse, mDNS is asked too when none of them does:
+// home's address can change while we are away.
+func (c *ControlClient) homeAnswers(browse bool) bool {
 	creds := loadLinkCreds()
 	if creds.tlsConf == nil {
 		return false
+	}
+	isHome := func(s *discovery.ServerInfo) bool {
+		if s == nil || s.TLSPort == 0 {
+			return false
+		}
+		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: creds.tlsConf}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(s.TLSPort)))
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
 	}
 	var at []*discovery.ServerInfo
 	if static, err := discovery.ConfiguredEndpoints(); err == nil && static != nil {
 		at = append(at, static.Endpoints...)
 	}
-	if s := c.lastKnownServer(); s != nil {
-		at = append(at, s)
-	} else if len(at) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if s, err := browseOnce(ctx); err == nil && s != nil {
-			at = append(at, s)
-		}
+	last, saved := c.lastKnownServer(), discovery.LoadHome(homePath)
+	if last != nil {
+		at = append(at, last)
+	}
+	if saved != nil && (last == nil || *saved != *last) {
+		at = append(at, saved)
 	}
 	for _, s := range at {
-		if s.TLSPort == 0 {
-			continue
-		}
-		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: creds.tlsConf}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(s.TLSPort)))
-		cancel()
-		if err == nil {
-			conn.Close()
+		if isHome(s) {
 			return true
 		}
 	}
-	return false
+	if !browse {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s, err := browseOnce(ctx)
+	return err == nil && isHome(s)
 }
 
 // onRelayConfig stores or removes the relay settings and answers with this
@@ -701,8 +721,10 @@ func (c *ControlClient) onRelayConfig(raw json.RawMessage) {
 	}
 }
 
-// Seams for the discovery tests.
+// Seams for the tests. homePath keeps the controller this Echo last registered
+// with over TLS, so a restart at home does not depend on one mDNS round.
 var (
+	homePath   = discovery.HomePath
 	browseOnce = discovery.FindServerOnce
 	reachable  = probeTCP
 )
@@ -725,6 +747,16 @@ var (
 // connect() re-decides ws vs wss every dial.
 func (c *ControlClient) findController(ctx context.Context) (*discovery.ServerInfo, error) {
 	server := c.lastKnownServer()
+	saved := false
+	// Only with a CA, which proves whoever answers there, and never while
+	// pairing, which may be with another controller.
+	if server == nil && loadLinkCreds().tlsConf != nil && !c.Pairing() {
+		if c.savedFailed {
+			c.savedFailed = false
+		} else if server = discovery.LoadHome(homePath); server != nil {
+			saved = true
+		}
+	}
 	if server != nil && server.TLSPort == 0 && loadLinkCreds().tlsConf != nil {
 		// CA installed but the cached endpoint predates the controller's TLS
 		// listener (e.g. controller upgraded, or an approval just installed
@@ -738,7 +770,14 @@ func (c *ControlClient) findController(ctx context.Context) (*discovery.ServerIn
 	}
 	if server != nil && reachable(server.Addr, 3*time.Second) {
 		log.Printf("[control] Last-known controller %s reachable — skipping mDNS", server.Addr)
+		c.savedFailed = saved // until it registers
 		return server, nil
+	}
+	if c.wasAway && time.Since(time.Unix(0, c.wentHome.Load())) > time.Minute && relayReady() {
+		// Still away, most likely: back to the relay without a browse. One that
+		// fails clears wasAway, and watchForHome browses once connected. Having
+		// just left because home answered, browse: its address may be new.
+		return nil, fmt.Errorf("home's last address does not answer")
 	}
 	found, err := browseOnce(ctx)
 	if err != nil || found == nil {
@@ -960,6 +999,14 @@ func (c *ControlClient) connect(ctx context.Context, server *discovery.ServerInf
 	c.registeredWith = server
 	c.serverAddrMu.Unlock()
 	c.pair.linked(attempt.tls)
+	if server != viaRelay {
+		c.savedFailed, c.wasAway = false, false
+		if attempt.tls && server.TLSPort != 0 {
+			if err := discovery.SaveHome(homePath, server); err != nil {
+				log.Printf("[control] could not keep the controller's address: %v", err)
+			}
+		}
+	}
 
 	// Handshake complete — now safe to publish conn for concurrent use.
 	// done is closed when this connection exits, stopping the pong ticker.
