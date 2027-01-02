@@ -57,7 +57,9 @@ It ships with FireOS 6 only.
 
 - A computer running macOS, Linux or Windows, with adb, fastboot and
   [uv](https://docs.astral.sh/uv/), once. firebreak downloads everything else.
-- A micro-USB cable that carries data.
+- A data-capable USB cable. The Dot has a micro-USB port; the Echo 2nd gen
+  has none, so you solder the cable to pads inside it — see
+  [Reaching USB on the Echo 2nd gen](#reaching-usb-on-the-echo-2nd-gen-radar).
 - For the EchoMuse half, a **Chromium-based browser** (Chrome or Edge — the
   provisioning wizard talks to the device over WebUSB) and a running
   controller. The wizard fetches the firmware itself.
@@ -74,6 +76,41 @@ It ships with FireOS 6 only.
 > **Why Magisk 17.3?** Newer versions dropped support for Android 5.1 (API 22). 25.x installs but the daemon silently fails. 17.3 is the last version that works reliably on this device.
 
 > **Linux ADB stability:** Linux aggressively power-manages USB devices by default, causing ADB disconnects. Disable autosuspend before starting: `echo -1 | sudo tee /sys/bus/usb/devices/*/power/autosuspend`.
+
+## Reaching USB on the Echo 2nd gen (radar)
+
+The Echo 2nd gen has no USB port. Its USB data lines are brought out on three
+pads on the amp board at the bottom of the unit, and you solder a cable to
+them. The same connection carries both the firebreak unlock and the EchoMuse
+wizard, so it is worth leaving the leads in place once it works.
+
+The pads are large and easy to solder, so the simplest route is to open the
+base and solder a cut USB cable straight to them — more reliable than building
+a pogo-pin jig, and no harder. Peel off the rubber base and lift off the bottom
+cover; the amp board (silkscreened `Basilisk AMP Board`) is the first board,
+with the pads exposed. [iFixit's Echo 2nd gen
+teardown](https://www.ifixit.com/Device/Amazon_Echo_2nd_Generation) shows the
+mechanical steps.
+
+The pads are silk-screened with their TP numbers, so you can find them on the
+board itself. Wire a data-capable USB cable to three of them:
+
+| pad | USB signal | cut-cable wire (usual colour) |
+| --- | --- | --- |
+| TP15 | D+ | green |
+| TP14 | D− | white |
+| TP13 | GND | black |
+
+> **Leave 5V (the red wire) unconnected.** The Echo powers itself from its own
+> adapter, which stays plugged in throughout. Cable colours are a convention,
+> not a guarantee: check each wire against the plug with a multimeter before
+> soldering, and make sure no two pads are bridged to each other or to the
+> board's ground. A wrong connection here is how you damage the board before
+> you even start the unlock.
+
+The pad locations and the D+/D−/GND labelling are from R0rt1z2's
+[amonet-radar thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/),
+where the annotated photo is attached; AntiEngineer helped find the pins.
 
 ---
 
