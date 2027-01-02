@@ -73,7 +73,7 @@ func TestTheSavedHomeNeedsACAAndNoPairing(t *testing.T) {
 			atHome(t, tc.ca, home)
 			c := NewControlClient("G0X", nil, nil, nil)
 			if tc.pairing {
-				c.StartPairing()
+				c.pair.open(time.Now(), credFingerprint()) // the window without its repeater
 			}
 			if s, _ := c.findController(context.Background()); s != nil {
 				t.Fatalf("used the saved address: %v", s)
@@ -106,18 +106,19 @@ func TestAnEchoThatWasAwayDoesNotBrowseFirst(t *testing.T) {
 func TestAControllerBackFromARestartIsNotGoneRound(t *testing.T) {
 	mine, ca := selfSigned()
 	up := websocket.Upgrader{}
+	dataUp := make(chan struct{}, 8)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/control" {
-			w.WriteHeader(404)
-			return
-		}
 		ws, err := up.Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer ws.Close()
-		ws.ReadMessage()
-		ws.WriteJSON(map[string]string{"type": "ack"})
+		if r.URL.Path == "/control" {
+			ws.ReadMessage()
+			ws.WriteJSON(map[string]string{"type": "ack"})
+		} else {
+			dataUp <- struct{}{}
+		}
 		for {
 			if _, _, err := ws.ReadMessage(); err != nil {
 				return
@@ -152,8 +153,17 @@ func TestAControllerBackFromARestartIsNotGoneRound(t *testing.T) {
 	on := make(chan struct{}, 1)
 	c.OnConnected(func() { on <- struct{}{} })
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	go c.Run(ctx, NewDataClient("G0X", nil, nil, nil))
+	ended := make(chan struct{})
+	defer func() {
+		cancel()
+		c.connMu.Lock()
+		if c.conn != nil {
+			c.conn.Close() // what ends the read loop
+		}
+		c.connMu.Unlock()
+		<-ended
+	}()
+	go func() { c.Run(ctx, NewDataClient("G0X", nil, nil, nil)); close(ended) }()
 	select {
 	case <-on:
 	case <-ctx.Done():
@@ -161,6 +171,11 @@ func TestAControllerBackFromARestartIsNotGoneRound(t *testing.T) {
 	}
 	if tried.Load() {
 		t.Fatal("tried the relay while home answered")
+	}
+	select {
+	case <-dataUp: // or it still reads the credentials as the test puts them back
+	case <-ctx.Done():
+		t.Fatal("the data link never connected")
 	}
 	c.serverAddrMu.RLock()
 	defer c.serverAddrMu.RUnlock()

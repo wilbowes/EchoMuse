@@ -121,6 +121,7 @@ func TestGoingHomeFromTheRelay(t *testing.T) {
 	credCAPath = filepath.Join(t.TempDir(), "ca.pem")
 	os.WriteFile(credCAPath, ca, 0o600)
 	homeCheckEvery = 100 * time.Millisecond
+	browseOnce = func(context.Context) (*discovery.ServerInfo, error) { return nil, errors.New("nobody") }
 	for name, tc := range map[string]struct {
 		cert tls.Certificate
 		busy string
@@ -156,8 +157,9 @@ func TestGoingHomeFromTheRelay(t *testing.T) {
 			}
 			conn, closed := wsPair(t)
 			done := make(chan struct{})
-			defer close(done)
-			go c.watchForHome(done, data, conn)
+			ended := make(chan struct{})
+			defer func() { close(done); <-ended }()
+			go func() { c.watchForHome(done, data, conn); close(ended) }()
 			select {
 			case <-closed:
 				if !tc.goes {
